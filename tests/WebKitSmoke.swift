@@ -84,6 +84,8 @@ func verifyScannerWindow() {
                 document.querySelectorAll('.stages .complete').length !== 2 ||
                 loupe.display === 'none' || loupe.animationName !== (reduced ? 'none' : 'examine') ||
                 document.querySelector('#working').hidden || document.querySelector('#work-scope').textContent !== 'Full scan' ||
+                document.querySelector('#activity-state').textContent !== 'Scan running' ||
+                !document.querySelector('#show-care').disabled ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
             window.cancelledScan = true;
@@ -127,14 +129,28 @@ func verifyScannerWindow() {
           }
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
+            if (!window.requestedReview) {
+              window.requestedReview = true;
+              const receive = window.receiveScanner;
+              window.receiveScanner = event => {
+                receive(event);
+                if (event.event === "careProgress" && document.querySelector("#care-status").textContent === event.message &&
+                    document.querySelector("#activity-state").textContent === "Review running" &&
+                    !document.querySelector("#stop-review").hidden) window.sawReviewProgress = true;
+              };
+              document.querySelector('[data-destination="cleanup"]').click();
+              document.querySelector('.review-card button').click();
+              return false;
+            }
             if (!window.checkedCare) {
+              if (!window.sawReviewProgress || !document.querySelector('.care-group')) return false;
               window.checkedCare = true;
-              Array.from(document.querySelectorAll('#care-nav button')).find(b => b.textContent === 'Performance').click();
+              document.querySelector('[data-destination="performance"]').click();
               return false;
             }
             if (!window.requestedUninstall) {
               if (!document.querySelector('#care-content').textContent.includes('Highest CPU use')) return false;
-              document.querySelector('#care-nav button').click();
+              document.querySelector('#show-care').click();
               document.querySelector('.uninstall-self').click();
               window.requestedUninstall = true;
               return false;

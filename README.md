@@ -30,7 +30,7 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 In Finder, select files or folders and use **Services → Scan with Mac Scanner**, drop them onto the app icon, or drag them into the window. Review the selected paths, then choose **Scan selection**. The Finder service can be enabled in System Settings under Keyboard → Keyboard Shortcuts → Services.
 
-In **Mac care → Overview**, enable **Daily Quick Scan** to check the usual locations at 9 AM local time while signed in. macOS can request background-item approval. The overview shows the next scheduled time. A sleeping Mac can run the job after waking. Scheduled results use the same definition checks and history as manual scans.
+In **Mac care**, enable **Daily Quick Scan** to check the usual locations at 9 AM local time while signed in. macOS can request background-item approval. The overview shows the next scheduled time. A sleeping Mac can run the job after waking. Scheduled results use the same definition checks and history as manual scans.
 
 The window keeps a verified ClamAV engine ready for closely spaced scans. Every scan still checks official definitions and inspects its files. A changed database or engine requires a reload. The app releases the engine after 30 idle seconds, on quit, or under memory pressure after the current scan. Scheduled and Terminal scans release it when the scan finishes.
 
@@ -45,13 +45,13 @@ Results include signature names, paths, and **Scan coverage**. Expand a category
 - New actions record a finding’s disposition separately from its scan results. Reopen **Scan history** to see whether the file was quarantined, restored, deleted from quarantine, or sent to Trash. **Open Quarantine** leads back to the vault. **Select for rescan** prepares a restored file for inspection. Reports from earlier versions may predate action tracking.
 - **Review skipped folders** opens the permission-related coverage group and links to macOS privacy settings.
 - **Quarantine** moves an individual detected file into a private vault on the same volume and disables its permissions. The app records the original path, identity, permissions, and a SHA-256 checksum. If the file changed after the scan, the app asks for a rescan.
-- **Mac care → Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies the recorded checksums and requires the original destination to be unoccupied. New receipts cover both data and resource forks. If a prior restore was interrupted after moving the file, **Finish restore** verifies that same file before restoring permissions.
+- **Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies the recorded checksums and requires the original destination to be unoccupied. New receipts cover both data and resource forks. If a prior restore was interrupted after moving the file, **Finish restore** verifies that same file before restoring permissions.
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
 - For older reports that lack file identity information, run a fresh scan before removal. An older quarantine entry without a content checksum can be restored and rescanned before permanent deletion. Cross-volume quarantine and multiply linked files require separate review.
 
 ## Mac care
 
-Open **Mac care** in the scan window. **Review my Mac** inventories cleanup and storage candidates, samples performance, checks Homebrew app updates, and then runs a quick malware scan. Each removal or upgrade remains a separate decision.
+Choose tools from the sidebar or use the navigation menu in a compact window. **Review my Mac** inventories cleanup and storage candidates, samples performance, checks Homebrew app updates, and then runs a quick malware scan. The activity panel shows the current review step and elapsed time. During a malware scan, it shows definition checks, engine preparation, file counts, and the latest item reported by the worker. Each removal or upgrade remains a separate decision.
 
 | Tool | What you can do |
 | --- | --- |
@@ -65,7 +65,7 @@ Open **Mac care** in the scan window. **Review my Mac** inventories cleanup and 
 
 The personal-file review covers Downloads, Desktop, Documents, Movies, Music, and Pictures. It skips symlinks, application packages, Photos libraries, and dataless placeholders during content comparisons. Duplicate comparison covers regular files from 4 KiB to 512 MiB and limits hashing to 5,000 candidate files or 8 GiB. Similar-photo review uses local Image I/O thumbnails for up to 800 images of at most 25 MiB each. Each group shows up to 120 results. Reported sizes are logical file sizes. APFS clones, compression, and Trash retention can affect actual space recovered.
 
-To uninstall the scanner, choose **Mac care → Overview → Uninstall Mac Scanner**. This moves the app to Trash and quits it. Quarantined files, reports, definitions, and Homebrew stay on your Mac. Review quarantine before manually removing its data directory.
+To uninstall the scanner, choose **Mac care → Uninstall Mac Scanner**. This moves the app to Trash and quits it. Quarantined files, reports, definitions, and Homebrew stay on your Mac. Review quarantine before manually removing its data directory.
 
 ## Coverage and privacy
 

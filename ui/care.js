@@ -1,8 +1,10 @@
 "use strict";
-const careTabs = {"review":"Overview","cleanup":"Cleanup","storage":"Storage","apps":"Apps","performance":"Performance","vault":"Quarantine"};
+const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine"};
 let combinedScanPending = false, latestUpdateIssue = "";
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null, careBusy = false;
-let schedule = {};
+let careLoaded = false;
+let schedule = {}, careTimer, careStarted;
+let cancellingReview = false;
 function updateSchedule(value) {
   schedule = value;
   if (!el("care").hidden && careTab === "review") renderCare();
@@ -35,16 +37,41 @@ function control(label, fn, cls="secondary") {
   const b=node("button",label,cls); b.onclick=fn; return b;
 }
 function lockCare(value, message="", cancellable=false) {
-  careBusy=value;
-  el("care-status").textContent=message;
+  const wasBusy = careBusy;
+  careBusy = value;
+  const feedback = el("care-feedback");
+  const target = el("results").hidden ? el("care-content") : el("result-counts");
+  target.before(feedback);
+  feedback.hidden = !message;
+  feedback.classList.toggle("busy", value);
+  el("care-status").textContent = message;
   el("care-content").setAttribute("aria-busy",String(value));
-  el("stop-review").hidden=!cancellable;
-  for (const b of document.querySelectorAll("#care-content button, #care-nav button, #back-care, #back-results, #show-care, #start, .remedy")) b.disabled=value;
+  el("stop-review").hidden = !cancellable;
+  for (const b of document.querySelectorAll("#care-content button, [data-destination], #back-care, #back-results, #start, .remedy")) b.disabled = value || active;
+  if (value && !wasBusy) {
+    careStarted = performance.now();
+    const tick = () => el("care-elapsed").textContent = elapsedText(Math.floor((performance.now() - careStarted) / 1000));
+    tick();
+    careTimer = window.setInterval(tick, 1000);
+    setActivity("Working", true);
+  } else if (!value) {
+    window.clearInterval(careTimer);
+    cancellingReview = false;
+    el("stop-review").disabled = false;
+    el("stop-review").textContent = "Cancel review";
+    if (!active) setActivity("Idle", false);
+  }
+  el("care-elapsed").hidden = !value;
 }
 function requestCare(op, extra={}, message="Working…") {
   if (careBusy) return;
   error("");
-  if (send("care",{op,...extra})) lockCare(true,message,["inventory","combined"].includes(op));
+  if (send("care",{op,...extra})) {
+    const review = ["inventory","combined"].includes(op);
+    lockCare(true,message,review);
+    if (review) setActivity("Review running", true);
+    if (op === "updates") setActivity("Checking updates", true);
+  }
 }
 function careAction(label, ref, operation) {
   const key=[ref.source,ref.id,ref.index].join("/");
@@ -55,9 +82,14 @@ function careAction(label, ref, operation) {
 }
 function goCare(tab="review") {
   if (active || careBusy) return;
-  careTab=tab; showScreen("care"); renderCare();
+  const entering = el("care").hidden;
+  careTab = tab;
+  showScreen("care");
+  lockCare(false);
+  renderCare();
   el("care-title").focus();
-  requestCare("overview",{},"Loading your Mac care workspace…");
+  if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
+  else if (entering || !careLoaded || tab === "vault") requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
   const section=node("details","","care-group");
@@ -99,15 +131,9 @@ function links(box, destinations) {
   box.append(buttons);
 }
 function renderCare() {
-  const nav=el("care-nav"),box=el("care-content");
+  const box = el("care-content");
   box.replaceChildren();
-  if (!nav.childElementCount) {
-    for (const [tab,label] of Object.entries(careTabs)) {
-      const b=control(label,()=>{careTab=tab;renderCare();if(tab==="performance")requestCare("performance",{},"Measuring current activity…");},"tab");
-      b.dataset.tab=tab;nav.append(b);
-    }
-  }
-  for (const b of nav.children) b.setAttribute("aria-pressed",String(b.dataset.tab===careTab));
+  el("care-title").textContent = careTabs[careTab];
   if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
@@ -118,7 +144,7 @@ function renderCare() {
       const metrics=node("div","","metrics");
       for(const [one,many,k,tab] of [["cleanup item","cleanup items","cleanup","cleanup"],["duplicate copy","duplicate copies","duplicates","storage"],["app","apps","apps","apps"]]) {
         const n=careReview.groups[k].length;
-        metrics.append(control(n+" "+(n===1?one:many),()=>{careTab=tab;renderCare();},"text-button"));
+        metrics.append(control(n+" "+(n===1?one:many),()=>goCare(tab),"text-button"));
       }
       box.append(metrics);
     }
@@ -127,8 +153,13 @@ function renderCare() {
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
     box.append(control("Uninstall Mac Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
   } else if(careTab==="vault") {
-    box.append(node("h2","Quarantined files"),node("p","Isolated files stay here until you restore or permanently delete them.","meta"));
-    if(!careVault.length) box.append(node("p","Quarantine is empty."));
+    box.append(node("p","Isolated files stay here until you restore or permanently delete them.","intro"));
+    if (!careVault.length && careLoaded) {
+      const empty = node("div", "", "empty-state");
+      empty.append(node("strong", "Quarantine is empty."), node("p", "When a scan flags a file, open its report to review the match and quarantine it.", "meta"),
+        control("Open scan history", showHistory, "secondary"));
+      box.append(empty);
+    }
     for(const v of careVault) {
       const r=node("div","","detail");r.append(node("strong",v.reason),node("div",v.path),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
       const actions=node("div","","row-actions"),ref={source:"vault",id:v.id};
@@ -140,7 +171,7 @@ function renderCare() {
       r.append(actions);box.append(r);
     }
   } else if(careTab==="performance") {
-    box.append(node("h2","Performance"),control("Refresh activity",()=>requestCare("performance",{},"Measuring current activity…")));
+    box.append(node("p","Inspect disk space, CPU use, memory, and running apps.","intro"),control("Refresh activity",()=>requestCare("performance",{},"Measuring current activity…")));
     if(careMetrics) {
       const m=careMetrics;
       box.append(node("p",sizeText(m.free)+" free of "+sizeText(m.total)+" · One-minute load average "+m.load.toFixed(1),"meta"));
@@ -162,8 +193,13 @@ function renderCare() {
     links(box,[["Open Activity Monitor","activity"],["Manage login items","login"]]);
   } else {
     const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching data, or check for updates."};
-    box.append(node("h2",careTabs[careTab]),node("p",descriptions[careTab],"meta"),
-      control(careReview?"Refresh file review":"Review files and apps",()=>requestCare("inventory",{},"Reviewing local files and apps…")));
+    box.append(node("p",descriptions[careTab],"intro"));
+    const reviewCard = node("div", "", "review-card");
+    reviewCard.append(node("h2", "File and app review"),
+      node("p", "One review finds items for Cleanup, Storage, and Applications. You choose what to remove.", "meta"),
+      control(careReview ? "Refresh file review" : "Review files and apps",
+        () => requestCare("inventory", {}, "Starting the file and app review…"), "care-primary"));
+    box.append(reviewCard);
     if(careReview) {
       box.append(node("p","Reviewed "+stamp(careReview.time)+" · Up to 120 items per group","meta"));
       const w=careReview.warnings;
@@ -190,14 +226,18 @@ function renderCare() {
   lockCare(careBusy,el("care-status").textContent,!el("stop-review").hidden);
 }
 function receiveCare(e) {
+  if (e.event === "careProgress") {
+    if (careBusy && !cancellingReview) el("care-status").textContent = e.message;
+    return;
+  }
   if(e.event==="careNotice"){error(e.message);return;}
   lockCare(false);
   if(e.event==="careError") { error(e.message); return; }
-  if(e.event==="careIdle") { if(e.message) el("care-status").textContent=e.message; return; }
+  if(e.event==="careIdle") { lockCare(false,e.message || ""); return; }
   if(e.event==="careBatch") {
     for(const id of e.value.moved) completedActions.set(["catalog",id,undefined].join("/"),"Moved to Trash");
     renderCare();
-    el("care-status").textContent=e.value.moved.length+" moved to Trash. "+e.value.failed.length+" could not be moved.";
+    lockCare(false,e.value.moved.length+" moved to Trash. "+e.value.failed.length+" could not be moved.");
     if(e.value.failed.length) error(e.value.failed.map(f=>f.path+" · "+f.reason).join("\n"));
     return;
   }
@@ -210,17 +250,35 @@ function receiveCare(e) {
     if (e.ref.source === "finding" && !el("results").hidden && visibleReport?.id === e.ref.id) {
       send("report",{id:e.ref.id});
     }
-    renderCare(); el("announce").textContent=label; el("care-status").textContent=label;
+    renderCare(); el("announce").textContent=label; lockCare(false,label);
     return;
   }
   const v=e.value;
-  if(e.op==="overview"){ careVault=v.vault;careReview=v.review;careUpdates=v.updates; if(v.notices?.length) el("care-status").textContent=v.notices.join(" "); }
+  if(e.op==="overview"){ careLoaded=true; careVault=v.vault;careReview=v.review;careUpdates=v.updates; if(v.notices?.length) lockCare(false,v.notices.join(" ")); }
   if(e.op==="combined"){ careReview=v.review; careMetrics=v.performance; careUpdates=v.updates; latestUpdateIssue=v.update_issue; combinedScanPending=true; }
   if(e.op==="inventory") careReview=v;
   if(e.op==="performance") careMetrics=v;
   if(e.op==="updates"){careUpdates=v;latestUpdateIssue="";}
   renderCare();
 }
-el("show-care").onclick=()=>goCare();
+for (const button of document.querySelectorAll("[data-destination]")) {
+  const route = button.dataset.destination;
+  button.onclick = () => {
+    if (careBusy || active) return;
+    if (route === "scan") openScanner();
+    else if (route === "history") showHistory();
+    else goCare(route);
+  };
+}
 el("back-care").onclick=()=>{if(!careBusy){showScreen("home");el("start").focus();}};
-el("stop-review").onclick=()=>send("care",{op:"cancelReview"});
+el("stop-review").onclick = () => {
+  if (send("care",{op:"cancelReview"})) {
+    cancellingReview = true;
+    el("stop-review").disabled = true;
+    el("stop-review").textContent = "Cancelling…";
+    el("care-status").textContent = "Waiting for the review to stop.";
+    setActivity("Cancelling", true);
+  }
+};
+showScreen("home");
+if (window.webkit?.messageHandlers?.scanner) send("ready");

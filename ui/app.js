@@ -13,7 +13,7 @@ const phases = {
   scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
-let elapsedTimer, retryTimer;
+let elapsedTimer, retryTimer, lastProgressTime;
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -32,15 +32,57 @@ function send(action, extra = {}) {
 function error(message) {
   el("alert").textContent = message;
   el("alert").hidden = !message;
+  if (message) el("alert").scrollIntoView({block:"nearest"});
 }
 function showScreen(id) {
   window.clearTimeout(retryTimer);
   for (const section of ["home", "working", "results", "history", "care"]) el(section).hidden = section !== id;
-  el("show-history").hidden = !reports.length || id !== "home";
-  el("show-care").hidden = id === "working" || id === "care";
+  const destination = id === "care" ? careTab : id === "history" || (id === "results" && returnToHistory) ? "history" : "scan";
+  setNavigation(destination, {working:"Live scan", results:"Scan report"}[id]);
+  setActivity(id === "working" ? "Scan running" : "Idle", id === "working");
+  toggleMenu(false);
+  el("care-feedback").hidden = true;
   error("");
-  window.scrollTo(0, 0);
+  el("workspace-content").scrollTop = 0;
 }
+function toggleMenu(open) {
+  el("navigation").classList.toggle("expanded", open);
+  el("menu-toggle").setAttribute("aria-expanded", String(open));
+  el("menu-toggle").setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+}
+function setNavigation(destination, title) {
+  for (const button of document.querySelectorAll("[data-destination]")) {
+    const selected = button.dataset.destination === destination;
+    if (selected) {
+      button.setAttribute("aria-current", "page");
+      el("nav-group").textContent = button.parentElement.querySelector("h2").textContent;
+      el("nav-page").textContent = title || button.textContent;
+    } else button.removeAttribute("aria-current");
+    button.disabled = active || careBusy;
+  }
+}
+function setActivity(label, busy) {
+  el("activity-state").textContent = label;
+  el("activity-state").dataset.state = busy ? "busy" : "idle";
+}
+function elapsedText(seconds) {
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") + " elapsed";
+}
+function openScanner() {
+  returnToHistory = false;
+  showScreen("home");
+  el("start").focus();
+}
+el("menu-toggle").onclick = () => toggleMenu(el("menu-toggle").getAttribute("aria-expanded") !== "true");
+document.querySelector(".sidebar").addEventListener("focusout", event => {
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) toggleMenu(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && el("menu-toggle").getAttribute("aria-expanded") === "true") {
+    toggleMenu(false);
+    el("menu-toggle").focus();
+  }
+});
 function showPaths(container, paths, makeRow) {
   container.replaceChildren();
   let shown = 0;
@@ -75,6 +117,7 @@ function showPhase(phase, scanScope) {
   const entering = el("working").hidden;
   if (entering) {
     active = true;
+    lastProgressTime = null;
     returnToHistory = false;
     el("cancel").disabled = false;
     el("cancel").textContent = "Cancel scan";
@@ -86,8 +129,14 @@ function showPhase(phase, scanScope) {
     const start = performance.now();
     const tick = () => {
       const seconds = Math.floor((performance.now() - start) / 1000);
-      const minutes = Math.floor(seconds / 60);
-      el("elapsed").textContent = minutes + ":" + String(seconds % 60).padStart(2, "0") + " elapsed";
+      el("elapsed").textContent = elapsedText(seconds);
+      if (lastProgressTime !== null && !el("working").dataset.cancelling) {
+        const since = Math.floor((performance.now() - lastProgressTime) / 1000);
+        if (since >= 10) {
+          el("stage-note").hidden = false;
+          el("stage-note").textContent = "Last file update " + since + "s ago. Large items can take longer to inspect.";
+        }
+      }
     };
     tick();
     elapsedTimer = window.setInterval(tick, 1000);
@@ -107,7 +156,14 @@ function showPhase(phase, scanScope) {
     if (index === current) step.setAttribute("aria-current", "step");
     else step.removeAttribute("aria-current");
   });
-  if (phase === "scanning") stats(el("counts"), {});
+  el("stage-note").hidden = false;
+  el("stage-note").textContent = {
+    starting: "Waiting for the local worker.",
+    updating: "Files will be inspected after the official definitions are verified.",
+    loading: "Loading the verified definitions into ClamAV.",
+    scanning: "Waiting for the first file update."
+  }[phase];
+  if (phase === "scanning" && !el("counts").children.length) stats(el("counts"), {});
 }
 function stamp(value) {
   return new Date(value).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
@@ -160,7 +216,7 @@ function setHistory(list) {
   reports = list;
   const recent = reports[0];
   el("last").textContent = recent ? headline(recent) + " · " + stamp(recent.finished) : "No scans yet";
-  el("show-history").hidden = !recent || el("home").hidden;
+  if (!el("history").hidden) renderHistory();
 }
 function stats(container, r) {
   for (const [key, one, many] of [["checked","file checked","files checked"],["detections","detection","detections"],["skipped","skipped item","skipped items"]]) {
@@ -180,15 +236,22 @@ function stats(container, r) {
 }
 function showHistory() {
   showScreen("history");
+  renderHistory();
+  el("history-title").focus();
+}
+function renderHistory() {
   const list = el("history-list");
   list.replaceChildren();
+  if (!reports.length) {
+    list.append(node("strong", "No scans yet"), node("p", "Completed, stopped, and cancelled scans appear here.", "meta"),
+      control("Choose a scan", openScanner));
+  }
   for (const r of reports) {
     const b = node("button", "", "history-row");
     b.append(node("strong", headline(r)), node("span", scopes[r.scope]?.[0] + " · " + stamp(r.finished)));
     b.onclick = () => { returnToHistory = true; send("report", {id:r.id}); };
     list.append(b);
   }
-  el("history-title").focus();
 }
 let visibleReport;
 const dispositions = {quarantined:"Quarantined", restored:"Restored", deleted:"Deleted from quarantine",
@@ -376,6 +439,9 @@ window.receiveScanner = function(event) {
       showPhase(event.phase, event.scope);
       break;
     case "progress":
+      if (!active || el("working").dataset.cancelling) break;
+      lastProgressTime = performance.now();
+      el("stage-note").hidden = true;
       stats(el("counts"), event);
       el("current-path").textContent = event.path;
       el("recent-item").hidden = !event.path;
@@ -402,14 +468,19 @@ el("cancel").onclick = () => {
     el("working").dataset.cancelling = "true";
     el("cancel").disabled = true;
     el("cancel").textContent = "Cancelling…";
+    setActivity("Cancelling", true);
+    el("stage-note").hidden = true;
     el("work-title").textContent = "Cancelling scan";
     el("work-message").textContent = "Waiting for the scan worker to stop.";
     el("announce").textContent = "Cancelling scan";
   }
 };
-el("show-history").onclick = showHistory;
+el("recent-scan").onclick = () => {
+  if (!reports.length) { showHistory(); return; }
+  returnToHistory = true;
+  send("report", {id:reports[0].id});
+};
 el("back-results").onclick = () => {
   if (returnToHistory) showHistory(); else { showScreen("home"); el("start").focus(); }
 };
 el("back-history").onclick = () => { showScreen("home"); el("start").focus(); };
-if (window.webkit?.messageHandlers?.scanner) send("ready");

@@ -37,7 +37,9 @@ final class CareController {
         proc.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
         proc.standardInput = input; proc.standardOutput = output
         do {
-            let data = try JSONSerialization.data(withJSONObject: request)
+            var inputMessage = request
+            inputMessage["streamProgress"] = true
+            let data = try JSONSerialization.data(withJSONObject: inputMessage)
             try proc.run()
             task = proc
             canCancelReview = ["combined","inventory"].contains(request["op"] as? String ?? "")
@@ -46,16 +48,39 @@ final class CareController {
             input.fileHandleForWriting.closeFile()
         } catch { failure(error.localizedDescription); return }
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = output.fileHandleForReading.readDataToEndOfFile()
+            // Each line is one JSON frame. Search each incoming chunk once, even
+            // when the final catalog spans many pipe reads.
+            var partial = Data()
+            var response: [String: Any]?
+            let reader = output.fileHandleForReading
+            while true {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }
+                var start = chunk.startIndex
+                for newline in chunk.indices where chunk[newline] == 10 {
+                    partial.append(contentsOf: chunk[start..<newline])
+                    if let frame = (try? JSONSerialization.jsonObject(with: partial)) as? [String: Any] {
+                        if let message = frame["progress"] as? String {
+                            DispatchQueue.main.async {
+                                if self.task === proc && !self.cancelledReview {
+                                    self.send(["event":"careProgress", "message":message])
+                                }
+                            }
+                        } else { response = frame }
+                    }
+                    partial.removeAll(keepingCapacity: true)
+                    start = chunk.index(after: newline)
+                }
+                partial.append(contentsOf: chunk[start...])
+            }
+            let final = response
             proc.waitUntilExit()
             DispatchQueue.main.async {
                 self.task = nil
                 self.canCancelReview = false
                 if self.cancelledReview { self.failure("Review cancelled. Your files stayed in place."); return }
-                guard let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      response["ok"] as? Bool == true, let value = response["value"] as? [String: Any] else {
-                    let response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                    self.failure(response?["message"] as? String ?? "The review ended before it completed.")
+                guard final?["ok"] as? Bool == true, let value = final?["value"] as? [String: Any] else {
+                    self.failure(final?["message"] as? String ?? "The review ended before it completed.")
                     return
                 }
                 then(value)
@@ -93,9 +118,13 @@ final class CareController {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button)
         confirming = true
+        send(["event":"careProgress", "message":"Waiting for your confirmation."])
         alert.beginSheetModal(for: window) { choice in
             self.confirming = false
-            if choice == .alertSecondButtonReturn { approved() }
+            if choice == .alertSecondButtonReturn {
+                self.send(["event":"careProgress", "message":"Completing the approved action…"])
+                approved()
+            }
             else { self.send(["event":"careIdle"]) }
         }
     }

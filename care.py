@@ -171,7 +171,7 @@ def keep(items, item):
         del items[LIMIT:]
 
 
-def inventory(state):
+def inventory(state, progress=lambda message: None):
     groups = {g: [] for g in GROUPS}
     warnings = {"inaccessible": 0, "comparison_limit": False}
     photo_candidates = []
@@ -183,6 +183,7 @@ def inventory(state):
     # Bound hashing work. Range and truncation are shown in the review.
     hash_files = hash_bytes = 0
     for name in ("Downloads", "Desktop", "Documents", "Movies", "Music", "Pictures"):
+        progress("Reviewing " + name + " for storage use")
         for p, s in walk_files(HOME / name, warnings):
             if getattr(s, "st_flags", 0) & 0x40000000:  # SF_DATALESS: skip cloud placeholders
                 continue
@@ -212,6 +213,7 @@ def inventory(state):
                     sizes.setdefault(s.st_size, []).append(item)
                 else:
                     warnings["comparison_limit"] = True
+    progress("Comparing files for exact duplicates")
     for size, items in sorted(sizes.items(), reverse=True):
         if len(items) < 2:
             continue
@@ -234,12 +236,15 @@ def inventory(state):
                 hashes[h] = item
 
     for name in ("Caches", "Logs"):
+        progress("Checking older " + name.lower())
         for p, s in walk_files(HOME / "Library" / name, warnings):
             if timestamp - s.st_mtime > 30 * DAY and s.st_size and s.st_nlink == 1:
                 keep(groups["cleanup"], record(p, s, "junk", "User " + name.lower() + " · older than 30 days"))
 
     if photo_candidates and TOOLS.is_file():
+        progress("Comparing similar photos")
         groups["similar"] = similar_photos(photo_candidates)
+    progress("Reviewing installed applications and associated files")
     known_path = state / "removed-apps.json"
     known = read(known_path) if known_path.exists() else {}
     for parent in (Path("/Applications"), HOME / "Applications"):
@@ -268,6 +273,7 @@ def inventory(state):
             except OSError:
                 warnings["inaccessible"] += 1
 
+    progress("Reviewing local cloud storage entries")
     for cloud, kind in ((HOME / "Library/CloudStorage","cloud"),
                         (HOME / "Library/Mobile Documents/com~apple~CloudDocs","icloud")):
         for p, s in walk_files(cloud, warnings):
@@ -679,13 +685,15 @@ def execute(state, ref, action, target, expected):
         record_disposition(state, finding, status)
 
 
-def dispatch(req, state):
+def dispatch(req, state, progress=lambda message: None):
     op = req["op"]
-    if op == "inventory": return inventory(state)
+    if op == "inventory": return inventory(state, progress)
     if op == "combined":
-        review = inventory(state)
+        review = inventory(state, progress)
+        progress("Measuring CPU, memory, and disk activity")
         activity = performance()
         try:
+            progress("Checking Homebrew for application updates")
             apps = updates(state)
             update_issue = ""
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -770,7 +778,12 @@ def main():
             if req["op"] in ("overview","inventory","combined","updates","apply","applyBatch"):
                 try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError: raise ValueError("A scan or review is running. Try again when it finishes.") from None
-            result = dispatch(req, APP_DATA)
+            if req.get("streamProgress") and req["op"] in ("inventory", "combined"):
+                def progress(message):
+                    print(json.dumps({"progress": message}), flush=True)
+                result = dispatch(req, APP_DATA, progress)
+            else:
+                result = dispatch(req, APP_DATA)
         print(json.dumps({"ok":True, "value":result}, ensure_ascii=True))
     except KeyboardInterrupt:
         print(json.dumps({"ok":False, "message":"Review cancelled."}))
