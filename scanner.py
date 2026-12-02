@@ -683,6 +683,7 @@ def window_session(stream, emit):
                 timeout = max(0, engine.deadline - time.monotonic())
                 if not select.select([stream], [], [], timeout)[0]:
                     engine.close()
+                    emit({"event": "idle"})
                     continue
             line = stream.readline()
             if not line:
@@ -699,6 +700,8 @@ def window_session(stream, emit):
             result = run_scan(scope, roots, emit, window_engine=engine)
             if result["state"] == "cancelled":
                 return 2
+            if engine.endpoint is None:
+                emit({"event": "idle"})
     finally:
         engine.close()
 

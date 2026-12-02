@@ -356,6 +356,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     buffer.removeSubrange(...newline)
                     guard let event = try? JSONSerialization.jsonObject(with:line) as? [String:Any] else { continue }
                     DispatchQueue.main.async {
+                        if event["event"] as? String == "idle" {
+                            if self.worker == nil && self.session?.process === task { self.closeSession() }
+                            return
+                        }
                         guard self.worker === task else { return }
                         self.send(event)
                         if event["event"] as? String == "result" {
