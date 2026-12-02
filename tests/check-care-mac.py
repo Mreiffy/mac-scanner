@@ -1,5 +1,6 @@
 """Exercise the bundled care worker and native helpers using disposable fixtures."""
 import json
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,8 +15,8 @@ helper = bundle / "MacOS/CareHelper"
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     env = dict(care.os.environ, HOME=tmp)
-    def query(op):
-        proc = subprocess.run(["/usr/bin/python3","-I",str(worker)],input=json.dumps({"op":op}),
+    def query(op, **fields):
+        proc = subprocess.run(["/usr/bin/python3","-I",str(worker)],input=json.dumps({"op":op,**fields}),
                               text=True,capture_output=True,env=env,check=True)
         return json.loads(proc.stdout)["value"]
     assert query("overview")["vault"] == []
@@ -35,6 +36,27 @@ with tempfile.TemporaryDirectory() as tmp:
     import shutil
     for name in ("image-a.webp","image-b.webp"):
         shutil.copyfile(source, samples/name)
+    app = root/"Applications"/"Scanner Removal Fixture.app"
+    (app/"Contents").mkdir(parents=True)
+    bundle_id = "org.example.scanner-fixture-" + str(uuid.uuid4())
+    (app/"Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":bundle_id,
+        "CFBundlePackageType":"APPL","CFBundleName":"Scanner Removal Fixture","CFBundleVersion":"1"}))
+    cache = root/"Library/Caches"/bundle_id
+    cache.mkdir(parents=True)
+    (cache/"sample").write_text("Disposable app cache fixture.")
     reviewed=query("inventory")["groups"]
     assert reviewed["similar"] and reviewed["duplicates"]
-    print("Native performance, stale-target rejection, Trash, image matching and duplicates passed.")
+    selected = next(row for row in reviewed["apps"] if row["bundle"] == bundle_id)
+    ref = {"source":"catalog","id":selected["id"]}
+    plan=query("plan",ref=ref,action="uninstall")
+    query("apply",ref=ref,action="uninstall",target=plan["target"],expected=plan["expected"])
+    assert not app.exists() and cache.exists()
+    reviewed=query("inventory")["groups"]
+    leftover=next(row for row in reviewed["leftovers"] if row["bundle"] == bundle_id)
+    ref={"source":"catalog","id":leftover["id"]}
+    plan=query("plan",ref=ref,action="trash")
+    query("apply",ref=ref,action="trash",target=plan["target"],expected=plan["expected"])
+    assert not cache.exists()
+    assert subprocess.run([str(helper),"evict",str(source),*care.identity(source.lstat())],capture_output=True).returncode != 0
+    assert source.exists()
+    print("Native Trash, app uninstall, separately confirmed app-data removal, photo matching, and refusal to evict a non-iCloud file passed.")
