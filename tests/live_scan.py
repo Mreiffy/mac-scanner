@@ -41,7 +41,7 @@ def main():
         (samples/"document-link").symlink_to(samples/"ordinary.txt")
         # Invoke the same isolated Python entry point as the native Mac window.
         state = root/"Library/Application Support/Mac File Scanner"
-        run = subprocess.run([sys.executable, "-I", scanner.__file__, "--json", "custom", "--", str(samples), str(selected_file)],
+        run = subprocess.run([sys.executable, "-I", "-B", scanner.__file__, "--json", "custom", "--", str(samples), str(selected_file)],
                              env=dict(os.environ, HOME=str(root)), capture_output=True, text=True, timeout=1000)
         print(run.stdout, flush=True)
         assert run.returncode == 2, (run.returncode, run.stderr, run.stdout)
@@ -52,7 +52,7 @@ def main():
         assert r["state"] == "finished" and r["definitions"] and r["skipped"] == 2 and r["links"] == 1, r
         assert r["checked"] == 4 and r["detections"] == 3, r
         assert r["coverage"] == {"encrypted": 1, "oversized": 1}, r
-        health = subprocess.check_output([sys.executable, "-I", scanner.__file__, "health"],
+        health = subprocess.check_output([sys.executable, "-I", "-B", scanner.__file__, "health"],
                                          env=dict(os.environ, HOME=str(root)), text=True)
         status = json.loads(health)
         assert status["missing"] == [] and status["success"] == r["definitions"], status

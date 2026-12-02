@@ -71,6 +71,7 @@ env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Re
 echo '{"op":"overview"}' | env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/care.py" | grep '"ok": true'
 if [[ $mode == --release ]]; then
     "$runtime/python/bin/python3" -B tests/live_scan.py "$app"
+    codesign --verify --deep --strict "$app"
     ditto -c -k --keepParent "$app" "$work/notary.zip"
     xcrun notarytool submit "$work/notary.zip" --keychain-profile "$NOTARY_PROFILE" --wait
     xcrun stapler staple "$app"
