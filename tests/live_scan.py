@@ -46,6 +46,13 @@ def main():
         assert json.loads((state/"history"/(r["id"]+".json")).read_bytes()) == r
         assert r["state"] == "finished" and r["definitions"] and r["skipped"] == 2 and r["links"] == 1, r
         assert r["checked"] == 4 and r["detections"] == 3, r
+        assert r["coverage"] == {"encrypted": 1, "oversized": 1}, r
+        health = subprocess.check_output([sys.executable, "-I", scanner.__file__, "health"],
+                                         env=dict(os.environ, HOME=str(root)), text=True)
+        status = json.loads(health)
+        assert status["missing"] == [] and status["success"] == r["definitions"], status
+        assert status["daily"] == {"version":r["definitions"]["versions"]["daily"],
+                                   "published":r["definitions"]["published"]}, status
         assert {Path(f["path"]).name for f in r["findings"]} == {"av-test.txt", "archive.zip", "forked-document"}, r
         assert {Path(it["path"]).name for it in r["issues"]} == {"encrypted.zip","oversized.bin"}, r
         assert any("resource fork" in it["reason"] for it in r["findings"]), r

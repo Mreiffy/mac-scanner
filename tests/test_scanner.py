@@ -45,6 +45,60 @@ class ScannerTests(unittest.TestCase):
                   "daily.cld updated (version: 28199)")
         self.assertEqual(self.update(output)["versions"]["daily"], "28199")
 
+    def test_local_daily_header_version_and_publish_time(self):
+        database = self.data / "definitions"
+        database.mkdir(parents=True)
+        self.assertEqual(scanner.definition_health(self.data)["missing"], list(scanner.DATABASES))
+        for ext, version, epoch in [("cld", 22, "1700000000"), ("cvd", 21, "1690000000")]:
+            header = f"ClamAV-VDB:human-readable:{version}:100:90:checksum:signature:publisher:{epoch}"
+            (database / ("daily." + ext)).write_bytes(header.encode().ljust(512) + b"contents")
+        health = scanner.definition_health(self.data)
+        self.assertEqual(health["daily"], {"version": "22", "published": "2023-11-14T22:13:20+00:00"})
+        self.assertEqual(health["missing"], ["main", "bytecode"])
+        self.assertNotIn("success", health)
+        (database / "daily.cld").write_bytes(b"ClamAV-VDB:old-format:23")
+        self.assertEqual(scanner.definition_health(self.data)["daily"], {"version": "23"})
+
+    def test_failed_update_preserves_verified_check_until_a_success(self):
+        success = {"checked":"2025-01-01T00:00:00+00:00", "versions":{"daily":"42"}}
+        prior = scanner.new_report("quick", [])
+        prior["definitions"] = success
+        scanner.save(prior, self.data / "history")
+        self.assertEqual(scanner.last_check(self.data), {"success": success})
+        message = "WARNING: You are still on cool-down until after: 2030-12-03 08:30:00"
+        with self.assertRaises(scanner.UpdateFailure) as failed:
+            self.update(message)
+        self.assertEqual(failed.exception.retry_after, "2030-12-03T08:30:00+00:00")
+        with patch.object(scanner, "update_definitions", side_effect=failed.exception), \
+             patch.object(scanner, "private_engine") as engine:
+            report = scanner.run_scan("quick", [], lambda _: None, self.data)
+        engine.assert_not_called()
+        self.assertEqual(scanner.last_check(self.data), {"success": success, "failure": report["definition_failure"]})
+        with patch.object(scanner, "update_definitions", return_value={"checked": scanner.now(), "versions":{"daily":"43"}}):
+            result = scanner.check_for_scan({}, self.root, self.root, self.data)
+        self.assertEqual(scanner.last_check(self.data), {"success": result})
+
+    def test_coverage_counts_past_example_limit_and_preserves_other_categories(self):
+        for n in range(scanner.MAX_COVERAGE_EXAMPLES + 3):
+            os.mkfifo(self.files / str(n))
+        missing = self.files / "missing"
+        r = scanner.new_report("custom", [self.files, missing])
+        scanner.scan_paths("fixture", [self.files, missing], r, lambda _: None, set())
+        self.assertEqual(r["coverage"], {"special": scanner.MAX_COVERAGE_EXAMPLES + 3, "missing": 1})
+        self.assertEqual(r["skipped"], sum(r["coverage"].values()))
+        self.assertEqual(len(r["issues"]), scanner.MAX_COVERAGE_EXAMPLES + 1)
+        self.assertIn(str(missing), [issue["path"] for issue in r["issues"]])
+
+    def test_multiple_inspection_limits_on_one_file_count_once(self):
+        path = self.files / "partial"
+        path.touch()
+        r = scanner.new_report("custom", [path])
+        with patch.object(scanner, "inspect_file", return_value=("skipped", "Heuristics.Encrypted.Zip")), \
+             patch.object(scanner, "inspect_resource_fork", return_value=("skipped", "Heuristics.Limits.Exceeded.MaxScanSize")):
+            scanner.scan_paths("fixture", [path], r, lambda _: None, set())
+        self.assertEqual((r["coverage"], r["skipped"], r["checked"]), ({"encrypted": 1}, 1, 0))
+        self.assertIn("MaxScanSize", r["issues"][0]["reason"])
+
     def test_zero_exit_without_confirmation_blocks_scan(self):
         with self.assertRaisesRegex(RuntimeError, "cool-down until"):
             self.update("WARNING: You are still on cool-down until after: tomorrow")
@@ -172,6 +226,7 @@ class ScannerTests(unittest.TestCase):
              patch.object(scanner, "inspect_file", return_value=("clear", "")):
             scanner.scan_paths("fixture", [self.files], r, lambda e: None, set())
         self.assertEqual((r["checked"], r["skipped"]), (1, 3))
+        self.assertEqual(r["coverage"], {"cloud": 2, "folder_access": 1})
         self.assertCountEqual([Path(i["path"]).name for i in r["issues"]], ["cloud", "placeholder", "denied"])
 
     def test_full_scan_visits_a_directory_identity_once(self):

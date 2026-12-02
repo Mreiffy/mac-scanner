@@ -24,7 +24,10 @@
       <details id="selection-details" hidden><summary id="selection-count"></summary><ul id="selected-paths"></ul></details>
       <button id="choose" class="text-button" hidden>Change selection…</button>
       <button class="primary" id="start">Start quick scan</button>
-      <p class="update-note"><img src="refresh.svg" alt="">Definitions update before every scan</p>
+      <details id="definition-health">
+        <summary><img src="refresh.svg" alt=""><span>Threat definitions<small id="health-status">Checked before every scan</small></span></summary>
+        <div id="health-detail"><p>Reading local definition information…</p></div>
+      </details>
     </div>
     <img class="folder" src="folder.webp" alt="" draggable="false">
   </section>

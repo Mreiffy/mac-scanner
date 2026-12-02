@@ -13,13 +13,12 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scanner import APP_DATA, now
+from scanner import APP_DATA, atomic, now
 
 HOME = Path.home()
 LIMIT = 120
@@ -29,15 +28,6 @@ PACKAGES = (".app", ".bundle", ".framework", ".photoslibrary", ".photolibrary", 
             ".pages", ".numbers", ".key", ".rtfd", ".pkg", ".sparsebundle")
 TOOLS = Path(__file__).resolve().parent.parent / "MacOS" / "CareHelper"
 GROUPS = ("cleanup", "large", "old", "duplicates", "apps", "cloud", "leftovers", "similar")
-
-
-def atomic(path, value):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
-        json.dump(value, out, ensure_ascii=True)
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(out.name, path)
 
 
 def read(path):

@@ -41,6 +41,8 @@ func verifyScannerWindow() {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
           if (!window.requestedPicker) {
             if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
+            if (!document.querySelector('#health-detail').textContent.includes('12345') ||
+                !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
             window.requestedPicker = true;
             document.querySelector('[data-scope="custom"]').click();
             document.querySelector('#start').click();
@@ -64,9 +66,14 @@ func verifyScannerWindow() {
           }
           if (!window.closedReport) {
             if (document.querySelector('#result-title').textContent !== 'Scan cancelled') return false;
-            document.querySelector('#back-results').click();
+            const group = document.querySelector('.coverage-group');
+            if (!group?.textContent.includes('Changed during the scan · 1')) return false;
+            group.querySelector('summary').click();
+            group.querySelector('button').click();
             window.closedReport = true;
+            return false;
           }
+          if (!document.querySelector('#selected-paths').textContent.includes('/fixture/file')) return false;
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
             if (!window.checkedCare) {

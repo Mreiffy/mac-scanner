@@ -26,7 +26,9 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 The progress view shows definition updates, engine startup, and file inspection as separate stages, with elapsed time, recent paths, and live counts. The animation respects the macOS Reduce Motion setting. You can cancel at any stage. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Retry after the reported cooldown expires. Engine upgrades come separately through `brew upgrade clamav`.
 
-Results include signature names, file paths, and skipped items. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation. A scan by itself leaves files where they are.
+Open **Threat definitions** on the home screen to see the last successful update check, the newest installed daily database version, and its publication time from ClamAV’s database header. This view reads local information. It also identifies missing databases and the latest update failure, including the earliest retry time when FreshClam supplies one.
+
+Results include signature names, paths, and **Scan coverage**. Expand a category to see why items were skipped and what you can do. **Select for rescan** puts a saved path in Selected items for review. Starting the new scan checks definitions again. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation.
 
 ## Handle a detection
 
@@ -59,7 +61,7 @@ ClamAV inspects regular files, their nonempty macOS resource forks, and supporte
 
 This is an on-demand file scanner. Real-time interception, process-memory inspection, and automatic remediation are outside its scope. macOS privacy permissions determine which folders it can read. A result with zero detections describes the files ClamAV inspected during that scan.
 
-File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. App-update checks also contact Homebrew and its configured repositories. Photo comparisons run locally. No browser server or background system service is installed. The app stores definitions, the private quarantine, care reviews, and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. Each report keeps counts for the whole run and the first 250 details per category.
+File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. App-update checks also contact Homebrew and its configured repositories. Photo comparisons run locally. No browser server or background system service is installed. The app stores definitions, the private quarantine, care reviews, and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. New reports keep full category counts, up to 250 detection details, and 25 example paths per coverage category. Each skipped item contributes once, under its primary reason. An inaccessible folder counts as one folder because its contents could not be listed. Older reports keep their original list of skipped items.
 
 ## Terminal use
 
@@ -67,6 +69,7 @@ The command-line entry point uses the same update and detection pipeline.
 
 ```sh
 /usr/bin/python3 scanner.py quick
+/usr/bin/python3 scanner.py health
 /usr/bin/python3 scanner.py full
 /usr/bin/python3 scanner.py home
 /usr/bin/python3 scanner.py custom -- "$HOME/Downloads/example.zip"

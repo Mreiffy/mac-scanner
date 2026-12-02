@@ -85,6 +85,39 @@ function showPhase(phase, scanScope) {
 function stamp(value) {
   return new Date(value).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 }
+function retryAdvice(failure) {
+  const retry = Date.parse(failure.retry_after);
+  if (Number.isFinite(retry)) {
+    return retry > Date.now() ? "Retry after " + stamp(retry) + "." : "The reported cooldown has ended. You can retry now.";
+  }
+  if (/cool-down|rate.limit|429/i.test(failure.message)) return "Retry after the cooldown specified by FreshClam.";
+  return "Start a new scan after resolving the update error.";
+}
+function renderHealth(health) {
+  const detail = el("health-detail");
+  detail.replaceChildren();
+  if (!health) {
+    el("health-status").textContent = "Status unavailable";
+    detail.append(node("p", "The app could not read local definition information. A scan will run a fresh check."));
+    return;
+  }
+  const checked = health.success?.checked;
+  el("health-status").textContent = health.failure ? "Last update failed" : checked
+    ? "Last verified " + stamp(checked) : "No successful check recorded";
+  const facts = node("dl", "");
+  for (const [label, value] of [
+    ["Last verified", checked ? stamp(checked) : "No successful check recorded"],
+    ["Local daily version", health.daily?.version || "Unavailable"],
+    ["Published by ClamAV", health.daily?.published ? stamp(health.daily.published) : "Unavailable"],
+    ["Update source", "database.clamav.net"]
+  ]) facts.append(node("dt", label), node("dd", value));
+  detail.append(facts, node("p", "FreshClam checks all three official databases before every scan."));
+  if (health.missing?.length) detail.append(node("p", "Missing local databases: " + health.missing.join(", ") + "."));
+  if (health.failure) {
+    const title = health.failure.at ? "Update failed " + stamp(health.failure.at) : "Update failed";
+    detail.append(node("strong", title), node("p", health.failure.message), node("p", retryAdvice(health.failure)));
+  }
+}
 function headline(r) {
   const hits = r.detections === 1 ? "1 detection" : r.detections + " detections";
   if (r.state === "failed" || r.state === "cancelled") {
@@ -143,6 +176,48 @@ function details(container, title, entries, total, reportID, reveal) {
   }
   if (total > entries.length) container.append(node("p", "Showing the first " + entries.length + " of " + total + "."));
 }
+const coverageGroups = {
+  folder_access: ["Folders with restricted access", "macOS denied access to these folders. Their contents could not be counted. Retry after reviewing access in System Settings.", true],
+  access: ["Items with restricted access", "Check the item’s read permissions, then retry.", true],
+  encrypted: ["Encrypted content", "ClamAV could not inspect the protected contents. If you already have a trusted decrypted copy, choose that copy for a new scan."],
+  cloud: ["Cloud-only content", "Download the item from its provider, then retry.", true],
+  changed: ["Changed during the scan", "Retry when the item has finished changing. Choose its new location if it has moved.", true],
+  missing: ["Missing items", "Choose the item’s current location in Selected items."],
+  oversized: ["Files over the size limit", "These items exceed the scanner’s 400 MiB limit."],
+  engine_limit: ["Inspection limits reached", "Size, expansion, time, or nesting limits prevented complete inspection."],
+  special: ["Special files", "Sockets, devices, and other special files are outside file-scan coverage."],
+  excluded: ["Scanner data", "The app excludes its own working files and quarantine."],
+  read_error: ["Read errors", "Check that the disk is connected and the item is readable, then retry.", true],
+  engine_error: ["Other inspection errors", "Review the engine message for each item. You can select the item for another scan.", true]
+};
+function coverageDetails(box, r) {
+  if (!r.coverage) {
+    details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
+    return;
+  }
+  if (!r.skipped) return;
+  box.append(node("h2", "Scan coverage"));
+  for (const [key, total] of Object.entries(r.coverage).sort((a, b) => b[1] - a[1])) {
+    const [title, advice, retryable] = coverageGroups[key] || ["Other items", "Review the details below."];
+    const group = node("details", "", "coverage-group");
+    group.append(node("summary", title + " · " + total.toLocaleString()), node("p", advice, "meta"));
+    let shown = 0;
+    r.issues.forEach((item, index) => {
+      if (item.category !== key) return;
+      shown++;
+      const row = node("div", "", "detail");
+      row.append(node("strong", item.path), node("div", item.reason));
+      if (retryable && r.saved !== false) {
+        const button = node("button", "Select for rescan", "text-button");
+        button.onclick = () => send("selectIssue", {id: r.id, index});
+        row.append(button);
+      }
+      group.append(row);
+    });
+    if (shown < total) group.append(node("p", "Showing " + shown + " of " + total.toLocaleString() + " items.", "meta"));
+    box.append(group);
+  }
+}
 function showResult(r) {
   window.clearInterval(elapsedTimer);
   active = false;
@@ -157,14 +232,17 @@ function showResult(r) {
   const box = el("details");
   box.replaceChildren();
   if (r.notice) box.append(node("p", r.notice, "meta"));
+  if (r.health_notice) box.append(node("p", r.health_notice, "meta"));
+  if (r.definition_failure) box.append(node("p", retryAdvice(r.definition_failure), "meta"));
   details(box, "Detected files", r.findings, r.detections, r.id, r.saved !== false);
-  details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
+  coverageDetails(box, r);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", scopes[r.scope][0] + " · " + stamp(r.finished), "meta"));
   if (r.scope === "full") box.append(node("p", "Coverage includes accessible files on the startup System and Data volumes. Other mounts and scanner working directories are excluded.", "meta"));
   for (const path of r.roots) box.append(node("div", path, "path-detail detail"));
   if (r.definitions) box.append(node("p", "Definitions checked " + stamp(r.definitions.checked) +
-    " · Daily database " + r.definitions.versions.daily, "meta"));
+    " · Daily database " + r.definitions.versions.daily +
+    (r.definitions.published ? " · Published " + stamp(r.definitions.published) : ""), "meta"));
   if (combinedScanPending) {
     box.append(control("View Mac care review",()=>goCare(),"secondary"));
     combinedScanPending = false;
@@ -174,8 +252,10 @@ function showResult(r) {
 window.receiveScanner = function(event) {
   if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
+    case "definitionHealth": renderHealth(event.value); break;
     case "history": setHistory(event.items); break;
     case "selection":
+      if (el("home").hidden) { returnToHistory = false; showScreen("home"); }
       selection = event.items;
       el("selected-paths").replaceChildren(...selection.map(path => node("li", path)));
       el("selection-count").textContent = selection.length === 1 ? "1 item selected" : selection.length + " items selected";
@@ -199,6 +279,9 @@ window.receiveScanner = function(event) {
 };
 document.querySelectorAll("[data-scope]").forEach(b => b.onclick = () => chooseScope(b.dataset.scope));
 el("choose").onclick = () => send("choose");
+el("definition-health").ontoggle = () => {
+  if (el("definition-health").open && window.webkit?.messageHandlers?.scanner) send("definitionHealth");
+};
 el("start").onclick = () => {
   if (active) return;
   if (scope === "custom" && !selection.length) { send("choose"); return; }

@@ -24,6 +24,7 @@ APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 FILE_LIMIT = 400 * 1024 * 1024
 DATABASES = ("daily", "main", "bytecode")
 MAX_DETAIL = 250
+MAX_COVERAGE_EXAMPLES = 25
 DATA_VOLUME = Path("/System/Volumes/Data")
 # These directories can mount other disks, network shares, or virtual devices.
 # The Data volume is visited separately after the normal Finder-visible paths.
@@ -35,6 +36,100 @@ CONFIRMED = re.compile(r"\b(daily|main|bytecode)\.(?:cvd|cld) (?:updated|databas
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def daily_databases(database):
+    """Read only the fixed-size CVD/CLD header. Field 8 is its UTC build epoch."""
+    found = []
+    for ext in ("cld", "cvd"):
+        try:
+            fd = os.open(database / ("daily." + ext), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fp:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                fields = fp.read(512).rstrip(b" \x00\r\n").split(b":")
+            if len(fields) < 3 or fields[0] != b"ClamAV-VDB" or not fields[2].isdigit():
+                continue
+            item = {"version": fields[2].decode("ascii")}
+            if len(fields) == 9 and fields[8].isdigit() and int(fields[8]) > 0:
+                try:
+                    item["published"] = datetime.datetime.fromtimestamp(int(fields[8]), datetime.timezone.utc).isoformat()
+                except (ValueError, OverflowError, OSError):
+                    pass
+            found.append(item)
+        except OSError:
+            continue
+    return sorted(found, key=lambda db: int(db["version"]), reverse=True)
+
+
+def last_check(state):
+    marker = state / "definition-check.json"
+    saved = {}
+    recorded = 0
+    try:
+        with marker.open("rb") as fp:
+            value = json.load(fp)
+            if isinstance(value, dict):
+                saved = {key: value[key] for key in ("success", "failure") if isinstance(value.get(key), dict)}
+            if saved:
+                recorded = os.fstat(fp.fileno()).st_mtime_ns
+    except (OSError, ValueError):
+        pass
+
+    # An older app may still finish scans after the upgrade. Also recover a
+    # completed check if persisting its separate status file failed.
+    candidates = []
+    for path in (state / "history").glob("*.json"):
+        try:
+            modified = path.stat().st_mtime_ns
+            if modified >= recorded:
+                candidates.append((modified, path))
+        except OSError:
+            continue
+    newer = {}
+    for _, path in sorted(candidates, reverse=True):
+        try:
+            report = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        success = report.get("definitions")
+        if isinstance(success, dict) and success.get("checked"):
+            newer["success"] = success
+            break
+        failure = report.get("definition_failure")
+        message = report.get("message")
+        if not failure and isinstance(message, str) and message.startswith("FreshClam could not confirm"):
+            failure = {"message": message, "at": report.get("finished")}
+        if "failure" not in newer and isinstance(failure, dict) and failure.get("at"):
+            newer["failure"] = failure
+    # Use the time of the check, not report completion: a long-running scan
+    # can finish saving just after another process has checked its definitions.
+    latest = saved.copy()
+    success = newer.get("success", {})
+    failure = newer.get("failure", {})
+    if success.get("checked", "") > saved.get("success", {}).get("checked", ""):
+        latest["success"] = success
+    if success.get("checked", "") > saved.get("failure", {}).get("at", ""):
+        latest.pop("failure", None)
+    if failure and failure.get("at", "") >= max(saved.get("failure", {}).get("at", ""),
+                                                latest.get("success", {}).get("checked", "")):
+        latest["failure"] = failure
+    return latest
+
+
+def definition_health(state):
+    database = state / "definitions"
+    installed = daily_databases(database)
+    missing = [name for name in DATABASES if not any((database / (name + ext)).is_file() for ext in (".cvd", ".cld"))]
+    return {**last_check(state), "daily": installed[0] if installed else None, "missing": missing}
+
+
+class UpdateFailure(RuntimeError):
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 def executable(name):
@@ -63,7 +158,7 @@ def update_definitions(database, temp):
     config.write_text("DatabaseMirror database.clamav.net\nMaxAttempts 2\nConnectTimeout 20\nReceiveTimeout 90\n")
     args = [executable("freshclam"), "--stdout", "--config-file=" + str(config), "--datadir=" + str(database)]
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-                            env={**os.environ, "LC_ALL": "C"})
+                            env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
     try:
         raw, _ = proc.communicate(timeout=900)
     except subprocess.TimeoutExpired:
@@ -80,8 +175,21 @@ def update_definitions(database, temp):
         cooldown = [line for line in lines if "cool-down until" in line.lower()]
         errors = [line for line in lines if "error" in line.lower() and "update failed" not in line.lower()]
         detail = (cooldown or errors or lines or ["No status from FreshClam."])[-1]
-        raise RuntimeError("FreshClam could not confirm all three databases. " + detail[:480])
-    return {"versions": versions, "checked": now()}
+        retry_after = None
+        match = re.search(r"cool-down until(?: after)?[: ]+([0-9-]{10} [0-9:]{8})", detail, re.I)
+        if match:
+            try:
+                retry_after = datetime.datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=datetime.timezone.utc).isoformat()
+            except ValueError:
+                pass
+        raise UpdateFailure("FreshClam could not confirm all three databases. " + detail[:480], retry_after)
+    result = {"versions": versions, "checked": now()}
+    for db in daily_databases(database):
+        if db["version"] == versions["daily"] and "published" in db:
+            result["published"] = db["published"]
+            break
+    return result
 
 
 @contextlib.contextmanager
@@ -153,6 +261,22 @@ def inspect_file(endpoint, fd):
     return "skipped", verdict
 
 
+def access_category(exc, directory=False):
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return "folder_access" if directory else "access"
+    if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ESTALE):
+        return "missing"
+    return "read_error"
+
+
+def engine_category(reason):
+    if reason.startswith("Heuristics.Encrypted."):
+        return "encrypted"
+    if reason.startswith("Heuristics.Limits.Exceeded"):
+        return "engine_limit"
+    return "engine_error"
+
+
 def inspect_resource_fork(endpoint, target, directory_fd):
     if sys.platform != "darwin":
         return None
@@ -162,13 +286,13 @@ def inspect_resource_fork(endpoint, target, directory_fd):
     except OSError as exc:
         if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENOTSUP):
             return None
-        return "skipped", exc.strerror
+        return "skipped", exc.strerror, access_category(exc)
     try:
         size = os.fstat(fd).st_size
         if not size:
             return None
         if size > FILE_LIMIT:
-            return "skipped", "Larger than the 400 MiB file limit"
+            return "skipped", "Larger than the 400 MiB file limit", "oversized"
         return inspect_file(endpoint, fd)
     finally:
         os.close(fd)
@@ -177,7 +301,7 @@ def inspect_resource_fork(endpoint, target, directory_fd):
 def new_report(scope, roots):
     return {"id": str(uuid.uuid4()), "started": now(), "scope": scope, "roots": list(map(str, roots)),
             "state": "running", "checked": 0, "detections": 0, "skipped": 0, "links": 0,
-            "findings": [], "issues": [], "definitions": None, "message": ""}
+            "findings": [], "issues": [], "coverage": {}, "definitions": None, "message": ""}
 
 
 def scan_paths(endpoint, roots, report, emit, excluded):
@@ -210,10 +334,12 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                   "detections": report["detections"], "skipped": report["skipped"]})
             last_progress = clock
 
-    def issue(path, reason):
+    def issue(path, reason, category):
         report["skipped"] += 1
-        if len(report["issues"]) < MAX_DETAIL:
-            report["issues"].append({"path": str(path), "reason": reason})
+        totals = report["coverage"]
+        totals[category] = totals.get(category, 0) + 1
+        if totals[category] <= MAX_COVERAGE_EXAMPLES:
+            report["issues"].append({"path": str(path), "reason": reason, "category": category})
 
     def inspect(path, meta, directory_fd=None):
         progress(path)
@@ -227,34 +353,34 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                 if stat.S_ISLNK(meta.st_mode):
                     report["links"] += 1
                 else:
-                    issue(path, "Special file")
+                    issue(path, "Special file", "special")
                 return
             if getattr(meta, "st_flags", 0) & SF_DATALESS:
-                issue(path, "Cloud content is not downloaded")
+                issue(path, "Cloud content is not downloaded", "cloud")
                 return
             if meta.st_size > FILE_LIMIT:
-                issue(path, "Larger than the 400 MiB file limit")
+                issue(path, "Larger than the 400 MiB file limit", "oversized")
                 return
             fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
         except OSError as exc:
-            issue(path, exc.strerror)
+            issue(path, exc.strerror, access_category(exc))
             return
         try:
             before = os.fstat(fd)
             if (not stat.S_ISREG(before.st_mode) or before.st_size > FILE_LIMIT or
                     getattr(before, "st_flags", 0) & SF_DATALESS or not os.path.samestat(meta, before)):
-                issue(path, "File changed before inspection")
+                issue(path, "File changed before inspection", "changed")
                 return
             # Transport errors abort the run. One dead engine cannot produce a clean report.
             verdict, name = inspect_file(endpoint, fd)
-            coverage = [name] if verdict == "skipped" else []
+            coverage = [(engine_category(name), name)] if verdict == "skipped" else []
             fork = inspect_resource_fork(endpoint, target, directory_fd)
             if fork and fork[0] == "detected":
                 match = fork[1] + " (resource fork)"
                 name = name + ", " + match if verdict == "detected" else match
                 verdict = "detected"
             elif fork and fork[0] == "skipped":
-                coverage.append("Resource fork: " + fork[1])
+                coverage.append((fork[2] if len(fork) > 2 else engine_category(fork[1]), "Resource fork: " + fork[1]))
             after = os.fstat(fd)
         finally:
             os.close(fd)
@@ -265,9 +391,9 @@ def scan_paths(endpoint, roots, report, emit, excluded):
         except OSError:
             stable = False
         if not stable:
-            coverage.append("File changed or moved during inspection. Rescan its current location.")
+            coverage.insert(0, ("changed", "File changed or moved during inspection. Rescan its current location."))
         if coverage:
-            issue(path, " · ".join(coverage))
+            issue(path, " · ".join(reason for _, reason in coverage), coverage[0][0])
         if not coverage or verdict == "detected":
             report["checked"] += 1
         if verdict == "detected":
@@ -288,17 +414,17 @@ def scan_paths(endpoint, roots, report, emit, excluded):
     def walk(path, meta, parent_fd=None):
         name = path if parent_fd is None else path.name
         if getattr(meta, "st_flags", 0) & SF_DATALESS:
-            issue(path, "Cloud folder is not downloaded")
+            issue(path, "Cloud folder is not downloaded", "cloud")
             return
         try:
             fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
         except OSError as exc:
-            issue(path, exc.strerror)
+            issue(path, exc.strerror, access_category(exc, directory=True))
             return
         try:
             info = os.fstat(fd)
             if not os.path.samestat(meta, info):
-                issue(path, "Folder changed before inspection")
+                issue(path, "Folder changed before inspection", "changed")
                 return
             identity = (info.st_dev, info.st_ino)
             if identity in excluded_dirs:
@@ -315,7 +441,7 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             try:
                 names = os.listdir(fd)
             except OSError as exc:
-                issue(path, exc.strerror)
+                issue(path, exc.strerror, access_category(exc, directory=True))
                 return
             for name in names:
                 item = path / name
@@ -324,7 +450,7 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                 try:
                     entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 except OSError as exc:
-                    issue(item, exc.strerror)
+                    issue(item, exc.strerror, access_category(exc))
                     continue
                 if full and entry.st_dev not in startup_devices:
                     continue
@@ -333,7 +459,7 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                 else:
                     inspect(item, entry, fd)
         except RecursionError:
-            issue(path, "Folder nesting exceeds the traversal limit")
+            issue(path, "Folder nesting exceeds the traversal limit", "engine_limit")
         finally:
             os.close(fd)
 
@@ -345,10 +471,10 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             if not stat.S_ISLNK(info.st_mode):
                 resolved = root.resolve()
                 if resolved in excluded_paths or excluded_paths.intersection(resolved.parents):
-                    issue(root, "Scanner data is excluded")
+                    issue(root, "Scanner data is excluded", "excluded")
                     continue
         except OSError as exc:
-            issue(root, exc.strerror)
+            issue(root, exc.strerror, access_category(exc))
             continue
         if stat.S_ISDIR(info.st_mode):
             walk(root, info)
@@ -356,13 +482,41 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             inspect(root, info)
 
 
+def atomic(path, value):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as fp:
+            json.dump(value, fp, ensure_ascii=True)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
 def save(report, history):
-    history.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=history, delete=False) as fp:
-        json.dump(report, fp, ensure_ascii=True)
-        fp.flush()
-        os.fsync(fp.fileno())
-    os.replace(fp.name, history / (report["id"] + ".json"))
+    atomic(history / (report["id"] + ".json"), report)
+
+
+def check_for_scan(report, database, temp, state):
+    # Called under the existing scan lock, so a rejected concurrent scan cannot
+    # replace the last successful check or clear a genuine update failure.
+    try:
+        success = update_definitions(database, temp)
+    except (RuntimeError, OSError) as exc:
+        failure = {"at": now(), "message": str(exc), "retry_after": getattr(exc, "retry_after", None)}
+        report["definition_failure"] = failure
+        try:
+            atomic(state / "definition-check.json", {**last_check(state), "failure": failure})
+        except OSError:
+            report["health_notice"] = "The definition check status could not be saved."
+        raise
+    try:
+        atomic(state / "definition-check.json", {"success": success})
+    except OSError:
+        report["health_notice"] = "The definition check status could not be saved."
+    return success
 
 
 def run_scan(scope, roots, emit, state_dir=APP_DATA):
@@ -379,7 +533,7 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA):
             with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
                 temp = Path(scratch)
                 emit({"event": "phase", "phase": "updating", "scope": scope})
-                report["definitions"] = update_definitions(database, temp)
+                report["definitions"] = check_for_scan(report, database, temp, state_dir)
                 emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
                 with private_engine(database, temp) as endpoint:
                     emit({"event": "phase", "phase": "scanning"})
@@ -426,12 +580,15 @@ def scan_roots(scope, paths, home, startup=Path("/")):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scope", choices=("quick", "full", "home", "custom"))
+    parser.add_argument("scope", choices=("quick", "full", "home", "custom", "health"))
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--json", action="store_true", help="emit newline-delimited JSON events")
     args = parser.parse_args()
     if (args.scope == "custom") != bool(args.paths):
         parser.error("Supply one or more paths only for a custom scan.")
+    if args.scope == "health":
+        print(json.dumps(definition_health(APP_DATA), ensure_ascii=True))
+        return 0
     roots = scan_roots(args.scope, args.paths, Path.home())
     def emit(event):
         if args.json or event["event"] == "result":

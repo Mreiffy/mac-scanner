@@ -9,6 +9,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var selected: [URL] = []
     private var awaitingQuit = false
     private var cancelRequested = false
+    private var readingHealth = false
+    private var refreshHealthAgain = false
     private let assets = Bundle.main.resourceURL!
     private let history = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Mac File Scanner/history")
@@ -62,6 +64,35 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     private func error(_ message: String) { send(["event": "error", "message": message]) }
 
+    private func sendDefinitionHealth() {
+        if readingHealth { refreshHealthAgain = true; return }
+        readingHealth = true
+        let script = assets.appendingPathComponent("scanner.py").path
+        DispatchQueue.global(qos: .utility).async {
+            let task = Process(), output = Pipe()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            task.arguments = ["-I", script, "health"]
+            task.standardOutput = output
+            var event: [String: Any] = ["event": "definitionHealth", "unavailable": true]
+            do {
+                try task.run()
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                task.waitUntilExit()
+                if task.terminationStatus == 0, let health = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    event = ["event": "definitionHealth", "value": health]
+                }
+            } catch { /* The window shows a health-read error and still permits a fresh scan. */ }
+            let result = event
+            DispatchQueue.main.async {
+                self.readingHealth = false
+                if self.refreshHealthAgain {
+                    self.refreshHealthAgain = false
+                    self.sendDefinitionHealth()
+                } else { self.send(result) }
+            }
+        }
+    }
+
     private func report(_ id: String) -> [String: Any]? {
         guard UUID(uuidString: id) != nil, id.count == 36 else { return nil }
         let url = history.appendingPathComponent(id).appendingPathExtension("json")
@@ -89,7 +120,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
-        case "ready": sendHistory()
+        case "ready": sendHistory(); sendDefinitionHealth()
+        case "definitionHealth": sendDefinitionHealth()
         case "care":
             guard worker == nil else { send(["event":"careError","message":"Wait for the scan to finish."]); return }
             care.handle(body) { self.start(scope:"quick") }
@@ -123,6 +155,15 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "report":
             if let id = body["id"] as? String, let r = report(id) { send(["event": "result", "report": r]) }
             else { error("This report is no longer available.") }
+        case "selectIssue":
+            guard worker == nil, !care.busy, let id = body["id"] as? String, let i = body["index"] as? Int,
+                  let issues = report(id)?["issues"] as? [[String: Any]], issues.indices.contains(i),
+                  let path = issues[i]["path"] as? String, path.hasPrefix("/") else {
+                error("The saved item is unavailable. Choose its current location in Selected items.")
+                return
+            }
+            selected = [URL(fileURLWithPath: path)]
+            send(["event": "selection", "items": [path]])
         case "reveal":
             guard let id = body["id"] as? String, let i = body["index"] as? Int,
                   let matches = report(id)?["findings"] as? [[String: Any]], matches.indices.contains(i),
@@ -176,6 +217,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     self.error(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before it could save a report.")
                 }
                 self.sendHistory()
+                self.sendDefinitionHealth()
                 if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate: true) }
             }
         }
