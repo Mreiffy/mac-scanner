@@ -230,7 +230,7 @@ def private_engine(database, temp):
     config.write_text(bundled_cert_config() + f'LocalSocket {endpoint}\nLocalSocketMode 600\nDatabaseDirectory "{database}"\n'
                       f'TemporaryDirectory {temp}\nForeground yes\nOfficialDatabaseOnly yes\n'
                       'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize 400M\nMaxScanSize 1000M\n'
-                      'MaxScanTime 120000\nMaxThreads 2\n')
+                      'MaxScanTime 120000\nMaxThreads 2\nSelfCheck 0\n')
     with (temp / "engine.log").open("wb") as log:
         proc = subprocess.Popen([executable("clamd"), "--config-file=" + str(config)],
                                 stdout=log, stderr=log, start_new_session=True, env=engine_environment())
@@ -581,8 +581,7 @@ def save(report, history):
 
 
 def check_for_scan(report, database, temp, state):
-    # Called under the existing scan lock, so a rejected concurrent scan cannot
-    # replace the last successful check or clear a genuine update failure.
+    # Definition refresh and engine loading share one short-lived lock across scan types.
     try:
         success = update_definitions(database, temp)
     except (RuntimeError, OSError) as exc:
@@ -600,11 +599,12 @@ def check_for_scan(report, database, temp, state):
     return success
 
 
-def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, history=True):
+def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False):
     report = new_report(scope, roots)
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
-        with (state_dir / "scan.lock").open("a") as lock:
+        lane = "preflight-scan.lock" if preflight else "scan.lock"
+        with (state_dir / lane).open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -615,14 +615,16 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
             database.mkdir(mode=0o700, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
                 temp = Path(scratch)
-                emit({"event": "phase", "phase": "updating", "scope": scope})
-                report["definitions"] = check_for_scan(report, database, temp, state_dir)
-                emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
                 with contextlib.ExitStack() as scan:
-                    if window_engine is None:
-                        endpoint = scan.enter_context(private_engine(database, temp))
-                    else:
-                        endpoint, report["engine_reused"] = window_engine.acquire(database, report["definitions"])
+                    emit({"event": "phase", "phase": "updating", "scope": scope})
+                    with (state_dir / "definitions.lock").open("a") as definitions_lock:
+                        fcntl.flock(definitions_lock, fcntl.LOCK_EX)
+                        report["definitions"] = check_for_scan(report, database, temp, state_dir)
+                        emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
+                        if window_engine is None:
+                            endpoint = scan.enter_context(private_engine(database, temp))
+                        else:
+                            endpoint, report["engine_reused"] = window_engine.acquire(database, report["definitions"])
                     emit({"event": "phase", "phase": "scanning"})
                     excluded = {state_dir, temp, temp.resolve()}
                     if window_engine is not None:
@@ -642,7 +644,7 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                 window_engine.close()
     report["finished"] = now()
     try:
-        if history: save(report, state_dir / "history")
+        if not preflight: save(report, state_dir / "history")
     except OSError as exc:
         report["saved"] = False
         report["notice"] = "Scan history could not be saved. File actions require a new scan. " + str(exc)

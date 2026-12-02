@@ -305,7 +305,7 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         stages = {"updating":"Checking official ClamAV definitions…","loading":"Preparing ClamAV…","scanning":"Inspecting the staged bytes…"}
         def scan_event(event):
             if event.get("phase") in stages: progress(stages[event["phase"]])
-        report = scanner.run_scan("custom",[candidate],scan_event,state_dir=state,wait=True,history=False)
+        report = scanner.run_scan("custom",[candidate],scan_event,state_dir=state,wait=True,preflight=True)
         result = {"sha256":digest,"rule_version":rules["version"],"definitions":(report.get("definitions") or {}).get("versions",{})}
         if report["detections"]: return dict(result,verdict="blocked",reasons=["malware-signature"])
         if report["state"] != "finished" or not result["definitions"] or report["checked"] != 1 or report["skipped"]:

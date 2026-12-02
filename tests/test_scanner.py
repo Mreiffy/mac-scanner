@@ -282,6 +282,29 @@ class ScannerTests(unittest.TestCase):
             update.assert_not_called()
             self.assertIn("already running", r["message"])
 
+    def test_skill_preflight_runs_during_full_scan_and_serializes_definition_loading(self):
+        self.data.mkdir()
+        def exclusive_available(path):
+            with path.open("a") as check:
+                try:
+                    scanner.fcntl.flock(check, scanner.fcntl.LOCK_EX | scanner.fcntl.LOCK_NB)
+                    return True
+                except BlockingIOError:
+                    return False
+        @contextlib.contextmanager
+        def engine(*args):
+            self.assertFalse(exclusive_available(self.data/"definitions.lock"))
+            yield "test"
+        def inspect(*args):
+            self.assertTrue(exclusive_available(self.data/"definitions.lock"))
+            self.assertFalse(exclusive_available(self.data/"preflight-scan.lock"))
+        with (self.data/"scan.lock").open("a") as normal, patch.object(scanner,"check_for_scan",return_value={}), \
+                patch.object(scanner,"private_engine",engine), patch.object(scanner,"scan_paths",inspect):
+            scanner.fcntl.flock(normal,scanner.fcntl.LOCK_EX)
+            report = scanner.run_scan("custom",[self.files],lambda e: None,self.data,preflight=True)
+        self.assertEqual(report["state"],"finished")
+        self.assertFalse((self.data/"history").exists())
+
     def test_window_engine_reuses_only_the_verified_unchanged_database(self):
         database = self.data / "definitions"
         database.mkdir(parents=True)

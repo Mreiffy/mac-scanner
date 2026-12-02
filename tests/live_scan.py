@@ -1,5 +1,6 @@
 """Opt-in live check. Requires ClamAV and its official update service."""
 import base64
+import fcntl
 import json
 import os
 import subprocess
@@ -77,8 +78,10 @@ def main():
         assert not care.vault_list(state)
         # Use the packaged CLI, its TLS stack, the published rule feed, and real AV.
         url = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/91e6a3e3f214a3098280f063c39d616ae0194e58/README.md"
-        preflight = subprocess.run([str(resources/"mac-scanner-preflight"), "--keep", "--", url],
-                                   env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
+        with (state/"scan.lock").open("a") as foreground:
+            fcntl.flock(foreground,fcntl.LOCK_EX)
+            preflight = subprocess.run([str(resources/"mac-scanner-preflight"), "--keep", "--", url],
+                                       env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=240)
         checked = json.loads(preflight.stdout)
         assert preflight.returncode == 0 and checked["verdict"] == "no_known_matches", checked
         kept = Path(checked["retained_path"])
