@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory() as tmp:
             try:
                 assert "Waiting for the current scan" in install.stdout.readline()
                 assert install.poll() is None and (target / "Contents").stat().st_ino == contents_identity
+                with (state/"care.lock").open("a") as unrelated:
+                    fcntl.flock(unrelated,fcntl.LOCK_SH | fcntl.LOCK_NB)
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
             assert install.wait(timeout=40) == 0
