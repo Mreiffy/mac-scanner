@@ -51,7 +51,7 @@ Results include signature names, paths, and **Scan coverage**. Expand a category
 
 ## Mac care
 
-Choose tools from the sidebar or use the navigation menu in a compact window. **Review my Mac** inventories cleanup and storage candidates, samples performance, checks Homebrew app updates, and then runs a quick malware scan. The activity panel shows the current review step and elapsed time. During a malware scan, it shows definition checks, engine preparation, file counts, and the latest item reported by the worker. Each removal or upgrade remains a separate decision.
+Choose tools from the sidebar or use the navigation menu in a compact window. **Review my Mac** inventories cleanup and storage candidates, samples performance and then runs a quick malware scan. It checks Homebrew app updates in parallel. Homebrew update checks can run alongside malware scans and file reviews. Open the activity menu in the upper-right corner to return to a running task. You can read saved reports and use Performance while a scan runs. The activity panel shows the current review step and elapsed time. During a malware scan, it shows definition checks, engine preparation, file counts, and the latest item reported by the worker. Each removal or upgrade remains a separate decision.
 
 | Tool | What you can do |
 | --- | --- |

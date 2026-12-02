@@ -3,8 +3,12 @@ const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","a
 let combinedScanPending = false, latestUpdateIssue = "";
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null, careBusy = false;
 let careLoaded = false;
-let schedule = {}, careTimer, careStarted;
-let cancellingReview = false;
+let schedule = {}, careTimer, actionStatus = "", actionStarted = 0;
+const careJobs = new Map();
+const jobIssues = new Map();
+const revisions = {review:0, updates:0, vault:0};
+const jobLabels = {inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
+const reviewTabs = ["review","cleanup","storage","apps"];
 function updateSchedule(value) {
   schedule = value;
   if (!el("care").hidden && careTab === "review") renderCare();
@@ -36,56 +40,97 @@ function sizeText(bytes) {
 function control(label, fn, cls="secondary") {
   const b=node("button",label,cls); b.onclick=fn; return b;
 }
-function lockCare(value, message="", cancellable=false) {
-  const wasBusy = careBusy;
-  careBusy = value;
+function reviewJob() {
+  return careJobs.get("inventory") || careJobs.get("combined");
+}
+function conflict(op) {
+  if (careBusy) return "Finish the current action first.";
+  if (op === "uninstallSelf" && (active || careJobs.size)) return "Finish running tasks before uninstalling Mac Scanner.";
+  if (careJobs.has(op)) return "This check is already running.";
+  if (["inventory","combined","file","upgrade"].includes(op) && reviewJob()) return "Wait for the file review to finish.";
+  if (["file","upgrade","combined","scan"].includes(op) && active) return "Wait for the current scan to finish.";
+  if (op === "scan" && (careJobs.has("combined") || combinedScanPending)) return "Mac care has a quick scan scheduled.";
+  if (op === "upgrade" && careJobs.has("updates")) return "Wait for Homebrew to finish checking updates.";
+  return "";
+}
+function operationButton(label, op, run, cls) {
+  const b = control(label, run, cls);
+  b.dataset.operation = op;
+  return b;
+}
+function refreshControls() {
+  for (const b of document.querySelectorAll("[data-operation], .scan-selection, #start")) {
+    const reason = conflict(b.dataset.operation || "scan");
+    b.disabled = Boolean(reason);
+    b.title = reason;
+  }
+  for (const b of document.querySelectorAll("[data-destination], #back-care, #back-results, #back-history")) b.disabled = careBusy;
+  refreshActivity();
+}
+function paintFeedback() {
+  const inCare = !el("care").hidden;
+  const job = inCare && (reviewTabs.includes(careTab) && reviewJob() ||
+    (careTab === "apps" && careJobs.get("updates")) ||
+    (careTab === "performance" && careJobs.get("performance")) || careJobs.get("overview"));
+  const issue = inCare && (jobIssues.get(careTab) || "");
+  const busy = Boolean(careBusy || job);
+  const message = careBusy ? actionStatus : job?.message || issue || actionStatus;
   const feedback = el("care-feedback");
-  const target = el("results").hidden ? el("care-content") : el("result-counts");
-  target.before(feedback);
-  feedback.hidden = !message;
-  feedback.classList.toggle("busy", value);
-  el("care-status").textContent = message;
-  el("care-content").setAttribute("aria-busy",String(value));
-  el("stop-review").hidden = !cancellable;
-  for (const b of document.querySelectorAll("#care-content button, [data-destination], #back-care, #back-results, #start, .remedy")) b.disabled = value || active;
-  if (value && !wasBusy) {
-    careStarted = performance.now();
-    const tick = () => el("care-elapsed").textContent = elapsedText(Math.floor((performance.now() - careStarted) / 1000));
+  (el("results").hidden ? el("care-content") : el("result-counts")).before(feedback);
+  feedback.hidden = !message || (!inCare && el("results").hidden);
+  feedback.classList.toggle("busy", busy);
+  if (el("care-status").textContent !== (message || "")) el("care-status").textContent = message || "";
+  el("care-content").setAttribute("aria-busy",String(busy));
+  el("stop-review").hidden = !job || !["inventory","combined"].includes(job.op) || careBusy;
+  el("stop-review").disabled = Boolean(job?.cancelling);
+  el("stop-review").textContent = job?.cancelling ? "Cancelling…" : "Cancel review";
+  el("care-elapsed").hidden = !busy;
+  window.clearInterval(careTimer);
+  if (busy) {
+    const start = careBusy ? actionStarted : job.started;
+    const tick = () => el("care-elapsed").textContent = elapsedText(Math.floor((performance.now() - start) / 1000));
     tick();
     careTimer = window.setInterval(tick, 1000);
-    setActivity("Working", true);
-  } else if (!value) {
-    window.clearInterval(careTimer);
-    cancellingReview = false;
-    el("stop-review").disabled = false;
-    el("stop-review").textContent = "Cancel review";
-    if (!active) setActivity("Idle", false);
   }
-  el("care-elapsed").hidden = !value;
+}
+function lockCare(value, message="") {
+  careBusy = value;
+  actionStatus = message;
+  if (value) actionStarted = performance.now();
+  paintFeedback();
+  refreshControls();
 }
 function requestCare(op, extra={}, message="Working…") {
-  if (careBusy) return;
+  const resource = op === "batch" || op === "act" ? (extra.operation === "upgrade" ? "upgrade" : "file") : op;
+  if (conflict(resource)) return;
   error("");
-  if (send("care",{op,...extra})) {
-    const review = ["inventory","combined"].includes(op);
-    lockCare(true,message,review);
-    if (review) setActivity("Review running", true);
-    if (op === "updates") setActivity("Checking updates", true);
-  }
+  if (!send("care",{op,...extra})) return;
+  if (Object.hasOwn(jobLabels, op)) {
+    const tab = {updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
+    careJobs.set(op, {op, tab, message, started:performance.now(), revisions:{...revisions}});
+    jobIssues.delete(tab);
+    actionStatus = "";
+    paintFeedback();
+    refreshControls();
+    if (op === "combined" && !careJobs.has("updates")) startUpdateCheck();
+  } else lockCare(true,message);
+}
+function startUpdateCheck() {
+  requestCare("updates", {}, "Refreshing Homebrew and checking installed casks…");
 }
 function careAction(label, ref, operation) {
   const key=[ref.source,ref.id,ref.index].join("/");
   if (completedActions.has(key)) return node("span",completedActions.get(key),"meta");
-  const b=control(label,()=>requestCare("act",{ref,operation},"Preparing your confirmation…"),"text-button remedy");
+  const b=operationButton(label,operation === "upgrade" ? "upgrade" : "file",()=>requestCare("act",{ref,operation},"Preparing your confirmation…"),"text-button remedy");
   b.dataset.ref=key;
   return b;
 }
 function goCare(tab="review") {
-  if (active || careBusy) return;
+  if (careBusy) return;
   const entering = el("care").hidden;
   careTab = tab;
   showScreen("care");
-  lockCare(false);
+  actionStatus = "";
   renderCare();
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
@@ -100,7 +145,7 @@ function listRows(box, title, rows, countLabel=true) {
   const bulk = rows.length && rows.every(item=>["junk","duplicate"].includes(item.kind));
   let apply;
   if (bulk) {
-    apply=control("Review selected files…",()=>requestCare("batch",{refs:[...selected].map(id=>({source:"catalog",id}))},"Checking selected files…"));
+    apply=operationButton("Review selected files…","file",()=>requestCare("batch",{refs:[...selected].map(id=>({source:"catalog",id}))},"Checking selected files…"));
     apply.hidden=true; section.append(apply);
   }
   for (const item of rows) {
@@ -137,7 +182,7 @@ function renderCare() {
   if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
-      control("Review my Mac",()=>requestCare("combined",{},"Reviewing files, apps, activity, and updates. A quick malware scan follows…"),"care-primary"));
+      operationButton("Review my Mac","combined",()=>requestCare("combined",{},"Reviewing files, apps, activity, and updates. A quick malware scan follows…"),"care-primary"));
     const art=document.createElement("img");art.src="folder.webp";art.alt="";hero.append(copy,art);box.append(hero);
     if(careReview) {
       box.append(node("p","Latest storage review · "+stamp(careReview.time),"meta"));
@@ -151,7 +196,7 @@ function renderCare() {
     scheduleControls(box);
     if (latestUpdateIssue) box.append(node("p","App update check unavailable: "+latestUpdateIssue,"meta"));
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
-    box.append(control("Uninstall Mac Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
+    box.append(operationButton("Uninstall Mac Scanner…","uninstallSelf",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
   } else if(careTab==="vault") {
     box.append(node("p","Isolated files stay here until you restore or permanently delete them.","intro"));
     if (!careVault.length && careLoaded) {
@@ -171,7 +216,7 @@ function renderCare() {
       r.append(actions);box.append(r);
     }
   } else if(careTab==="performance") {
-    box.append(node("p","Inspect disk space, CPU use, memory, and running apps.","intro"),control("Refresh activity",()=>requestCare("performance",{},"Measuring current activity…")));
+    box.append(node("p","Inspect disk space, CPU use, memory, and running apps.","intro"),operationButton("Refresh activity","performance",()=>requestCare("performance",{},"Measuring current activity…")));
     if(careMetrics) {
       const m=careMetrics;
       box.append(node("p",sizeText(m.free)+" free of "+sizeText(m.total)+" · One-minute load average "+m.load.toFixed(1),"meta"));
@@ -197,7 +242,7 @@ function renderCare() {
     const reviewCard = node("div", "", "review-card");
     reviewCard.append(node("h2", "File and app review"),
       node("p", "One review finds items for Cleanup, Storage, and Applications. You choose what to remove.", "meta"),
-      control(careReview ? "Refresh file review" : "Review files and apps",
+      operationButton(careReview ? "Refresh file review" : "Review files and apps", "inventory",
         () => requestCare("inventory", {}, "Starting the file and app review…"), "care-primary"));
     box.append(reviewCard);
     if(careReview) {
@@ -218,16 +263,75 @@ function renderCare() {
       if(careTab==="apps"){ listRows(box,"Installed apps",g.apps);listRows(box,"Associated app data",g.leftovers); }
     }
     if(careTab==="apps") {
-      box.append(node("h2","App updates"),control("Check Homebrew updates",()=>requestCare("updates",{},"Refreshing Homebrew and checking installed casks…")));
-      if(careUpdates) { box.append(node("p","Checked "+stamp(careUpdates.time),"meta"));listRows(box,"Available cask updates",careUpdates.items); }
-      links(box,[["Open App Store updates","store"],["Open Software Update","system"]]);
+      const updates = node("div", "");
+      updates.id = "app-updates";
+      box.append(updates);
+      renderUpdates();
     }
   }
-  lockCare(careBusy,el("care-status").textContent,!el("stop-review").hidden);
+  paintFeedback();
+  refreshControls();
+}
+function renderUpdates() {
+  const box = el("app-updates");
+  if (!box) return;
+  box.replaceChildren(node("h2","App updates"),
+    operationButton("Check Homebrew updates","updates",startUpdateCheck));
+  if (latestUpdateIssue) box.append(node("p",latestUpdateIssue,"meta"));
+  if (careUpdates) {
+    box.append(node("p","Checked "+stamp(careUpdates.time),"meta"));
+    listRows(box,"Available cask updates",careUpdates.items);
+  }
+  links(box,[["Open App Store updates","store"],["Open Software Update","system"]]);
+}
+function receiveJob(e) {
+  const job = careJobs.get(e.op);
+  if (e.event === "careProgress") {
+    if (job && !job.cancelling) { job.message = e.message; paintFeedback(); }
+    return;
+  }
+  careJobs.delete(e.op);
+  if (e.event === "careError") {
+    jobIssues.set(job?.tab || careTab,e.message);
+    if (e.op === "updates") { latestUpdateIssue = e.message; renderUpdates(); }
+    el("announce").textContent = e.message;
+  } else {
+    const v = e.value;
+    if (e.op === "overview") {
+      careLoaded = true;
+      if (!job || job.revisions.vault === revisions.vault) careVault = v.vault;
+      if (!job || job.revisions.review === revisions.review) careReview = v.review;
+      if (!job || job.revisions.updates === revisions.updates) careUpdates = v.updates;
+      if (v.notices?.length) jobIssues.set(job?.tab || careTab,v.notices.join(" "));
+    }
+    if (e.op === "combined" || e.op === "inventory") {
+      ++revisions.review;
+      careReview = e.op === "combined" ? v.review : v;
+      if (e.op === "combined") {
+        careMetrics = v.performance;
+        combinedScanPending = true;
+      }
+    }
+    if (e.op === "performance") careMetrics = v;
+    if (e.op === "updates") {
+      ++revisions.updates;
+      careUpdates = v;
+      latestUpdateIssue = "";
+      renderUpdates();
+      const count = v.items.length;
+      el("announce").textContent = count ? count + " Homebrew updates available." : "Homebrew apps are up to date.";
+    }
+    if (!el("care").hidden && (e.op === "overview" ||
+        e.op === "performance" && careTab === "performance" ||
+        ["combined","inventory"].includes(e.op) && reviewTabs.includes(careTab))) renderCare();
+  }
+  paintFeedback();
+  refreshControls();
 }
 function receiveCare(e) {
+  if (Object.hasOwn(jobLabels,e.op)) { receiveJob(e); return; }
   if (e.event === "careProgress") {
-    if (careBusy && !cancellingReview) el("care-status").textContent = e.message;
+    if (careBusy) { actionStatus = e.message; paintFeedback(); }
     return;
   }
   if(e.event==="careNotice"){error(e.message);return;}
@@ -242,6 +346,7 @@ function receiveCare(e) {
     return;
   }
   if(e.event==="careApplied") {
+    ++revisions.vault;
     careVault=e.value.vault;
     const k=[e.ref.source,e.ref.id,e.ref.index].join("/");
     const label={trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated",evict:"Local download removed"}[e.operation];
@@ -253,18 +358,12 @@ function receiveCare(e) {
     renderCare(); el("announce").textContent=label; lockCare(false,label);
     return;
   }
-  const v=e.value;
-  if(e.op==="overview"){ careLoaded=true; careVault=v.vault;careReview=v.review;careUpdates=v.updates; if(v.notices?.length) lockCare(false,v.notices.join(" ")); }
-  if(e.op==="combined"){ careReview=v.review; careMetrics=v.performance; careUpdates=v.updates; latestUpdateIssue=v.update_issue; combinedScanPending=true; }
-  if(e.op==="inventory") careReview=v;
-  if(e.op==="performance") careMetrics=v;
-  if(e.op==="updates"){careUpdates=v;latestUpdateIssue="";}
-  renderCare();
+
 }
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;
   button.onclick = () => {
-    if (careBusy || active) return;
+    if (careBusy) return;
     if (route === "scan") openScanner();
     else if (route === "history") showHistory();
     else goCare(route);
@@ -272,12 +371,12 @@ for (const button of document.querySelectorAll("[data-destination]")) {
 }
 el("back-care").onclick=()=>{if(!careBusy){showScreen("home");el("start").focus();}};
 el("stop-review").onclick = () => {
-  if (send("care",{op:"cancelReview"})) {
-    cancellingReview = true;
-    el("stop-review").disabled = true;
-    el("stop-review").textContent = "Cancelling…";
-    el("care-status").textContent = "Waiting for the review to stop.";
-    setActivity("Cancelling", true);
+  const job = reviewJob();
+  if (job && send("care",{op:"cancelReview"})) {
+    job.cancelling = true;
+    job.message = "Waiting for the review to stop.";
+    paintFeedback();
+    refreshActivity();
   }
 };
 showScreen("home");

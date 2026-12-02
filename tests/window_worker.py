@@ -1,4 +1,5 @@
 """Disposable worker for the native window test bundle."""
+import fcntl
 import json
 from pathlib import Path
 import signal
@@ -41,6 +42,9 @@ if __name__ == "__main__":
         sys.exit(0)
     assert sys.argv[1:] == ["--window-session"]
     assert json.loads(sys.stdin.readline()) == {"scope":"full","paths":[]}
+    assert (Path.home() / "brew-started").exists()
+    lock = (state / "scan.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     signal.signal(signal.SIGTERM, cancel)
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")

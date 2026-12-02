@@ -16,21 +16,24 @@ final class CareController {
     private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
-    private var task: Process?
+    static let checks: Set<String> = ["overview", "inventory", "combined", "updates", "performance"]
+    private var jobs: [String: Process] = [:]
     private var confirming = false
-    private var canCancelReview = false
     private var cancelledReview = false
     private var running: [String:NSRunningApplication] = [:]
-    var busy: Bool { task != nil || confirming }
+    var busy: Bool { !jobs.isEmpty || confirming }
+    var blocksScan: Bool { jobs["action"] != nil || confirming || jobs["combined"] != nil }
     init(window: NSWindow, send: @escaping ([String: Any]) -> Void) {
         self.window = window
         self.send = send
     }
 
-    private func failure(_ message: String) { send(["event":"careError", "message":message]) }
+    private func failure(_ message: String, op: String = "action") { send(["event":"careError", "op":op, "message":message]) }
 
     private func query(_ request: [String: Any], then: @escaping ([String: Any]) -> Void) {
-        guard task == nil else { failure("A review is already running."); return }
+        let operation = request["op"] as? String ?? ""
+        let key = Self.checks.contains(operation) ? operation : "action"
+        guard jobs[key] == nil else { return }
         let proc = Process()
         let input = Pipe(), output = Pipe()
         proc.executableURL = WorkerRuntime.python
@@ -41,12 +44,11 @@ final class CareController {
             inputMessage["streamProgress"] = true
             let data = try JSONSerialization.data(withJSONObject: inputMessage)
             try proc.run()
-            task = proc
-            canCancelReview = ["combined","inventory"].contains(request["op"] as? String ?? "")
-            cancelledReview = false
+            jobs[key] = proc
+            if key == "combined" || key == "inventory" { cancelledReview = false }
             input.fileHandleForWriting.write(data)
             input.fileHandleForWriting.closeFile()
-        } catch { failure(error.localizedDescription); return }
+        } catch { failure(error.localizedDescription, op:key); return }
         DispatchQueue.global(qos: .userInitiated).async {
             // Each line is one JSON frame. Search each incoming chunk once, even
             // when the final catalog spans many pipe reads.
@@ -62,8 +64,8 @@ final class CareController {
                     if let frame = (try? JSONSerialization.jsonObject(with: partial)) as? [String: Any] {
                         if let message = frame["progress"] as? String {
                             DispatchQueue.main.async {
-                                if self.task === proc && !self.cancelledReview {
-                                    self.send(["event":"careProgress", "message":message])
+                                if self.jobs[key] === proc && !self.cancelledReview {
+                                    self.send(["event":"careProgress", "op":key, "message":message])
                                 }
                             }
                         } else { response = frame }
@@ -76,11 +78,13 @@ final class CareController {
             let final = response
             proc.waitUntilExit()
             DispatchQueue.main.async {
-                self.task = nil
-                self.canCancelReview = false
-                if self.cancelledReview { self.failure("Review cancelled. Your files stayed in place."); return }
+                self.jobs.removeValue(forKey:key)
+                if (key == "combined" || key == "inventory") && self.cancelledReview {
+                    self.failure("Review cancelled. Your files stayed in place.", op:key)
+                    return
+                }
                 guard final?["ok"] as? Bool == true, let value = final?["value"] as? [String: Any] else {
-                    self.failure(final?["message"] as? String ?? "The review ended before it completed.")
+                    self.failure(final?["message"] as? String ?? "The review ended before it completed.", op:key)
                     return
                 }
                 then(value)
@@ -129,16 +133,26 @@ final class CareController {
         }
     }
 
-    func handle(_ body: [String: Any], reviewCompleted: @escaping () -> Void) {
+    func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
         if op == "cancelReview" {
-            if canCancelReview, let process = task, process.isRunning { cancelledReview = true; process.terminate() }
+            if let process = jobs["inventory"] ?? jobs["combined"], process.isRunning { cancelledReview = true; process.terminate() }
             return
         }
-        if busy { failure("Please wait for the current operation to finish."); return }
+        let reviewing = jobs["inventory"] != nil || jobs["combined"] != nil
+        let fileAction = op == "act" || op == "batch"
+        if jobs[op] != nil { return }
+        if confirming || jobs["action"] != nil ||
+            ((op == "inventory" || op == "combined") && reviewing) ||
+            (op == "combined" && scanning) || (fileAction && (reviewing || scanning)) ||
+            (op == "uninstallSelf" && (busy || scanning)) ||
+            (body["operation"] as? String == "upgrade" && jobs["updates"] != nil) {
+            failure("Wait for the operation using these files to finish.", op:Self.checks.contains(op) ? op : "action")
+            return
+        }
         switch op {
         case "overview", "inventory", "performance", "updates", "combined":
-            query(["op":op]) { result in
+            query(["op":op, "separateUpdates":op == "combined"]) { result in
                 var value = result
                 if op == "performance" {
                     self.running = [:]

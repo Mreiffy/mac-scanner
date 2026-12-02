@@ -13,7 +13,7 @@ const phases = {
   scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
-let elapsedTimer, retryTimer, lastProgressTime;
+let elapsedTimer, retryTimer, lastProgressTime, backgroundReport, combinedReportID;
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -39,7 +39,8 @@ function showScreen(id) {
   for (const section of ["home", "working", "results", "history", "care"]) el(section).hidden = section !== id;
   const destination = id === "care" ? careTab : id === "history" || (id === "results" && returnToHistory) ? "history" : "scan";
   setNavigation(destination, {working:"Live scan", results:"Scan report"}[id]);
-  setActivity(id === "working" ? "Scan running" : "Idle", id === "working");
+  el("activity").open = false;
+  refreshActivity();
   toggleMenu(false);
   el("care-feedback").hidden = true;
   error("");
@@ -58,18 +59,43 @@ function setNavigation(destination, title) {
       el("nav-group").textContent = button.parentElement.querySelector("h2").textContent;
       el("nav-page").textContent = title || button.textContent;
     } else button.removeAttribute("aria-current");
-    button.disabled = active || careBusy;
+    button.disabled = careBusy;
   }
 }
-function setActivity(label, busy) {
-  el("activity-state").textContent = label;
-  el("activity-state").dataset.state = busy ? "busy" : "idle";
+function refreshActivity() {
+  const entries = [];
+  if (active) entries.push([el("working").dataset.cancelling ? "Cancelling scan" : "Scan running", openScanner]);
+  for (const [op, job] of careJobs) {
+    entries.push([job.cancelling ? "Cancelling review" : jobLabels[op], () => goCare(job.tab)]);
+  }
+  if (careBusy) entries.push(["Working", null]);
+  const status = el("activity-state");
+  status.textContent = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0] || "Idle";
+  status.dataset.state = entries.length ? "busy" : "idle";
+  const list = el("activity-list");
+  list.replaceChildren();
+  if (!entries.length) list.append(node("p", "No tasks running."));
+  for (const [label, open] of entries) {
+    if (open && !careBusy) list.append(control(label, open));
+    else list.append(node("p", label));
+  }
+  if (backgroundReport) list.append(control(headline(backgroundReport) + " · View report", openScanner));
 }
+document.addEventListener("pointerdown", event => {
+  if (!el("activity").contains(event.target)) el("activity").open = false;
+});
 function elapsedText(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") + " elapsed";
 }
 function openScanner() {
   returnToHistory = false;
+  if (active) { showScreen("working"); el("work-title").focus(); return; }
+  if (backgroundReport) {
+    const report = backgroundReport;
+    backgroundReport = null;
+    showResult(report);
+    return;
+  }
   showScreen("home");
   el("start").focus();
 }
@@ -78,6 +104,10 @@ document.querySelector(".sidebar").addEventListener("focusout", event => {
   if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) toggleMenu(false);
 });
 document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && el("activity").open) {
+    el("activity").open = false;
+    el("activity").querySelector("summary").focus();
+  }
   if (event.key === "Escape" && el("menu-toggle").getAttribute("aria-expanded") === "true") {
     toggleMenu(false);
     el("menu-toggle").focus();
@@ -114,18 +144,21 @@ function chooseScope(value) {
   el("start").textContent = scope === "custom" ? (chosen ? "Scan selection" : "Choose files or folders…") : "Start " + scopes[scope][0].toLowerCase();
 }
 function showPhase(phase, scanScope) {
-  const entering = el("working").hidden;
+  const entering = !active;
   if (entering) {
     active = true;
     lastProgressTime = null;
-    returnToHistory = false;
+    backgroundReport = null;
     el("cancel").disabled = false;
     el("cancel").textContent = "Cancel scan";
     el("counts").replaceChildren();
     el("current-path").textContent = "";
     el("recent-item").hidden = true;
     delete el("working").dataset.cancelling;
-    showScreen("working");
+    if (!combinedScanPending || (!el("care").hidden && careTab === "review")) {
+      returnToHistory = false;
+      showScreen("working");
+    }
     const start = performance.now();
     const tick = () => {
       const seconds = Math.floor((performance.now() - start) / 1000);
@@ -146,7 +179,8 @@ function showPhase(phase, scanScope) {
   if (scanScope) el("work-scope").textContent = scopes[scanScope][0];
   const [title, message] = phases[phase];
   el("work-title").textContent = title;
-  if (entering) el("work-title").focus();
+  if (entering && !el("working").hidden) el("work-title").focus();
+  refreshControls();
   el("announce").textContent = title;
   el("work-message").textContent = message;
   const steps = [...document.querySelectorAll(".stages [data-phase]")];
@@ -283,9 +317,9 @@ function details(container, title, entries, total, reportID, reveal) {
       const ref = {source:"finding", id:reportID, index};
       if (status === "quarantined" || status === "review") {
         actions.replaceChildren(control("Open Quarantine", () => goCare("vault"), "text-button"));
-        if (status === "review") actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button"));
+        if (status === "review") actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button scan-selection"));
       } else if (status === "restored") {
-        actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button"));
+        actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button scan-selection"));
       } else if (status) {
         actions.replaceChildren();
       } else if (item.identity && item.parent) {
@@ -335,7 +369,7 @@ function coverageDetails(box, r) {
       const row = node("div", "", "detail");
       row.append(node("strong", item.path), node("div", item.reason));
       if (retryable && r.saved !== false) {
-        const button = node("button", "Select for rescan", "text-button");
+        const button = node("button", "Select for rescan", "text-button scan-selection");
         button.onclick = () => send("selectIssue", {id: r.id, index});
         row.append(button);
       }
@@ -356,7 +390,7 @@ function addRetryControls(box, report) {
     }
   };
   if (!Number.isFinite(due) || due <= Date.now()) {
-    box.append(control("Retry this scan", restart));
+    box.append(control("Retry this scan", restart, "secondary scan-selection"));
     return;
   }
   const message = node("p", "", "meta");
@@ -374,12 +408,11 @@ function addRetryControls(box, report) {
     message.textContent = armed ? "Keep this result open. The same scan will retry at " + stamp(due) + "." : "";
     if (armed) waitForRetry();
   });
+  button.classList.add("scan-selection");
   box.append(button, message);
 }
 function showResult(r) {
   visibleReport = r;
-  window.clearInterval(elapsedTimer);
-  active = false;
   showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
   el("result-title").textContent = headline(r);
@@ -413,10 +446,8 @@ function showResult(r) {
   if (r.definitions) box.append(node("p", "Definitions checked " + stamp(r.definitions.checked) +
     " · Daily database " + r.definitions.versions.daily +
     (r.definitions.published ? " · Published " + stamp(r.definitions.published) : ""), "meta"));
-  if (combinedScanPending) {
-    box.append(control("View Mac care review",()=>goCare(),"secondary"));
-    combinedScanPending = false;
-  }
+  if (combinedReportID && combinedReportID === r.id) box.append(control("View Mac care review",()=>goCare(),"secondary"));
+  refreshControls();
   el("result-title").focus();
 }
 window.receiveScanner = function(event) {
@@ -446,9 +477,29 @@ window.receiveScanner = function(event) {
       el("current-path").textContent = event.path;
       el("recent-item").hidden = !event.path;
       break;
-    case "result": showResult(event.report); break;
+    case "savedReport": showResult(event.report); break;
+    case "result": {
+      const viewing = !el("working").hidden || !active;
+      window.clearInterval(elapsedTimer);
+      active = false;
+      if (combinedScanPending) { combinedReportID = event.report.id; combinedScanPending = false; }
+      if (viewing) { returnToHistory = false; showResult(event.report); }
+      else {
+        backgroundReport = event.report;
+        el("announce").textContent = headline(event.report);
+        refreshControls();
+      }
+      break;
+    }
+    case "scanError":
+      window.clearInterval(elapsedTimer);
+      active = false;
+      combinedScanPending = false;
+      if (!el("working").hidden) openScanner();
+      refreshControls();
+      error(event.message);
+      break;
     case "error":
-      if (active) { window.clearInterval(elapsedTimer); active = false; showScreen("home"); el("start").focus(); }
       error(event.message);
       break;
   }
@@ -459,7 +510,7 @@ el("definition-health").ontoggle = () => {
   if (el("definition-health").open && window.webkit?.messageHandlers?.scanner) send("definitionHealth");
 };
 el("start").onclick = () => {
-  if (active) return;
+  if (active || careBusy || careJobs.has("combined") || combinedScanPending) return;
   if (scope === "custom" && !selection.length) { send("choose"); return; }
   if (send("start", {scope})) showPhase("starting", scope);
 };
@@ -468,7 +519,7 @@ el("cancel").onclick = () => {
     el("working").dataset.cancelling = "true";
     el("cancel").disabled = true;
     el("cancel").textContent = "Cancelling…";
-    setActivity("Cancelling", true);
+    refreshActivity();
     el("stage-note").hidden = true;
     el("work-title").textContent = "Cancelling scan";
     el("work-message").textContent = "Waiting for the scan worker to stop.";
@@ -481,6 +532,6 @@ el("recent-scan").onclick = () => {
   send("report", {id:reports[0].id});
 };
 el("back-results").onclick = () => {
-  if (returnToHistory) showHistory(); else { showScreen("home"); el("start").focus(); }
+  if (returnToHistory) showHistory(); else openScanner();
 };
-el("back-history").onclick = () => { showScreen("home"); el("start").focus(); };
+el("back-history").onclick = openScanner;

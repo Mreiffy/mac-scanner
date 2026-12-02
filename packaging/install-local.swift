@@ -62,14 +62,18 @@ func install(_ source: URL, at target: URL) throws {
 
     let state = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Mac File Scanner")
     try fm.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let lock = open(state.appendingPathComponent("scan.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard lock >= 0 else { throw problem("Could not check whether the scanner is busy.") }
-    defer { close(lock) }
-    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
-        guard errno == EWOULDBLOCK else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        print("The update is ready. Waiting for the current scan or file operation to finish.")
-        fflush(stdout)
-        while flock(lock, LOCK_EX) != 0 { if errno != EINTR { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) } }
+    var locks: [Int32] = []
+    defer { for fd in locks { close(fd) } }
+    for name in ["care.lock", "scan.lock"] {
+        let lock = open(state.appendingPathComponent(name).path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw problem("Could not check whether the scanner is busy.") }
+        locks.append(lock)
+        if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            print("The update is ready. Waiting for the current scan or file operation to finish.")
+            fflush(stdout)
+            while flock(lock, LOCK_EX) != 0 { if errno != EINTR { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) } }
+        }
     }
 
     let replacing = fm.fileExists(atPath: target.path)

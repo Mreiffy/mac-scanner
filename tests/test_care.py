@@ -1,3 +1,4 @@
+import fcntl
 import os
 import plistlib
 import sys
@@ -24,6 +25,24 @@ class CareTests(unittest.TestCase):
         self.ref = {"source":"finding","id":self.report,"index":0}
         self.item = care.record(self.p, self.p.lstat(), "finding", "Test signature")
         care.atomic(self.state/"history"/(self.report + ".json"), {"findings":[self.item]})
+
+    def test_independent_work_and_conflicting_operations(self):
+        with care.operation_locks({"op":"updates"}, self.state):
+            with (self.state / "scan.lock").open("a") as scan:
+                fcntl.flock(scan, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for op in ("overview", "performance", "inventory"):
+                    with care.operation_locks({"op":op}, self.state):
+                        pass
+                with self.assertRaises(ValueError), care.operation_locks({"op":"apply"}, self.state):
+                    self.fail("A file operation raced a scan")
+            for req in ({"op":"updates"}, {"op":"apply","action":"upgrade"}):
+                with self.assertRaises(ValueError), care.operation_locks(req, self.state):
+                    self.fail("Conflicting Homebrew operations overlapped")
+            with (self.state / "care.lock").open("a") as installer, self.assertRaises(BlockingIOError):
+                fcntl.flock(installer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with care.operation_locks({"op":"inventory"}, self.state):
+            with self.assertRaises(ValueError), care.operation_locks({"op":"applyBatch"}, self.state):
+                self.fail("The catalog changed during an approved file action")
 
     def test_quarantine_restore_without_overwrite(self):
         care.execute(self.state,self.ref,"quarantine",str(self.p),[])

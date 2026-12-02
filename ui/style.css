@@ -43,6 +43,14 @@ h1:focus { outline: none; }
 .device small { display: block; color: #bed0c3; font-weight: 400; font-size: 11px; }
 .workspace { display: flex; flex-direction: column; min-height: 0; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 0 clamp(18px, 3vw, 48px); border-bottom: 1px solid var(--line); background: #fcfcfa; font-size: 13px; }
+#activity { position: relative; }
+#activity summary { list-style: none; padding: 5px; }
+#activity summary::-webkit-details-marker { display: none; }
+#activity summary::after { content: "⌄"; color: var(--muted); margin-left: 5px; }
+#activity-list { position: absolute; right: 0; top: 100%; z-index: 3; width: min(285px,75vw); padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 18px #18392d25; }
+#activity-list button { display: block; width: 100%; padding: 9px 10px; text-align: left; border: 0; border-radius: 6px; background: transparent; }
+#activity-list button:hover { background: var(--pale); }
+#activity-list p { margin: 5px; }
 .breadcrumb { display: flex; align-items: baseline; gap: 10px; color: var(--muted); }
 .breadcrumb strong { color: var(--ink); font-weight: 600; }
 #activity-state { display: inline-flex; align-items: center; gap: 7px; flex: none; font-size: 12px; font-weight: 600; color: var(--muted); }

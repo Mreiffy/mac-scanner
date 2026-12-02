@@ -1,5 +1,5 @@
 """Local inventory and guarded file actions used by the Mac care window."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes
 import errno
 import fcntl
@@ -692,6 +692,8 @@ def dispatch(req, state, progress=lambda message: None):
         review = inventory(state, progress)
         progress("Measuring CPU, memory, and disk activity")
         activity = performance()
+        if req.get("separateUpdates"):
+            return {"review":review, "performance":activity}
         try:
             progress("Checking Homebrew for application updates")
             apps = updates(state)
@@ -766,6 +768,32 @@ def dispatch(req, state, progress=lambda message: None):
     raise ValueError("Unknown operation.")
 
 
+@contextmanager
+def operation_locks(req, state):
+    op = req["op"]
+    names = []
+    writes_files = op in ("apply", "applyBatch")
+    if writes_files:
+        names.append("scan")
+    if op in ("inventory", "combined") or writes_files:
+        names.append("catalog")
+    if op == "overview" or writes_files:
+        names.append("vault")
+    if op == "updates" or (op == "combined" and not req.get("separateUpdates")) or req.get("action") == "upgrade":
+        names.append("homebrew")
+    with ExitStack() as files:
+        # Independent jobs share the installation gate. The installer takes it exclusively.
+        gate = files.enter_context((state / "care.lock").open("a"))
+        try:
+            fcntl.flock(gate, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            for name in names:
+                lock = files.enter_context((state / (name + ".lock")).open("a"))
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another operation is using these files. Try again when it finishes.") from None
+        yield
+
+
 def main():
     def cancel(_signum, _frame):
         raise KeyboardInterrupt
@@ -774,10 +802,7 @@ def main():
     try:
         req = json.load(sys.stdin)
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with (APP_DATA/"scan.lock").open("a") as lock:
-            if req["op"] in ("overview","inventory","combined","updates","apply","applyBatch"):
-                try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError: raise ValueError("A scan or review is running. Try again when it finishes.") from None
+        with operation_locks(req, APP_DATA):
             if req.get("streamProgress") and req["op"] in ("inventory", "combined"):
                 def progress(message):
                     print(json.dumps({"progress": message}), flush=True)

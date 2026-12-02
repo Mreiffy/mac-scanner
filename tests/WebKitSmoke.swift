@@ -56,6 +56,8 @@ func verifyScannerWindow() {
             }
             return
         }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
         testing = true
         let check = """
         (() => {
@@ -71,10 +73,47 @@ func verifyScannerWindow() {
             return false;
           }
           if (!\(checkedPicker)) return false;
+          if (!window.openedApps) {
+            window.openedApps = true;
+            document.querySelector('[data-destination="apps"]').click();
+            return false;
+          }
+          if (!window.startedBrew) {
+            const button = document.querySelector('[data-operation="updates"]');
+            if (!button || document.querySelector('#care-content').getAttribute('aria-busy') === 'true') return false;
+            button.click();
+            window.startedBrew = true;
+            return false;
+          }
+          if (!\(brewStarted)) return false;
           if (!window.requestedFull) {
+            if (!document.querySelector('[data-operation="updates"]').disabled ||
+                document.querySelector('[data-destination="scan"]').disabled) return false;
+            document.querySelector('[data-destination="scan"]').click();
             window.requestedFull = true;
             document.querySelector('[data-scope="full"]').click();
             document.querySelector('#start').click();
+            return false;
+          }
+          if (!window.visitedHistory) {
+            if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
+                document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
+            document.querySelector('#show-history').click();
+            document.querySelector('.history-row').click();
+            window.visitedHistory = true;
+            return false;
+          }
+          if (!window.finishedBrowsing) {
+            if (document.querySelector('#results').hidden || document.querySelector('#result-title').textContent !== 'One detection') return false;
+            if (!document.querySelector('#details .remedy')?.disabled) return false;
+            document.querySelector('[data-destination="apps"]').click();
+            window.finishedBrowsing = true;
+            return 'finish-brew';
+          }
+          if (!window.reopenedScan) {
+            if (document.querySelector('#care').hidden || !document.querySelector('#app-updates')?.textContent.includes('fixture-app')) return false;
+            document.querySelector('[data-destination="scan"]').click();
+            window.reopenedScan = true;
             return false;
           }
           if (!window.cancelledScan) {
@@ -85,7 +124,7 @@ func verifyScannerWindow() {
                 loupe.display === 'none' || loupe.animationName !== (reduced ? 'none' : 'examine') ||
                 document.querySelector('#working').hidden || document.querySelector('#work-scope').textContent !== 'Full scan' ||
                 document.querySelector('#activity-state').textContent !== 'Scan running' ||
-                !document.querySelector('#show-care').disabled ||
+                document.querySelector('#show-care').disabled ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
             window.cancelledScan = true;
@@ -175,6 +214,9 @@ func verifyScannerWindow() {
         """
         web.evaluateJavaScript(check) { result, _ in
             testing = false
+            if result as? String == "finish-brew" {
+                FileManager.default.createFile(atPath:home.appendingPathComponent("finish-brew").path, contents:Data())
+            }
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
                 if !finderTest {
                     finderTest = true
@@ -186,7 +228,7 @@ func verifyScannerWindow() {
                     board.releaseGlobally()
                     web.evaluateJavaScript("!document.querySelector('#home').hidden && document.querySelector('#selected-paths').textContent.includes('safe-finding.txt')") { ok, _ in
                         guard issue == nil, ok as? Bool == true else { exit(1) }
-                        print("Finder selection and saved quarantine/restore history verified.")
+                        print("Concurrent Homebrew check, live scan, history browsing, Finder selection and quarantine/restore verified.")
                         exit(0)
                     }
                     return

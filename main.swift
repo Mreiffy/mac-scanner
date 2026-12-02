@@ -137,7 +137,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     @discardableResult
     private func acceptSelection(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }) else { return false }
-        if ready && (worker != nil || care.busy || window.attachedSheet != nil) {
+        if ready && (worker != nil || care.blocksScan || window.attachedSheet != nil) {
             send(["event":"careNotice","message":"Finish the current operation, then select the Finder items again."])
             return false
         }
@@ -171,6 +171,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.callAsyncJavaScript("window.receiveScanner(event)", arguments: ["event": event], in: nil, in: .page) { _ in }
     }
 
+    private func scanError(_ message: String) { send(["event":"scanError", "message":message]) }
     private func error(_ message: String) { send(["event": "error", "message": message]) }
 
     private func sendDefinitionHealth() {
@@ -260,17 +261,16 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             } catch { self.error(error.localizedDescription) }
             send(DailyScan.status())
         case "retryReport":
-            guard worker == nil, !care.busy, let id = body["id"] as? String, let saved = report(id),
+            guard worker == nil, !care.blocksScan, let id = body["id"] as? String, let saved = report(id),
                   saved["definition_failure"] is [String:Any], let scope = saved["scope"] as? String,
                   ["quick","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
-                error("The scan could not restart. Select the items again."); return
+                scanError("The scan could not restart. Select the items again."); return
             }
             start(scope:scope, paths:roots.map { URL(fileURLWithPath:$0) })
         case "definitionHealth": sendDefinitionHealth()
         case "care":
-            guard worker == nil else { send(["event":"careError","message":"Wait for the scan to finish."]); return }
-            care.handle(body) { self.start(scope:"quick") }
+            care.handle(body, scanning:worker != nil) { self.start(scope:"quick") }
         case "choose":
             guard worker == nil else { return }
             let panel = NSOpenPanel()
@@ -288,21 +288,21 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             }
         case "start":
             guard worker == nil else { return }
-            guard !care.busy else { error("Wait for the current Mac care operation to finish."); return }
+            guard !care.blocksScan else { scanError("Wait for the current Mac care operation to finish."); return }
             guard let scope = body["scope"] as? String, ["quick", "full", "home", "custom"].contains(scope) else {
-                error("Choose a scan mode and try again.")
+                scanError("Choose a scan mode and try again.")
                 return
             }
-            guard scope != "custom" || !selected.isEmpty else { error("Choose at least one item."); return }
+            guard scope != "custom" || !selected.isEmpty else { scanError("Choose at least one item."); return }
             start(scope: scope)
         case "cancel":
             cancelRequested = true
             if worker?.isRunning == true { worker?.terminate() }
         case "report":
-            if let id = body["id"] as? String, let r = report(id) { send(["event": "result", "report": r]) }
+            if let id = body["id"] as? String, let r = report(id) { send(["event": "savedReport", "report": r]) }
             else { error("This report is no longer available.") }
         case "selectIssue", "selectFinding":
-            guard worker == nil, !care.busy, let id = body["id"] as? String, let i = body["index"] as? Int,
+            guard worker == nil, !care.blocksScan, let id = body["id"] as? String, let i = body["index"] as? Int,
                   let issues = report(id)?[action == "selectIssue" ? "issues" : "findings"] as? [[String: Any]], issues.indices.contains(i),
                   let path = issues[i]["path"] as? String, path.hasPrefix("/") else {
                 error("The saved item is unavailable. Choose its current location in Files & folders.")
@@ -378,7 +378,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 if self.session?.process === task { self.closeSession() }
                 if self.worker === task {
                     self.worker = nil
-                    self.error(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before saving a result. Start the scan again.")
+                    self.scanError(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before saving a result. Start the scan again.")
                     if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate:true) }
                 }
             }
@@ -408,7 +408,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     }
                 }
             }
-        } catch { self.error("Could not start the scan worker. Check the app installation and try again.") }
+        } catch { self.scanError("Could not start the scan worker. Check the app installation and try again.") }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
