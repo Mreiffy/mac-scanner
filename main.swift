@@ -360,7 +360,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                         self.send(event)
                         if event["event"] as? String == "result" {
                             self.worker = nil
-                            if self.cancelRequested || self.retireAfterScan || self.awaitingQuit { self.closeSession() }
+                            let cancelled = (event["report"] as? [String:Any])?["state"] as? String == "cancelled"
+                            if cancelled || self.cancelRequested || self.retireAfterScan || self.awaitingQuit { self.closeSession() }
                             self.sendHistory()
                             self.sendDefinitionHealth()
                             if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate:true) }
@@ -403,7 +404,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     }
                 }
             }
-        } catch { error("Could not start the scan worker. Check the app installation and try again.") }
+        } catch { self.error("Could not start the scan worker. Check the app installation and try again.") }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
