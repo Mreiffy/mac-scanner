@@ -28,6 +28,16 @@ if __name__ == "__main__":
         (state/"definitions").mkdir()
         (state/"definitions/daily.cld").write_bytes(b"ClamAV-VDB:date:12345:1:90:x:x:fixture:1700000000".ljust(512))
         (state/"definition-check.json").write_text(json.dumps({"success":{"checked":"2026-01-01T00:00:00Z"}}))
+        sample = Path.home() / "safe-finding.txt"
+        sample.write_text("A disposable recovery test.")
+        stat = sample.stat()
+        signature = [str(n) for n in (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_mode)]
+        parent = sample.parent.stat()
+        report = dict(id="11111111-1111-4111-8111-111111111111",scope="custom",state="finished",checked=1,
+                      skipped=0,detections=1,links=0,roots=[str(sample)],coverage={},issues=[],
+                      findings=[dict(path=str(sample),reason="Eicar-Test-Signature",identity=signature,
+                                     parent=[str(parent.st_dev),str(parent.st_ino)])],finished="2026-01-01T00:00:00Z")
+        (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
         sys.exit(0)
     assert sys.argv[1:] == ["--json", "full"]
     signal.signal(signal.SIGTERM, cancel)

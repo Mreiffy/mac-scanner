@@ -8,6 +8,7 @@ func verifyScannerWindow() {
     var testing = false
     var cancelledUninstall = false
     var checkedPicker = false
+    var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         if Date() > deadline {
             fputs("The native interface did not complete its bridge check.\n", stderr)
@@ -41,12 +42,15 @@ func verifyScannerWindow() {
                 web.window?.setContentSize(NSSize(width: 680, height: 460))
                 return
             }
-            func cancelButton(_ root: NSView) -> NSButton? {
-                if let b = root as? NSButton, b.title == "Cancel" { return b }
-                for child in root.subviews { if let b = cancelButton(child) { return b } }
+            func button(_ root: NSView, title: String) -> NSButton? {
+                if let b = root as? NSButton, b.title == title { return b }
+                for child in root.subviews { if let b = button(child, title:title) { return b } }
                 return nil
             }
-            if let view = sheet.contentView, let cancel = cancelButton(view) {
+            if let view = sheet.contentView,
+               let confirm = button(view,title:"Quarantine file") ?? button(view,title:"Restore file") {
+                confirm.performClick(nil)
+            } else if let view = sheet.contentView, let cancel = button(view,title:"Cancel") {
                 cancel.performClick(nil)
                 cancelledUninstall = true
             }
@@ -97,6 +101,30 @@ func verifyScannerWindow() {
             return false;
           }
           if (!document.querySelector('#selected-paths').textContent.includes('/fixture/file')) return false;
+          if (window.openedFinding) {
+            const status = document.querySelector('.finding-status')?.textContent;
+            const click = (selector, text) => {
+              const button = Array.from(document.querySelectorAll(selector)).find(b => b.textContent === text && !b.disabled);
+              if (button) button.click();
+              return !!button;
+            };
+            if (!window.sentQuarantine && status === "Needs review") {
+              window.sentQuarantine = click("#details button","Quarantine"); return false;
+            }
+            if (status === "Quarantined" && !window.openedVault) {
+              window.openedVault = click("#details button","Open Quarantine"); return false;
+            }
+            if (window.openedVault && !window.sentRestore) {
+              window.sentRestore = click("#care-content button","Restore…"); return false;
+            }
+            if (window.sentRestore && !window.reopenedReport && !document.querySelector("#care-content [data-ref]") &&
+                document.querySelector("#care-status")?.textContent === "Restored") {
+              window.reopenedReport = true;
+              window.webkit.messageHandlers.scanner.postMessage({action:"report", id:"11111111-1111-4111-8111-111111111111"});
+              return false;
+            }
+            return status === "Restored";
+          }
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
             if (!window.checkedCare) {
@@ -111,7 +139,14 @@ func verifyScannerWindow() {
               window.requestedUninstall = true;
               return false;
             }
-            return document.querySelector('.uninstall-self')?.disabled === false;
+            if (!\(cancelledUninstall)) return false;
+            const reportID = "11111111-1111-4111-8111-111111111111";
+            if (!window.openedFinding) {
+              window.openedFinding = true;
+              window.webkit.messageHandlers.scanner.postMessage({action:"report", id:reportID});
+              return false;
+            }
+            return false;
           }
           if (document.getElementById('alert').textContent === 'This report is no longer available.') {
             window.checkedBridge = true;
@@ -125,6 +160,21 @@ func verifyScannerWindow() {
         web.evaluateJavaScript(check) { result, _ in
             testing = false
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
+                if !finderTest {
+                    finderTest = true
+                    let board = NSPasteboard.withUniqueName()
+                    let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("safe-finding.txt")
+                    board.writeObjects([file as NSURL])
+                    var issue: NSString?
+                    (NSApp.delegate as? ScannerApp)?.scanFromFinder(board, userData:nil, error:&issue)
+                    board.releaseGlobally()
+                    web.evaluateJavaScript("!document.querySelector('#home').hidden && document.querySelector('#selected-paths').textContent.includes('safe-finding.txt')") { ok, _ in
+                        guard issue == nil, ok as? Bool == true else { exit(1) }
+                        print("Finder selection and saved quarantine/restore history verified.")
+                        exit(0)
+                    }
+                    return
+                }
                 timer.invalidate()
                 print("Native picker, full-scan launch, live progress, cancellation, Mac care, and uninstall confirmation passed.")
                 exit(0)

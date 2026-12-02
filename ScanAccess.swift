@@ -5,7 +5,7 @@ import WebKit
 enum WorkerRuntime {
     static var python: URL {
         let bundled = Bundle.main.resourceURL!.appendingPathComponent("runtime/python/bin/python3")
-        return FileManager.default.fileExists(atPath: bundled.path) ? bundled : URL(fileURLWithPath: "/usr/bin/python3")
+        return FileManager.default.fileExists(atPath: Bundle.main.resourceURL!.appendingPathComponent("runtime").path) ? bundled : URL(fileURLWithPath: "/usr/bin/python3")
     }
 }
 

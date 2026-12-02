@@ -182,7 +182,12 @@ final class CareController {
                     guard url.standardizedFileURL == app.standardizedFileURL, identity == Self.bundleIdentity() else {
                         self.failure("The scanner was moved or replaced. Uninstall was cancelled."); return
                     }
-                    do { try FileManager.default.trashItem(at:url,resultingItemURL:nil); moved = true }
+                    do {
+                        let service = DailyScan.service
+                        if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
+                        try FileManager.default.trashItem(at:url,resultingItemURL:nil)
+                        moved = true
+                    }
                     catch { self.failure(error.localizedDescription) }
                 }
                 if let err = coordination { self.failure(err.localizedDescription) }

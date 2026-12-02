@@ -22,6 +22,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let appItem = NSMenuItem()
         appMenu.addItem(appItem)
         let menu = NSMenu()
+        let updates = menu.addItem(withTitle: "Check for Mac Scanner Updates…", action: #selector(checkAppUpdate(_:)), keyEquivalent: "")
+        updates.target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mac Scanner", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = menu
         let editItem = NSMenuItem()
@@ -74,6 +77,50 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func checkAppUpdate(_ sender: NSMenuItem) {
+        guard window.attachedSheet == nil else { return }
+        sender.isEnabled = false
+        let endpoint = URL(string:"https://api.github.com/repos/Mreiffy/mac-scanner/releases/latest")!
+        var request = URLRequest(url:endpoint, cachePolicy:.reloadIgnoringLocalCacheData, timeoutInterval:20)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField:"Accept")
+        URLSession.shared.dataTask(with:request) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode
+            let release = data.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }
+            DispatchQueue.main.async {
+                sender.isEnabled = true
+                guard self.window.attachedSheet == nil else { return }
+                let alert = NSAlert()
+                let installed = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+                alert.messageText = "Mac Scanner updates"
+                var download: URL?
+                if code == 404 {
+                    alert.informativeText = "No public Mac Scanner release is available yet. Installed version: " + installed
+                } else if code == 200, let tag = release?["tag_name"] as? String,
+                          tag.range(of:"^v[0-9]+([.][0-9]+){1,2}$", options:.regularExpression) != nil {
+                    let version = String(tag.dropFirst())
+                    #if arch(arm64)
+                    let arch = "arm64"
+                    #else
+                    let arch = "x86_64"
+                    #endif
+                    let filename = "Mac-Scanner-" + version + "-" + arch + ".dmg"
+                    let assets = release?["assets"] as? [[String:Any]] ?? []
+                    if installed.compare(version, options:.numeric) != .orderedAscending {
+                        alert.informativeText = "You’re running version " + installed + ". No newer release is available."
+                    } else if assets.contains(where:{ $0["name"] as? String == filename }) {
+                        download = URL(string:"https://github.com/Mreiffy/mac-scanner/releases/download/" + tag + "/" + filename)
+                        alert.informativeText = "Version " + version + " is available. Download the disk image, quit Mac Scanner, and replace the app in its installation folder."
+                    } else { alert.informativeText = "A disk image for this Mac is not available for version " + version + "." }
+                } else { alert.informativeText = "GitHub could not confirm the latest release. Try again when you’re online." }
+                if download != nil { alert.addButton(withTitle:"Download update") }
+                alert.addButton(withTitle:"Close")
+                alert.beginSheetModal(for:self.window) { choice in
+                    if let url = download, choice == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+                }
+            }
+        }.resume()
     }
 
     @discardableResult

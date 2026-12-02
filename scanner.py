@@ -139,6 +139,10 @@ def engine_environment():
     # environment setting independently of FreshClam's config file.
     if BUNDLED_ENGINE.parent.is_dir():
         env["CVD_CERTS_DIR"] = str(BUNDLED_ENGINE / "certs")
+        plugins = str(BUNDLED_ENGINE / "lib")
+        if ":" in plugins:
+            raise RuntimeError("Move Mac Scanner to a folder without a colon in its path.")
+        env["LD_LIBRARY_PATH"] = plugins
     return env
 
 
