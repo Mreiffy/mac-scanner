@@ -5,10 +5,15 @@ import os
 import subprocess
 from pathlib import Path
 import tempfile
+import time
+import platform
+import plistlib
+import shutil
 import zipfile
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+resources = Path(sys.argv[1]).resolve() / "Contents/Resources" if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(resources))
 import scanner
 import care
 
@@ -62,12 +67,69 @@ def main():
             care.execute(state, ref, "quarantine", finding["path"], [])
             assert not Path(finding["path"]).exists()
         for item in care.vault_list(state):
+            ledger = state/"finding-actions"/(r["id"]+".json")
+            assert json.loads(ledger.read_bytes())[str(item["finding"]["index"])] == "quarantined"
             ref = {"source":"vault","id":item["id"]}
             action = "restore" if item["path"].endswith(".zip") else "erase"
             care.execute(state, ref, action, item["path"], [])
+            assert json.loads(ledger.read_bytes())[str(item["finding"]["index"])] == ("restored" if action == "restore" else "deleted")
         assert (samples/"archive.zip").is_file() and not selected_file.exists()
         assert not care.vault_list(state)
+        benchmark(root, state)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")
+
+
+def benchmark(root, state):
+    downloads = root / "Downloads"
+    downloads.mkdir()
+    for i in range(64):
+        (downloads / f"notes-{i}.txt").write_text(f"Meeting notes {i}\n" * 128)
+    (downloads / "preferences.plist").write_bytes(plistlib.dumps({"language":"English"}))
+    shutil.copyfile(resources / "ui/folder.webp", downloads / "photo.webp")
+    with zipfile.ZipFile(downloads / "documents.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(downloads / "notes-0.txt", "document.txt")
+    # Use the real Quick Scan root resolver against a disposable startup disk.
+    command = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import scanner, json
+home = Path.home()
+roots = scanner.scan_roots("quick", [], home, home / "fixture-startup")
+print(json.dumps(scanner.run_scan("quick", roots, lambda _:None)))
+"""
+    started = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+") as output:
+        worker = subprocess.Popen([sys.executable, "-I", "-B", "-c", command, str(resources)],
+                                  env=dict(os.environ, HOME=str(root)), stdout=output)
+        peak_kib = 0
+        try:
+            while worker.poll() is None:
+                if time.monotonic() - started > 1000: raise TimeoutError("Quick Scan exceeded test timeout")
+                rows = subprocess.check_output(["/bin/ps","-axo","pid=,ppid=,rss="], text=True)
+                processes = [tuple(map(int,line.split())) for line in rows.splitlines() if line.strip()]
+                descendants = {worker.pid}
+                while True:
+                    expanded = descendants | {pid for pid,parent,_ in processes if parent in descendants}
+                    if expanded == descendants: break
+                    descendants = expanded
+                peak_kib = max(peak_kib, sum(rss for pid,_,rss in processes if pid in descendants))
+                time.sleep(0.25)
+        finally:
+            if worker.poll() is None:
+                worker.terminate()
+                worker.wait()
+        output.seek(0)
+        report = json.load(output)
+    assert worker.returncode == 0 and report["state"] == "finished" and report["checked"] == 67, report
+    assert report["detections"] == report["skipped"] == 0, report
+    model = subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
+    measurement = (f"{model} ({platform.machine()}), macOS {platform.mac_ver()[0]}: "
+                   f"67 clean fixtures, 0 flagged, Quick Scan {time.monotonic()-started:.1f} s, "
+                   f"sampled peak worker + engine RSS {peak_kib / 1024:.0f} MiB. "
+                   f"Daily definitions {report['definitions']['versions']['daily']}.")
+    print(measurement, flush=True)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary: print(measurement, file=summary)
 
 
 if __name__ == "__main__":

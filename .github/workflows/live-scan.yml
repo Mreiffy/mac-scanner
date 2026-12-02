@@ -1,14 +1,24 @@
-name: Live detection check
-on: workflow_dispatch
+name: Standalone detection and recovery
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
   scan:
-    runs-on: macos-15
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Install ClamAV
-        run: brew install clamav
-      - name: Verify fresh official definitions and EICAR detection
-        run: /usr/bin/python3 tests/live_scan.py
+      - name: Assemble the self-contained app
+        run: packaging/standalone.sh --local
+      - name: Exercise bundled definitions, detection, quarantine, restore and clean fixtures
+        run: |
+          app="build/local-$(uname -m)/Mac Scanner.app"
+          "$app/Contents/Resources/runtime/python/bin/python3" -B tests/live_scan.py "$app"
+          codesign --verify --deep --strict "$app"

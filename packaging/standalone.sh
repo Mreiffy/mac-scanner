@@ -57,8 +57,8 @@ find "$runtime/clamav" -type f \( -name '*.dylib' -o -name clamd -o -name freshc
             install_name_tool -rpath /usr/local/clamav/lib '@loader_path/../lib' "$binary"
         fi
     done
-sign=(--force --sign "$identity" --options runtime)
-if [[ $mode == --release ]]; then sign+=(--timestamp); fi
+sign=(--force --sign "$identity")
+if [[ $mode == --release ]]; then sign+=(--options runtime --timestamp); fi
 find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -name clamd -o -name freshclam -o -name python3.13 \) -print0 |
     while IFS= read -r -d '' binary; do codesign "${sign[@]}" "$binary"; done
 codesign "${sign[@]}" "$app/Contents/MacOS/CareHelper"

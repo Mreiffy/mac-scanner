@@ -27,8 +27,11 @@ class CareTests(unittest.TestCase):
 
     def test_quarantine_restore_without_overwrite(self):
         care.execute(self.state,self.ref,"quarantine",str(self.p),[])
+        ledger = self.state/"finding-actions"/(self.report + ".json")
+        self.assertEqual(care.read(ledger), {"0":"quarantined"})
         self.assertFalse(self.p.exists())
         v, = care.vault_list(self.state)
+        self.assertEqual(v["finding"], self.ref)
         payload = self.state/"quarantine"/v["id"]/"payload.disabled"
         self.assertEqual(payload.stat().st_mode & 0o777, 0)
         self.p.write_text("newer file")
@@ -38,6 +41,7 @@ class CareTests(unittest.TestCase):
         self.assertEqual(self.p.read_text(),"newer file")
         self.p.unlink()
         care.execute(self.state,ref,"restore",str(self.p),[])
+        self.assertEqual(care.read(ledger), {"0":"restored"})
         self.assertEqual(self.p.read_bytes(),b"A harmless test")
         self.assertEqual(self.p.stat().st_mode & 0o777,0o751)
         self.assertEqual(care.vault_list(self.state),[])
