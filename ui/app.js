@@ -30,7 +30,7 @@ function error(message) {
   el("alert").textContent = message;
   el("alert").hidden = !message;
 }
-function screen(id) {
+function showScreen(id) {
   for (const section of ["home", "working", "results", "history"]) el(section).hidden = section !== id;
   el("show-history").hidden = !reports.length || id !== "home";
   error("");
@@ -67,7 +67,7 @@ function stats(container, r) {
     .map(([key, label]) => node("span", (r[key] || 0).toLocaleString() + " " + label)));
 }
 function showHistory() {
-  screen("history");
+  showScreen("history");
   const list = el("history-list");
   list.replaceChildren();
   for (const r of reports) {
@@ -95,7 +95,7 @@ function details(container, title, entries, total, reportID, reveal) {
 }
 function showResult(r) {
   active = false;
-  screen("results");
+  showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
   el("result-title").textContent = headline(r);
   el("result-summary").textContent = r.message || (r.detections
@@ -121,7 +121,7 @@ window.receiveScanner = function(event) {
     case "phase":
       active = true;
       returnToHistory = false;
-      screen("working");
+      showScreen("working");
       el("work-title").textContent = phases[event.phase][0];
       el("announce").textContent = phases[event.phase][0];
       el("work-message").textContent = phases[event.phase][1];
@@ -133,7 +133,7 @@ window.receiveScanner = function(event) {
       break;
     case "result": showResult(event.report); break;
     case "error":
-      if (active) { active = false; screen("home"); }
+      if (active) { active = false; showScreen("home"); }
       error(event.message);
       break;
   }
@@ -155,7 +155,7 @@ el("cancel").onclick = () => {
 };
 el("show-history").onclick = showHistory;
 el("back-results").onclick = () => {
-  if (returnToHistory) showHistory(); else { screen("home"); el("start").focus(); }
+  if (returnToHistory) showHistory(); else { showScreen("home"); el("start").focus(); }
 };
-el("back-history").onclick = () => { screen("home"); el("start").focus(); };
+el("back-history").onclick = () => { showScreen("home"); el("start").focus(); };
 if (window.webkit?.messageHandlers?.scanner) send("ready");
