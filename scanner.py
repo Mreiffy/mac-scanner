@@ -298,7 +298,17 @@ def main():
         candidates = [home / "Downloads", home / "Library/LaunchAgents", Path("/Library/LaunchAgents"),
                       Path("/Library/LaunchDaemons")]
         # Startup directories can legitimately be absent on a new Mac.
-        roots = [p for p in candidates if os.path.lexists(p)] or [home / "Downloads"]
+        roots = []
+        for location in candidates:
+            try:
+                location.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                pass  # Keep inaccessible locations so the report records the error.
+            roots.append(location)
+        if not roots:
+            roots = [home / "Downloads"]
     elif args.scope == "home":
         roots = [home]
     else:

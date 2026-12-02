@@ -2,6 +2,8 @@
 
 A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a quick scan, your home folder, or files and folders in Finder. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
+![Quick scan in the botanical Mac File Scanner interface](docs/scanner.webp)
+
 ## Install on your Mac
 
 You’ll need macOS 13 or later, Apple’s Command Line Tools, and Homebrew with a supported ClamAV formula. Both Apple silicon and Intel builds use the toolchain installed on that Mac. See [Homebrew’s installation guide](https://brew.sh/).

@@ -64,8 +64,8 @@ function setHistory(list) {
   el("show-history").hidden = !recent || el("home").hidden;
 }
 function stats(container, r) {
-  container.replaceChildren(...[["checked","files checked"],["detections","detections"],["skipped","skipped items"]]
-    .map(([key, label]) => node("span", (r[key] || 0).toLocaleString() + " " + label)));
+  container.replaceChildren(...[["checked","file checked","files checked"],["detections","detection","detections"],["skipped","skipped item","skipped items"]]
+    .map(([key, one, many]) => node("span", (r[key] || 0).toLocaleString() + " " + (r[key] === 1 ? one : many))));
 }
 function showHistory() {
   showScreen("history");
@@ -118,7 +118,7 @@ function showResult(r) {
   box.replaceChildren();
   details(box, "Detected files", r.findings, r.detections, r.id, true);
   details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
-  if (r.links) box.append(node("p", r.links + " symbolic link(s) excluded.", "meta"));
+  if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", scopes[r.scope][0] + " · " + stamp(r.finished), "meta"));
   for (const path of r.roots) box.append(node("div", path, "path-detail detail"));
   if (r.definitions) box.append(node("p", "Definitions checked " + stamp(r.definitions.checked) +

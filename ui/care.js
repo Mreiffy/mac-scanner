@@ -86,13 +86,17 @@ function renderCare() {
     b.setAttribute("aria-pressed",String(tab===careTab));nav.append(b);
   }
   if(careTab==="review") {
-    box.append(node("h2","Review your Mac"),node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
+    const hero=node("div","","care-hero"), copy=node("div","");
+    copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
       control("Review my Mac",()=>requestCare("combined",{},"Reviewing files, apps, activity, and updates. A quick malware scan follows…"),"care-primary"));
+    const art=document.createElement("img");art.src="folder.webp";art.alt="";hero.append(copy,art);box.append(hero);
     if(careReview) {
       box.append(node("p","Latest storage review · "+stamp(careReview.time),"meta"));
       const metrics=node("div","","metrics");
-      for(const [label,k,tab] of [["cleanup items","cleanup","cleanup"],["duplicate copies","duplicates","storage"],["apps","apps","apps"]])
-        metrics.append(control(careReview.groups[k].length+" "+label,()=>{careTab=tab;renderCare();},"text-button"));
+      for(const [one,many,k,tab] of [["cleanup item","cleanup items","cleanup","cleanup"],["duplicate copy","duplicate copies","duplicates","storage"],["app","apps","apps","apps"]]) {
+        const n=careReview.groups[k].length;
+        metrics.append(control(n+" "+(n===1?one:many),()=>{careTab=tab;renderCare();},"text-button"));
+      }
       box.append(metrics);
     }
     if (latestUpdateIssue) box.append(node("p","App update check unavailable: "+latestUpdateIssue,"meta"));
