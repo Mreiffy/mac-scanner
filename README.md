@@ -1,6 +1,6 @@
 # Mac File Scanner
 
-A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a quick scan, your home folder, or files and folders in Finder. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
+A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a Quick scan, a Full scan, or individual files and folders. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
 ![Quick scan in the botanical Mac File Scanner interface](docs/scanner.webp)
 
@@ -20,11 +20,11 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 ## Run a scan
 
-- **Quick scan** checks Downloads and common user and system launch-agent and launch-daemon folders.
-- **Home folder** checks the accessible regular files under your home directory.
-- **Custom** opens a native picker for one or more files and folders, including mounted volumes.
+- **Quick scan** is recommended for routine checks. It checks Downloads and common user and system launch-agent and launch-daemon folders.
+- **Full scan** checks accessible regular files across the startup System and Data volumes, including applications and user folders. It skips virtual filesystems, network and external mounts, and the scanner’s own data. macOS controls access to protected folders. A large startup disk can take hours.
+- **Selected items** opens a native picker. Hold Command to select multiple files, folders, or both. Review the selected paths, then choose **Scan selection**. You can include an external drive or select your home folder here.
 
-Choose **Start scan**. The app shows definition updates, engine startup, and file inspection as separate stages. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Retry after the reported cooldown expires. Engine upgrades come separately through `brew upgrade clamav`.
+The progress view shows definition updates, engine startup, and file inspection as separate stages, with elapsed time, recent paths, and live counts. The animation respects the macOS Reduce Motion setting. You can cancel at any stage. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Retry after the reported cooldown expires. Engine upgrades come separately through `brew upgrade clamav`.
 
 Results include signature names, file paths, and skipped items. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation. A scan by itself leaves files where they are.
 
@@ -67,12 +67,13 @@ The command-line entry point uses the same update and detection pipeline.
 
 ```sh
 /usr/bin/python3 scanner.py quick
+/usr/bin/python3 scanner.py full
 /usr/bin/python3 scanner.py home
 /usr/bin/python3 scanner.py custom -- "$HOME/Downloads/example.zip"
 /usr/bin/python3 scanner.py --json custom -- "$HOME/Downloads"
 ```
 
-Exit status 0 means the scan finished with no detections or reported skipped items. Status 1 means a completed scan found detections. Status 2 means a partial, failed, or cancelled scan, or a result that could not be saved to history. Findings remain visible if the history write fails. A partial scan can also contain detections. Intentional symlink exclusions have a separate counter.
+Exit status 0 means the scan finished with no detections or reported skipped items. Status 1 means a completed scan found detections. Status 2 means a partial, failed, or cancelled scan, or a result that could not be saved to history. Findings remain visible if the history write fails. A partial scan can also contain detections. Cloud files and folders marked as dataless appear under skipped items. Intentional symlink exclusions have a separate counter.
 
 ## Verify
 

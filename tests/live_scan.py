@@ -21,7 +21,8 @@ def main():
         # Standard harmless EICAR test string. Keep the plaintext out of source checkouts.
         marker = base64.b64decode(
             "WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=")
-        (samples / "av-test.txt").write_bytes(marker)
+        selected_file = root / "av-test.txt"
+        selected_file.write_bytes(marker)
         (samples / "ordinary.txt").write_text("An ordinary document.")
         with zipfile.ZipFile(samples / "archive.zip", "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("inside.txt", marker)
@@ -35,7 +36,7 @@ def main():
         (samples/"document-link").symlink_to(samples/"ordinary.txt")
         # Invoke the same isolated Python entry point as the native Mac window.
         state = root/"Library/Application Support/Mac File Scanner"
-        run = subprocess.run([sys.executable, "-I", scanner.__file__, "--json", "custom", "--", str(samples)],
+        run = subprocess.run([sys.executable, "-I", scanner.__file__, "--json", "custom", "--", str(samples), str(selected_file)],
                              env=dict(os.environ, HOME=str(root)), capture_output=True, text=True, timeout=1000)
         print(run.stdout, flush=True)
         assert run.returncode == 2, (run.returncode, run.stderr, run.stdout)
@@ -57,7 +58,7 @@ def main():
             ref = {"source":"vault","id":item["id"]}
             action = "restore" if item["path"].endswith(".zip") else "erase"
             care.execute(state, ref, action, item["path"], [])
-        assert (samples/"archive.zip").is_file() and not (samples/"av-test.txt").exists()
+        assert (samples/"archive.zip").is_file() and not selected_file.exists()
         assert not care.vault_list(state)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")
 

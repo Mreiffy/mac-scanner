@@ -1,16 +1,19 @@
 "use strict";
 const el = id => document.getElementById(id);
 const scopes = {
-  quick: ["Quick scan", "Check Downloads and common startup locations for known threats."],
+  quick: ["Quick scan", "Recommended for routine checks. Scan Downloads and common startup locations."],
+  full: ["Full scan", "Check accessible files on your Mac’s startup disk. Large disks can take hours. Connected drives are excluded."],
   home: ["Home folder", "Check the files in your home folder, including documents, downloads, and apps."],
-  custom: ["Custom scan", "Choose the files or folders you want to check."]
+  custom: ["Selected items", "Choose one or more files or folders, including items on connected drives."]
 };
 const phases = {
+  starting: ["Starting scan", "Opening the local scan worker."],
   updating: ["Updating definitions", "Checking ClamAV’s official databases. The first download can take a few minutes."],
   loading: ["Preparing the scanner", "The definition check passed. ClamAV is loading its detection engine."],
   scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
+let elapsedTimer;
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -40,11 +43,44 @@ function showScreen(id) {
 function chooseScope(value) {
   scope = value;
   document.querySelectorAll("[data-scope]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scope === scope)));
-  const chosen = selection.length && scope === "custom";
-  el("description").textContent = chosen ? selection.length === 1 ? selection[0] : selection.length + " items selected." : scopes[scope][1];
+  const chosen = scope === "custom" && selection.length > 0;
+  el("description").textContent = chosen ? "Review your selection, then start the scan." : scopes[scope][1];
+  el("selection-details").hidden = !chosen;
   el("choose").hidden = !chosen;
-  el("choose").textContent = "Change selection…";
-  el("start").textContent = scope === "custom" && !chosen ? "Choose items…" : "Start scan";
+  el("start").textContent = scope === "custom" ? (chosen ? "Scan selection" : "Choose items…") : "Start " + scopes[scope][0].toLowerCase();
+}
+function showPhase(phase, scanScope) {
+  if (el("working").hidden) {
+    active = true;
+    returnToHistory = false;
+    el("cancel").disabled = false;
+    el("cancel").textContent = "Cancel scan";
+    el("counts").replaceChildren();
+    el("current-path").textContent = "";
+    showScreen("working");
+    const start = performance.now();
+    const tick = () => {
+      const seconds = Math.floor((performance.now() - start) / 1000);
+      const minutes = Math.floor(seconds / 60);
+      el("elapsed").textContent = minutes + ":" + String(seconds % 60).padStart(2, "0") + " elapsed";
+    };
+    tick();
+    elapsedTimer = window.setInterval(tick, 1000);
+    el("work-title").focus();
+  }
+  if (scanScope) el("work-scope").textContent = scopes[scanScope][0];
+  const [title, message] = phases[phase];
+  el("work-title").textContent = title;
+  el("announce").textContent = title;
+  el("work-message").textContent = message;
+  const steps = [...document.querySelectorAll("[data-phase]")];
+  const current = steps.findIndex(step => step.dataset.phase === phase);
+  steps.forEach((step, index) => {
+    step.classList.toggle("complete", index < current);
+    if (index === current) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  });
+  if (phase === "scanning") stats(el("counts"), {});
 }
 function stamp(value) {
   return new Date(value).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
@@ -108,6 +144,7 @@ function details(container, title, entries, total, reportID, reveal) {
   if (total > entries.length) container.append(node("p", "Showing the first " + entries.length + " of " + total + "."));
 }
 function showResult(r) {
+  window.clearInterval(elapsedTimer);
   active = false;
   showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
@@ -124,6 +161,7 @@ function showResult(r) {
   details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", scopes[r.scope][0] + " · " + stamp(r.finished), "meta"));
+  if (r.scope === "full") box.append(node("p", "Coverage includes accessible files on the startup System and Data volumes. Other mounts and scanner working directories are excluded.", "meta"));
   for (const path of r.roots) box.append(node("div", path, "path-detail detail"));
   if (r.definitions) box.append(node("p", "Definitions checked " + stamp(r.definitions.checked) +
     " · Daily database " + r.definitions.versions.daily, "meta"));
@@ -137,16 +175,16 @@ window.receiveScanner = function(event) {
   if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
     case "history": setHistory(event.items); break;
-    case "selection": selection = event.items; chooseScope("custom"); break;
+    case "selection":
+      selection = event.items;
+      el("selected-paths").replaceChildren(...selection.map(path => node("li", path)));
+      el("selection-count").textContent = selection.length === 1 ? "1 item selected" : selection.length + " items selected";
+      el("selection-details").open = selection.length === 1;
+      chooseScope("custom");
+      el("start").focus();
+      break;
     case "phase":
-      active = true;
-      if (event.phase === "updating") { el("cancel").disabled = false; el("cancel").textContent = "Cancel scan"; }
-      returnToHistory = false;
-      showScreen("working");
-      el("work-title").textContent = phases[event.phase][0];
-      el("announce").textContent = phases[event.phase][0];
-      el("work-message").textContent = phases[event.phase][1];
-      el("counts").replaceChildren(); el("current-path").textContent = "";
+      showPhase(event.phase, event.scope);
       break;
     case "progress":
       stats(el("counts"), event);
@@ -154,7 +192,7 @@ window.receiveScanner = function(event) {
       break;
     case "result": showResult(event.report); break;
     case "error":
-      if (active) { active = false; showScreen("home"); }
+      if (active) { window.clearInterval(elapsedTimer); active = false; showScreen("home"); }
       error(event.message);
       break;
   }
@@ -164,12 +202,7 @@ el("choose").onclick = () => send("choose");
 el("start").onclick = () => {
   if (active) return;
   if (scope === "custom" && !selection.length) { send("choose"); return; }
-  if (send("start", {scope})) {
-    active = true;
-    el("cancel").disabled = false; el("cancel").textContent = "Cancel scan";
-    window.receiveScanner({event:"phase", phase:"updating"});
-    el("work-title").focus();
-  }
+  if (send("start", {scope})) showPhase("starting", scope);
 };
 el("cancel").onclick = () => {
   if (send("cancel")) { el("cancel").disabled = true; el("cancel").textContent = "Cancelling…"; }

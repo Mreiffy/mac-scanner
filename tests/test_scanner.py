@@ -1,8 +1,10 @@
 import contextlib
+import errno
 import os
 from pathlib import Path
 import socket
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -109,6 +111,87 @@ class ScannerTests(unittest.TestCase):
             scanner.scan_paths("fixture", targets, r, lambda e: None, set())
         inspect.assert_called_once()
         self.assertEqual((r["checked"], r["detections"]), (1, 1))
+
+    def test_each_mode_scans_its_own_targets_after_update(self):
+        disk = self.root / "startup"
+        home = disk / "Users/fixture"
+        data_volume = disk / "System/Volumes/Data"
+        quick = [home/"Downloads/inbox", home/"Library/LaunchAgents/agent",
+                 disk/"Library/LaunchDaemons/daemon"]
+        system = disk/"System/Library/system-file"
+        data = data_volume/"private/data-file"
+        external = disk/"Volumes/USB/selected.txt"
+        network = data_volume/"Network/share/remote.txt"
+        for path in [*quick, system, data, external, network]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(path.name)
+        for scope, selection, expected in [
+            ("quick", [], quick), ("home", [], quick[:2]),
+            ("custom", [external, home/"Downloads", quick[0]], [external, quick[0]]),
+            ("full", [], [*quick, system, data])
+        ]:
+            with self.subTest(scope=scope):
+                seen, events = [], []
+                def inspect(_endpoint, fd):
+                    self.assertEqual([e["phase"] for e in events if e["event"] == "phase"],
+                                     ["updating", "loading", "scanning"])
+                    seen.append(os.read(fd, 128).decode())
+                    return "clear", ""
+                roots = scanner.scan_roots(scope, selection, home, disk)
+                with patch.object(scanner, "update_definitions", return_value={"versions": {}}), \
+                     patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+                     patch.object(scanner, "inspect_file", side_effect=inspect):
+                    r = scanner.run_scan(scope, roots, events.append, self.data)
+                self.assertEqual((r["state"], r["skipped"], r["checked"]), ("finished", 0, len(expected)))
+                self.assertCountEqual(seen, [p.name for p in expected])
+                self.assertEqual(events[0]["scope"], scope)
+                self.assertTrue(any(e["event"] == "progress" for e in events))
+
+    def test_full_scan_bounds_and_partial_directory_coverage(self):
+        labels = ["local", "denied/file", "mounted/file", "cloud/file", "placeholder"]
+        for label in labels:
+            path = self.files/label
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        denied = (self.files/"denied").stat()
+        real_list, real_stat = os.listdir, os.stat
+        def listing(fd):
+            if os.path.samestat(os.fstat(fd), denied):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return real_list(fd)
+        def metadata(path, *args, **kwargs):
+            info = real_stat(path, *args, **kwargs)
+            if isinstance(path, str) and kwargs.get("dir_fd") is not None:
+                if path == "mounted":
+                    return SimpleNamespace(st_dev=info.st_dev + 1)
+                if path in ("cloud", "placeholder"):
+                    return SimpleNamespace(st_dev=info.st_dev, st_mode=info.st_mode, st_flags=scanner.SF_DATALESS)
+            return info
+        r = scanner.new_report("full", [self.files])
+        with patch.object(os, "listdir", side_effect=listing), patch.object(os, "stat", side_effect=metadata), \
+             patch.object(scanner, "inspect_file", return_value=("clear", "")):
+            scanner.scan_paths("fixture", [self.files], r, lambda e: None, set())
+        self.assertEqual((r["checked"], r["skipped"]), (1, 3))
+        self.assertCountEqual([Path(i["path"]).name for i in r["issues"]], ["cloud", "placeholder", "denied"])
+
+    def test_full_scan_visits_a_directory_identity_once(self):
+        (self.files/"item").touch()
+        alias = self.root/"alternate"
+        alias.symlink_to(self.root, target_is_directory=True)
+        roots = [self.files, alias/self.files.name]
+        r = scanner.new_report("full", roots)
+        with patch.object(scanner, "inspect_file", return_value=("clear", "")) as inspect:
+            scanner.scan_paths("fixture", roots, r, lambda e: None, set())
+        inspect.assert_called_once()
+        self.assertEqual(r["checked"], 1)
+
+    def test_transport_error_stops_full_scan(self):
+        (self.files/"item").touch()
+        with patch.object(scanner, "update_definitions", return_value={}), \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", side_effect=ConnectionResetError("Engine disconnected")):
+            r = scanner.run_scan("full", [self.files], lambda e: None, self.data)
+        self.assertEqual((r["state"], r["checked"]), ("failed", 0))
 
     def test_explicit_alias_to_private_scanner_data_is_excluded(self):
         self.data.mkdir()

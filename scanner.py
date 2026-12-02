@@ -24,6 +24,11 @@ APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 FILE_LIMIT = 400 * 1024 * 1024
 DATABASES = ("daily", "main", "bytecode")
 MAX_DETAIL = 250
+DATA_VOLUME = Path("/System/Volumes/Data")
+# These directories can mount other disks, network shares, or virtual devices.
+# The Data volume is visited separately after the normal Finder-visible paths.
+MOUNT_DIRECTORIES = ("dev", "Volumes", "Network", "net", "home", "System/Volumes")
+SF_DATALESS = 0x40000000
 # FreshClam uses different suffixes for full and incrementally updated databases.
 CONFIRMED = re.compile(r"\b(daily|main|bytecode)\.(?:cvd|cld) (?:updated|database is up-to-date) \(version: (\d+)", re.I)
 
@@ -178,31 +183,54 @@ def new_report(scope, roots):
 def scan_paths(endpoint, roots, report, emit, excluded):
     selected = set(roots)
     visited = set()
+    full = report["scope"] == "full"
+    startup_devices = set()
+    seen_directories = set()
+    mount_points = set()
+    if full:
+        for root in roots:
+            try:
+                startup_devices.add(root.stat().st_dev)
+            except OSError:
+                pass  # The root walk below records inaccessible volumes.
+            mount_points.update(root / name for name in MOUNT_DIRECTORIES)
     excluded_paths = {p.resolve() for p in excluded}
     excluded_dirs = set()
     for directory in excluded_paths:
         if directory.is_dir():
             metadata = directory.stat()
             excluded_dirs.add((metadata.st_dev, metadata.st_ino))
-    last_progress = 0
+    last_progress = None
+
+    def progress(path):
+        nonlocal last_progress
+        clock = time.monotonic()
+        if last_progress is None or clock - last_progress >= 0.2:
+            emit({"event": "progress", "path": str(path), "checked": report["checked"],
+                  "detections": report["detections"], "skipped": report["skipped"]})
+            last_progress = clock
 
     def issue(path, reason):
         report["skipped"] += 1
         if len(report["issues"]) < MAX_DETAIL:
             report["issues"].append({"path": str(path), "reason": reason})
 
-    def inspect(path, directory_fd=None):
-        nonlocal last_progress
+    def inspect(path, meta, directory_fd=None):
+        progress(path)
         if path in selected:
             visited.add(path)
         target = path if directory_fd is None else path.name
         try:
-            meta = os.stat(target, dir_fd=directory_fd, follow_symlinks=False)
+            if full and meta.st_dev not in startup_devices:
+                return
             if not stat.S_ISREG(meta.st_mode):
                 if stat.S_ISLNK(meta.st_mode):
                     report["links"] += 1
                 else:
                     issue(path, "Special file")
+                return
+            if getattr(meta, "st_flags", 0) & SF_DATALESS:
+                issue(path, "Cloud content is not downloaded")
                 return
             if meta.st_size > FILE_LIMIT:
                 issue(path, "Larger than the 400 MiB file limit")
@@ -213,7 +241,8 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             return
         try:
             before = os.fstat(fd)
-            if not stat.S_ISREG(before.st_mode) or before.st_size > FILE_LIMIT or not os.path.samestat(meta, before):
+            if (not stat.S_ISREG(before.st_mode) or before.st_size > FILE_LIMIT or
+                    getattr(before, "st_flags", 0) & SF_DATALESS or not os.path.samestat(meta, before)):
                 issue(path, "File changed before inspection")
                 return
             # Transport errors abort the run. One dead engine cannot produce a clean report.
@@ -254,17 +283,66 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                     except OSError:
                         pass
                 report["findings"].append(finding)
-        if time.monotonic() - last_progress >= 0.2:
-            emit({"event": "progress", "path": str(path), "checked": report["checked"],
-                  "detections": report["detections"], "skipped": report["skipped"]})
-            last_progress = time.monotonic()
+        progress(path)
+
+    def walk(path, meta, parent_fd=None):
+        name = path if parent_fd is None else path.name
+        if getattr(meta, "st_flags", 0) & SF_DATALESS:
+            issue(path, "Cloud folder is not downloaded")
+            return
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        except OSError as exc:
+            issue(path, exc.strerror)
+            return
+        try:
+            info = os.fstat(fd)
+            if not os.path.samestat(meta, info):
+                issue(path, "Folder changed before inspection")
+                return
+            identity = (info.st_dev, info.st_ino)
+            if identity in excluded_dirs:
+                return
+            if full:
+                if info.st_dev not in startup_devices or identity in seen_directories:
+                    return
+                seen_directories.add(identity)
+            progress(path)
+            if path in selected:
+                visited.add(path)
+            # Enumerate using the verified directory descriptor. Even a directory
+            # that opens successfully may deny listing under macOS privacy rules.
+            try:
+                names = os.listdir(fd)
+            except OSError as exc:
+                issue(path, exc.strerror)
+                return
+            for name in names:
+                item = path / name
+                if item in excluded or item in mount_points:
+                    continue
+                try:
+                    entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except OSError as exc:
+                    issue(item, exc.strerror)
+                    continue
+                if full and entry.st_dev not in startup_devices:
+                    continue
+                if stat.S_ISDIR(entry.st_mode):
+                    walk(item, entry, fd)
+                else:
+                    inspect(item, entry, fd)
+        except RecursionError:
+            issue(path, "Folder nesting exceeds the traversal limit")
+        finally:
+            os.close(fd)
 
     for root in sorted(selected, key=lambda path: (len(path.parts), str(path))):
         if root in visited:
             continue
         try:
-            mode = root.lstat().st_mode
-            if not stat.S_ISLNK(mode):
+            info = root.lstat()
+            if not stat.S_ISLNK(info.st_mode):
                 resolved = root.resolve()
                 if resolved in excluded_paths or excluded_paths.intersection(resolved.parents):
                     issue(root, "Scanner data is excluded")
@@ -272,33 +350,10 @@ def scan_paths(endpoint, roots, report, emit, excluded):
         except OSError as exc:
             issue(root, exc.strerror)
             continue
-        if not stat.S_ISDIR(mode):
-            inspect(root)
-            continue
-        def walk_error(exc):
-            issue(exc.filename or root, exc.strerror)
-        for base, dirs, files, dirfd in os.fwalk(root, follow_symlinks=False, onerror=walk_error):
-            base = Path(base)
-            if base in selected:
-                visited.add(base)
-            keep = []
-            for name in dirs:
-                p = base / name
-                if p in excluded:
-                    continue
-                try:
-                    entry = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
-                    if (entry.st_dev, entry.st_ino) in excluded_dirs:
-                        continue
-                    if stat.S_ISLNK(entry.st_mode):
-                        report["links"] += 1
-                    else:
-                        keep.append(name)
-                except OSError as exc:
-                    issue(p, exc.strerror)
-            dirs[:] = keep
-            for name in files:
-                inspect(base / name, dirfd)
+        if stat.S_ISDIR(info.st_mode):
+            walk(root, info)
+        else:
+            inspect(root, info)
 
 
 def save(report, history):
@@ -323,7 +378,7 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA):
             database.mkdir(mode=0o700, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
                 temp = Path(scratch)
-                emit({"event": "phase", "phase": "updating"})
+                emit({"event": "phase", "phase": "updating", "scope": scope})
                 report["definitions"] = update_definitions(database, temp)
                 emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
                 with private_engine(database, temp) as endpoint:
@@ -344,18 +399,10 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA):
     return report
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scope", choices=("quick", "home", "custom"))
-    parser.add_argument("paths", nargs="*")
-    parser.add_argument("--json", action="store_true", help="emit newline-delimited JSON events")
-    args = parser.parse_args()
-    if (args.scope == "custom") != bool(args.paths):
-        parser.error("Supply one or more paths only for a custom scan.")
-    home = Path.home()
-    if args.scope == "quick":
-        candidates = [home / "Downloads", home / "Library/LaunchAgents", Path("/Library/LaunchAgents"),
-                      Path("/Library/LaunchDaemons")]
+def scan_roots(scope, paths, home, startup=Path("/")):
+    if scope == "quick":
+        candidates = [home / "Downloads", home / "Library/LaunchAgents", startup / "Library/LaunchAgents",
+                      startup / "Library/LaunchDaemons"]
         # Startup directories can legitimately be absent on a new Mac.
         roots = []
         for location in candidates:
@@ -368,10 +415,24 @@ def main():
             roots.append(location)
         if not roots:
             roots = [home / "Downloads"]
-    elif args.scope == "home":
+    elif scope == "full":
+        roots = [startup, startup / DATA_VOLUME.relative_to("/")]
+    elif scope == "home":
         roots = [home]
     else:
-        roots = list(dict.fromkeys(Path(os.path.abspath(os.path.expanduser(p))) for p in args.paths))
+        roots = list(dict.fromkeys(Path(os.path.abspath(os.path.expanduser(p))) for p in paths))
+    return roots
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scope", choices=("quick", "full", "home", "custom"))
+    parser.add_argument("paths", nargs="*")
+    parser.add_argument("--json", action="store_true", help="emit newline-delimited JSON events")
+    args = parser.parse_args()
+    if (args.scope == "custom") != bool(args.paths):
+        parser.error("Supply one or more paths only for a custom scan.")
+    roots = scan_roots(args.scope, args.paths, Path.home())
     def emit(event):
         if args.json or event["event"] == "result":
             print(json.dumps(event, ensure_ascii=True), flush=True)

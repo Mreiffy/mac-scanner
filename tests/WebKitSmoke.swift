@@ -4,9 +4,10 @@ import WebKit
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
-    let deadline = Date().addingTimeInterval(30)
+    let deadline = Date().addingTimeInterval(50)
     var testing = false
     var cancelledUninstall = false
+    var checkedPicker = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         if Date() > deadline {
             fputs("The native interface did not complete its bridge check.\n", stderr)
@@ -14,6 +15,15 @@ func verifyScannerWindow() {
         }
         guard !testing, let web = NSApp.windows.compactMap({ $0.contentView as? WKWebView }).first else { return }
         if let sheet = web.window?.attachedSheet {
+            if let panel = sheet as? NSOpenPanel {
+                guard panel.canChooseFiles, panel.canChooseDirectories, panel.allowsMultipleSelection else {
+                    fputs("The native file picker does not support mixed selections.\n", stderr)
+                    exit(1)
+                }
+                checkedPicker = true
+                panel.cancel(nil)
+                return
+            }
             func cancelButton(_ root: NSView) -> NSButton? {
                 if let b = root as? NSButton, b.title == "Cancel" { return b }
                 for child in root.subviews { if let b = cancelButton(child) { return b } }
@@ -29,6 +39,34 @@ func verifyScannerWindow() {
         let check = """
         (() => {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
+          if (!window.requestedPicker) {
+            if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
+            window.requestedPicker = true;
+            document.querySelector('[data-scope="custom"]').click();
+            document.querySelector('#start').click();
+            return false;
+          }
+          if (!\(checkedPicker)) return false;
+          if (!window.requestedFull) {
+            window.requestedFull = true;
+            document.querySelector('[data-scope="full"]').click();
+            document.querySelector('#start').click();
+            return false;
+          }
+          if (!window.cancelledScan) {
+            if (document.querySelector('[aria-current="step"]')?.dataset.phase !== 'scanning' ||
+                document.querySelector('#working').hidden || document.querySelector('#work-scope').textContent !== 'Full scan' ||
+                !document.querySelector('#counts').textContent.includes('7 files checked') ||
+                document.querySelector('#current-path').textContent !== '/fixture/file') return false;
+            window.cancelledScan = true;
+            document.querySelector('#cancel').click();
+            return false;
+          }
+          if (!window.closedReport) {
+            if (document.querySelector('#result-title').textContent !== 'Scan cancelled') return false;
+            document.querySelector('#back-results').click();
+            window.closedReport = true;
+          }
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
             if (!window.checkedCare) {
@@ -50,8 +88,6 @@ func verifyScannerWindow() {
             document.getElementById('show-care').click();
             return false;
           }
-          document.querySelector('[data-scope="home"]').click();
-          if (document.querySelector('[data-scope="home"]').getAttribute('aria-pressed') !== 'true') return false;
           window.webkit.messageHandlers.scanner.postMessage({action:'report',id:'missing'});
           return false;
         })()
@@ -60,7 +96,7 @@ func verifyScannerWindow() {
             testing = false
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
                 timer.invalidate()
-                print("Native WebKit loaded the artwork, completed the scanner bridge round trip displayed live Mac performance, and cancelled the native uninstall confirmation with the app intact.")
+                print("Native picker, full-scan launch, live progress, cancellation, Mac care, and uninstall confirmation passed.")
                 exit(0)
             }
         }

@@ -100,7 +100,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             panel.canChooseFiles = true
             panel.allowsMultipleSelection = true
             panel.resolvesAliases = false
-            panel.prompt = "Choose"
+            panel.prompt = "Use selection"
+            panel.message = "Choose files, folders, or both. Hold Command to select more than one item."
             panel.beginSheetModal(for: window) { response in
                 if response == .OK {
                     self.selected = panel.urls
@@ -108,8 +109,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
             }
         case "start":
-            guard worker == nil, !care.busy, let scope = body["scope"] as? String,
-                  ["quick", "home", "custom"].contains(scope) else { return }
+            guard worker == nil else { return }
+            guard !care.busy else { error("Wait for the current Mac care operation to finish."); return }
+            guard let scope = body["scope"] as? String, ["quick", "full", "home", "custom"].contains(scope) else {
+                error("Choose a scan mode and try again.")
+                return
+            }
             guard scope != "custom" || !selected.isEmpty else { error("Choose at least one item."); return }
             start(scope: scope)
         case "cancel":

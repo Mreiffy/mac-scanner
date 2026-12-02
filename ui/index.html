@@ -17,22 +17,30 @@
       <h1 id="home-title">Scan your Mac</h1>
       <div class="scope" role="group" aria-label="Scan scope">
         <button data-scope="quick" aria-pressed="true">Quick scan</button>
-        <button data-scope="home" aria-pressed="false">Home folder</button>
-        <button data-scope="custom" aria-pressed="false">Custom</button>
+        <button data-scope="full" aria-pressed="false">Full scan</button>
+        <button data-scope="custom" aria-pressed="false">Selected items</button>
       </div>
-      <p id="description">Check Downloads and common startup locations for known threats.</p>
-      <button id="choose" class="text-button" hidden>Choose files or folders…</button>
-      <button class="primary" id="start">Start scan</button>
+      <p id="description">Recommended for routine checks. Scan Downloads and common startup locations.</p>
+      <details id="selection-details" hidden><summary id="selection-count"></summary><ul id="selected-paths"></ul></details>
+      <button id="choose" class="text-button" hidden>Change selection…</button>
+      <button class="primary" id="start">Start quick scan</button>
       <p class="update-note"><img src="refresh.svg" alt="">Definitions update before every scan</p>
     </div>
     <img class="folder" src="folder.webp" alt="" draggable="false">
   </section>
   <section id="working" class="reading" hidden aria-labelledby="work-title">
-    <h1 id="work-title" tabindex="-1">Updating definitions</h1>
-    <p class="intro" id="work-message"></p>
-    <progress aria-label="Scan in progress"></progress>
+    <div class="work-heading">
+      <div><div class="work-context"><span id="work-scope"></span><span id="elapsed"></span></div>
+        <h1 id="work-title" tabindex="-1">Starting scan</h1>
+        <p class="intro" id="work-message"></p>
+      </div>
+      <div class="work-art" aria-hidden="true"><img src="folder.webp" alt=""><span class="scan-line"></span></div>
+    </div>
+    <ol class="stages" aria-label="Scan stages">
+      <li data-phase="updating">Definitions</li><li data-phase="loading">Engine setup</li><li data-phase="scanning">File inspection</li>
+    </ol>
     <div id="counts" class="metrics"></div>
-    <p class="path" id="current-path"></p>
+    <p class="path" id="current-path" dir="auto"></p>
     <button class="secondary" id="cancel">Cancel scan</button>
   </section>
   <section id="results" class="reading" hidden aria-labelledby="result-title">
