@@ -1,6 +1,6 @@
 # Mac File Scanner
 
-A local, on-demand malware scanner for macOS. Choose a quick scan, your home folder, or files and folders in Finder. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
+A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a quick scan, your home folder, or files and folders in Finder. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
 ## Install on your Mac
 
@@ -24,7 +24,32 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 Choose **Start scan**. The app shows definition updates, engine startup, and file inspection as separate stages. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Retry after the reported cooldown expires. Engine upgrades come separately through `brew upgrade clamav`.
 
-Results include signature names, file paths, and skipped items. **Show in Finder** selects a detected file without opening it. Leave a flagged file closed while you investigate the signature and decide how to handle it. Scans never automatically move or delete your files.
+Results include signature names, file paths, and skipped items. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation. A scan by itself leaves files where they are.
+
+## Handle a detection
+
+- **Quarantine** moves an individual detected file into a private vault on the same volume and disables its permissions. The app records the original path, identity, permissions, and a SHA-256 checksum. If the file changed after the scan, the app asks for a rescan.
+- **Mac care → Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies its contents and requires the original destination to be unoccupied.
+- **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
+- For older reports that lack file identity information, run a fresh scan before removal. Cross-volume quarantine and multiply linked files require separate review.
+
+## Mac care
+
+Open **Mac care** in the scan window. **Review my Mac** inventories cleanup and storage candidates, samples performance, checks Homebrew app updates, and then runs a quick malware scan. Each removal or upgrade remains a separate decision.
+
+| Tool | What you can do |
+| --- | --- |
+| Cleanup | Review regular files in your user caches and logs that are over 30 days old. Select individual items or review a batch of exact paths before moving them to Trash. |
+| Storage | See the bytes represented by reviewed files in each folder. Review files at least 100 MiB, files at least 1 MiB last modified over 180 days ago, SHA-256 duplicates, and visually similar pictures. A duplicate removal rechecks both files. Similar-photo matches open in Finder for comparison. |
+| Cloud storage | Find large files under iCloud Drive and local cloud-provider folders. For a fully uploaded, conflict-free iCloud file, remove its local download while keeping its cloud copy. Other providers use their own Finder controls. |
+| Apps | Move eligible app bundles from Applications or your user Applications folder to Trash. Review exact bundle-ID matches for caches, logs, preferences, saved state, and application support separately after uninstall. This data can include user content. |
+| Updates | Check and upgrade eligible Homebrew casks individually. Open Apple’s own App Store and Software Update screens for their updates. |
+| Performance | Inspect disk capacity, process CPU and memory use, request a normal quit from a running user app, and open Activity Monitor or Login Items. |
+| Quarantine | Review detections, restore verified content without overwriting another file, or confirm permanent deletion inside the vault. |
+
+The personal-file review covers Downloads, Desktop, Documents, Movies, Music, and Pictures. It skips symlinks, application packages, Photos libraries, and dataless placeholders during content comparisons. Duplicate comparison covers regular files from 4 KiB to 512 MiB and limits hashing to 5,000 candidate files or 8 GiB. Similar-photo review uses local Image I/O thumbnails for up to 800 images of at most 25 MiB each. Each group shows up to 120 results. Reported sizes are logical file sizes. APFS clones, compression, and Trash retention can affect actual space recovered.
+
+To uninstall the scanner, choose **Mac care → Overview → Uninstall Mac File Scanner**. This moves the app to Trash and quits it. Quarantined files, reports, definitions, and Homebrew stay on your Mac. Review quarantine before manually removing its data directory.
 
 ## Coverage and privacy
 
@@ -32,7 +57,7 @@ ClamAV inspects the contents of supported archives and document formats. Detecti
 
 This is an on-demand file scanner. Real-time interception, process-memory inspection, and automatic remediation are outside its scope. macOS privacy permissions determine which folders it can read. A result with zero detections describes the files ClamAV inspected during that scan.
 
-File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. No browser server or background system service is installed. The app stores definitions and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. Each report keeps counts for the whole run and the first 250 details per category.
+File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. App-update checks also contact Homebrew and its configured repositories. Photo comparisons run locally. No browser server or background system service is installed. The app stores definitions, the private quarantine, care reviews, and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. Each report keeps counts for the whole run and the first 250 details per category.
 
 ## Terminal use
 
@@ -53,6 +78,8 @@ Exit status 0 means the scan finished with no detections or reported skipped ite
 python3 -m unittest discover -s tests -v
 ./build-mac.sh
 ```
+
+The Mac build also exercises the native WebKit bridge, Trash, and care worker on GitHub Actions. Run the optional **Live detection check** workflow for a fresh official update followed by EICAR detection, quarantine, restore, and removal on a macOS runner.
 
 For a harmless end-to-end detection check, use the standard [EICAR antivirus test file](https://www.eicar.org/download-anti-malware-testfile/), select it in a custom scan, and confirm that the result names the test signature. The [ClamAV documentation](https://docs.clamav.net/) describes the detection engine and its limits.
 

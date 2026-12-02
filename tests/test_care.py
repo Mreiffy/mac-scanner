@@ -46,6 +46,17 @@ class CareTests(unittest.TestCase):
         care.atomic(self.state/"history"/(self.report+".json"),{"findings":[{"path":str(self.p),"reason":"legacy"}]})
         with self.assertRaisesRegex(ValueError,"Rescan"): care.action_plan(self.state,self.ref,"trash")
 
+    def test_modified_vault_payload_stays_isolated(self):
+        care.quarantine(self.item,self.state)
+        v, = care.vault_list(self.state)
+        payload=self.state/"quarantine"/v["id"]/"payload.disabled"
+        payload.chmod(0o600)
+        payload.write_bytes(b"altered after quarantine")
+        with self.assertRaisesRegex(ValueError,"contents changed"):
+            care.vault_action(v,self.state,"restore")
+        self.assertFalse(self.p.exists())
+        self.assertEqual(payload.stat().st_mode & 0o777,0)
+
     def test_hardlinks_are_not_quarantined(self):
         os.link(self.p,self.home/"other")
         item = care.record(self.p,self.p.lstat(),"finding","Test")
@@ -59,6 +70,21 @@ class CareTests(unittest.TestCase):
         care.vault_action(v,self.state,"erase")
         self.assertEqual(self.p.read_text(),"separate file at original path")
         self.assertEqual(care.vault_list(self.state),[])
+
+    def test_bulk_cleanup_reports_partial_failure_and_keeps_changed_file(self):
+        other=self.home/"other.txt"
+        other.write_text("another harmless fixture")
+        rows=[care.record(p,p.lstat(),"junk","Old cache") for p in (self.p,other)]
+        care.atomic(self.state/"care-review.json",{"groups":{"cleanup":rows}})
+        refs=[{"source":"catalog","id":r["id"]} for r in rows]
+        plan=care.dispatch({"op":"planBatch","refs":refs},self.state)
+        other.write_text("replacement contents")
+        with patch.object(care,"command") as native:
+            result=care.dispatch({"op":"applyBatch",**plan},self.state)
+        self.assertEqual(result["moved"],[rows[0]["id"]])
+        self.assertEqual(result["failed"][0]["path"],str(other))
+        native.assert_called_once()
+        self.assertEqual(other.read_text(),"replacement contents")
 
     def test_inventory_is_read_only_and_rechecks_duplicate_keeper(self):
         downloads = self.home/"Downloads"

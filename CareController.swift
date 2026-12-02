@@ -27,7 +27,7 @@ final class CareController {
             let data = try JSONSerialization.data(withJSONObject: request)
             try proc.run()
             task = proc
-            canCancelReview = request["op"] as? String == "inventory"
+            canCancelReview = ["combined","inventory"].contains(request["op"] as? String ?? "")
             cancelledReview = false
             input.fileHandleForWriting.write(data)
             input.fileHandleForWriting.closeFile()
@@ -50,11 +50,22 @@ final class CareController {
         }
     }
 
-    private func confirm(title: String, body: String, button: String, approved: @escaping () -> Void) {
+    private func confirm(title: String, body: String, button: String, paths: [String] = [], approved: @escaping () -> Void) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = body
+        if !paths.isEmpty {
+            let list = NSScrollView(frame:NSRect(x:0,y:0,width:420,height:150))
+            let text = NSTextView(frame:list.bounds)
+            text.isEditable = false
+            text.isVerticallyResizable = true
+            text.string = paths.joined(separator:"\n")
+            text.font = .systemFont(ofSize:12)
+            list.hasVerticalScroller = true
+            list.documentView = text
+            alert.accessoryView = list
+        }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button)
         confirming = true
@@ -106,6 +117,17 @@ final class CareController {
                     self.query(["op":"apply","ref":ref,"action":action,"target":target,"expected":plan["expected"] ?? []]) { value in
                         self.send(["event":"careApplied","ref":ref,"operation":action,"value":value])
                     }
+                }
+            }
+        case "batch":
+            guard let refs = body["refs"] as? [[String:Any]], !refs.isEmpty, refs.count <= 120 else { failure("Choose up to 120 items."); return }
+            query(["op":"planBatch","refs":refs]) { plan in
+                guard let items = plan["items"] as? [[String:Any]] else { return }
+                let paths = items.compactMap { $0["target"] as? String }
+                let bytes = items.reduce(Int64(0)) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) }
+                let size = ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file)
+                self.confirm(title:"Move " + String(items.count) + " files to Trash?",body:"Review the selected paths (" + size + "). Each file will be checked again. You can recover moved files from Trash.",button:"Move to Trash",paths:paths) {
+                    self.query(["op":"applyBatch","items":items]) { value in self.send(["event":"careBatch","value":value]) }
                 }
             }
         case "quitApp":

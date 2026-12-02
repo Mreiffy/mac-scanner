@@ -8,6 +8,7 @@ import os
 import plistlib
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -138,6 +139,7 @@ def inventory(state):
     groups = {g: [] for g in GROUPS}
     warnings = {"inaccessible": 0, "comparison_limit": False}
     photo_candidates = []
+    usage = {}
     sizes = {}
     used = set()
     timestamp = time.time()
@@ -151,6 +153,7 @@ def inventory(state):
             if token in used:
                 continue
             used.add(token)
+            usage[name] = usage.get(name,0) + s.st_size
             try:
                 item = record(p, s, "file", "")
             except OSError:
@@ -234,7 +237,7 @@ def inventory(state):
     for name, rows in groups.items():
         rows.sort(key=(lambda r: r["name"].lower()) if name in ("apps", "leftovers") else (lambda r: -r["bytes"]))
         del rows[LIMIT:]
-    result = {"time": now(), "groups": groups, "warnings": warnings}
+    result = {"time": now(), "groups": groups, "warnings": warnings, "usage":usage}
     atomic(state / "care-review.json", result)
     return result
 
@@ -363,12 +366,13 @@ def quarantine(item, state):
     s = p.lstat()
     if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or protected(p):
         raise ValueError("Only individual, unlinked regular files can be quarantined.")
+    checksum = digest(item)
     uid = str(uuid.uuid4())
     container = state / "quarantine" / uid
     container.mkdir(parents=True, mode=0o700)
     payload = container / "payload.disabled"
     receipt = {"id":uid, "path":str(p), "reason":item["reason"], "time":now(), "mode":stat.S_IMODE(s.st_mode) & 0o777,
-               "parent":item["parent"], "object":item["identity"][:2], "bytes":s.st_size}
+               "parent":item["parent"], "object":item["identity"][:2], "bytes":s.st_size, "sha256":checksum}
     atomic(container / "receipt.json", receipt)
     try:
         current(item)
@@ -378,8 +382,15 @@ def quarantine(item, state):
             (container / "receipt.json").unlink()
             container.rmdir()
         raise
-    if identity(payload.lstat())[:2] != receipt["object"]:
-        raise ValueError("The file changed during the move. The isolated item was retained for inspection.")
+    moved = payload.lstat()
+    if identity(moved)[:4] != item["identity"][:4] or moved.st_nlink != 1:
+        try:
+            no_replace(payload, p)
+        except OSError:
+            raise ValueError("The item changed during the move. Its saved copy is in the quarantine directory.") from None
+        (container / "receipt.json").unlink()
+        container.rmdir()
+        raise ValueError("The item changed during the move and was returned to its original path.")
     os.chmod(payload, 0, follow_symlinks=False)
 
 
@@ -394,8 +405,13 @@ def vault_action(item, state, action):
         if folder_id(original.parent) != item["parent"] or os.path.lexists(original):
             raise ValueError("The original folder changed or the destination is occupied. Restore requires an empty original location.")
         # Change permissions inside the private vault. Never chmod a replaced destination.
-        os.chmod(payload, item["mode"], follow_symlinks=False)
+        os.chmod(payload, 0o400, follow_symlinks=False)
         try:
+            if item.get("sha256"):
+                isolated = record(payload, payload.lstat(), "vault", "")
+                if digest(isolated) != item["sha256"]:
+                    raise ValueError("The isolated file contents changed. Restore was blocked.")
+            os.chmod(payload, item["mode"], follow_symlinks=False)
             no_replace(payload, original)
         except BaseException:
             os.chmod(payload, 0, follow_symlinks=False)
@@ -467,8 +483,15 @@ def execute(state, ref, action, target, expected):
         p = Path(actual)
         if identity(p.lstat()) != expected:
             raise ValueError("The selected item changed while the confirmation was open.")
-        if item["kind"] in ("app-cache","app-data") and Path(item["app"]).exists():
-            raise ValueError("Uninstall the associated app before removing its data.")
+        if item["kind"] in ("app-cache","app-data"):
+            for directory in (Path("/Applications"), HOME / "Applications"):
+                for app in directory.glob("*.app"):
+                    try:
+                        installed_id = app_info(app).get("CFBundleIdentifier")
+                    except (OSError, ValueError, plistlib.InvalidFileException):
+                        continue
+                    if installed_id == item["bundle"]:
+                        raise ValueError("An installed copy of this app still uses its data. Uninstall it first.")
         if action == "uninstall":
             bid = app_info(p).get("CFBundleIdentifier")
         command([str(TOOLS), "evict" if action == "evict" else "trash", str(p), *expected], 60)
@@ -502,6 +525,33 @@ def dispatch(req, state):
         if item.get("kind") in ("similar","duplicate"):
             paths.append(str(current(item["keeper"])))
         return {"paths":paths}
+    if op == "planBatch":
+        refs = req["refs"]
+        if not isinstance(refs,list) or not 1 <= len(refs) <= LIMIT:
+            raise ValueError("Select up to 120 items from one review group.")
+        plans = []
+        seen = set()
+        for ref in refs:
+            item, target, _ = action_plan(state,ref,"trash")
+            if ref["source"] != "catalog" or item["kind"] not in ("junk","duplicate") or target in seen:
+                raise ValueError("Select individual cleanup or duplicate files.")
+            seen.add(target)
+            plans.append({"ref":ref,"target":target,"expected":item["identity"],"bytes":item["bytes"]})
+        return {"items":plans}
+    if op == "applyBatch":
+        plans = req["items"]
+        if not isinstance(plans,list) or not 1 <= len(plans) <= LIMIT:
+            raise ValueError("Invalid selection.")
+        moved, failed = [], []
+        for plan in plans:
+            try:
+                item = find_item(state,plan["ref"])
+                if item["kind"] not in ("junk","duplicate"): raise ValueError("Invalid cleanup item.")
+                execute(state,plan["ref"],"trash",plan["target"],plan["expected"])
+                moved.append(plan["ref"]["id"])
+            except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+                failed.append({"path":plan["target"],"reason":str(exc)})
+        return {"moved":moved,"failed":failed}
     if op == "plan":
         _, target, note = action_plan(state, req["ref"], req["action"])
         snapshot = identity(Path(target).lstat()) if req["action"] in ("trash","uninstall","evict") else []
@@ -513,16 +563,22 @@ def dispatch(req, state):
 
 
 def main():
+    def cancel(_signum, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, cancel)
     os.umask(0o077)
     try:
         req = json.load(sys.stdin)
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (APP_DATA/"scan.lock").open("a") as lock:
-            if req["op"] in ("inventory","combined","updates","apply"):
+            if req["op"] in ("inventory","combined","updates","apply","applyBatch"):
                 try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError: raise ValueError("A scan or review is running. Try again when it finishes.") from None
             result = dispatch(req, APP_DATA)
         print(json.dumps({"ok":True, "value":result}, ensure_ascii=True))
+    except KeyboardInterrupt:
+        print(json.dumps({"ok":False, "message":"Review cancelled."}))
+        return 1
     except (OSError, ValueError, RuntimeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
         print(json.dumps({"ok":False, "message":str(exc)}, ensure_ascii=True))
         return 1

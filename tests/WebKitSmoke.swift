@@ -16,7 +16,20 @@ func verifyScannerWindow() {
         let check = """
         (() => {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
-          if (document.getElementById('alert').textContent === 'This report is no longer available.') return true;
+          if (window.checkedBridge) {
+            if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
+            if (!window.checkedCare) {
+              window.checkedCare = true;
+              Array.from(document.querySelectorAll('#care-nav button')).find(b => b.textContent === 'Performance').click();
+              return false;
+            }
+            return document.querySelector('#care-content').textContent.includes('Highest CPU use');
+          }
+          if (document.getElementById('alert').textContent === 'This report is no longer available.') {
+            window.checkedBridge = true;
+            document.getElementById('show-care').click();
+            return false;
+          }
           document.querySelector('[data-scope="home"]').click();
           if (document.querySelector('[data-scope="home"]').getAttribute('aria-pressed') !== 'true') return false;
           window.webkit.messageHandlers.scanner.postMessage({action:'report',id:'missing'});
@@ -27,7 +40,7 @@ func verifyScannerWindow() {
             testing = false
             if result as? Bool == true {
                 timer.invalidate()
-                print("Native WebKit loaded the artwork and completed a round trip through the app bridge.")
+                print("Native WebKit loaded the artwork, completed the scanner bridge round trip and displayed live Mac performance.")
                 exit(0)
             }
         }

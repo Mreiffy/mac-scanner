@@ -19,12 +19,12 @@ function lockCare(value, message="", cancellable=false) {
   el("care-status").textContent=message;
   el("care-content").setAttribute("aria-busy",String(value));
   el("stop-review").hidden=!cancellable;
-  for (const b of document.querySelectorAll("#care-content button, #care-nav button, #back-care, .remedy")) b.disabled=value;
+  for (const b of document.querySelectorAll("#care-content button, #care-nav button, #back-care, #back-results, #show-care, #start, .remedy")) b.disabled=value;
 }
 function requestCare(op, extra={}, message="Working…") {
   if (careBusy) return;
   error("");
-  if (send("care",{op,...extra})) lockCare(true,message,op==="inventory");
+  if (send("care",{op,...extra})) lockCare(true,message,["inventory","combined"].includes(op));
 }
 function careAction(label, ref, operation) {
   const key=[ref.source,ref.id,ref.index].join("/");
@@ -44,9 +44,22 @@ function listRows(box, title, rows, countLabel=true) {
   const header=node("summary",title + (countLabel ? " · " + rows.length : ""));
   section.append(header);
   if (!rows.length) section.append(node("p","No items in this review.","meta"));
+  const selected = new Set();
+  const bulk = rows.length && rows.every(item=>["junk","duplicate"].includes(item.kind));
+  let apply;
+  if (bulk) {
+    apply=control("Review selected files…",()=>requestCare("batch",{refs:[...selected].map(id=>({source:"catalog",id}))},"Checking selected files…"));
+    apply.hidden=true; section.append(apply);
+  }
   for (const item of rows) {
     const row=node("div","","detail");
-    row.append(node("strong",item.name || item.path),node("div",item.reason,"meta"));
+    if (bulk && !completedActions.has(["catalog",item.id,undefined].join("/"))) {
+      const label=node("label","","select-row"), check=document.createElement("input");
+      check.type="checkbox";
+      check.onchange=()=>{if(check.checked) selected.add(item.id);else selected.delete(item.id);apply.hidden=!selected.size;apply.textContent="Review "+selected.size+" selected…";};
+      label.append(check,node("strong",item.name));row.append(label);
+    } else row.append(node("strong",item.name || item.path));
+    row.append(node("div",item.reason,"meta"));
     if (item.path && item.name) row.append(node("div",item.path,"detail-path"));
     if (item.bytes !== undefined && !["app","app-cache","app-data"].includes(item.kind)) row.append(node("span",sizeText(item.bytes),"meta"));
     const actions=node("div","","row-actions");
@@ -124,6 +137,14 @@ function renderCare() {
       if(w.inaccessible || w.comparison_limit || w.photo_limit) box.append(node("p",[w.inaccessible? w.inaccessible+" inaccessible or changed items":"",w.comparison_limit?"Duplicate comparison reached its work limit":"",w.photo_limit?"Photo comparison limited to 800 images":""].filter(Boolean).join(" · "),"meta"));
       const g=careReview.groups;
       if(careTab==="cleanup") listRows(box,"Cache and log files",g.cleanup);
+      if(careTab==="storage" && careReview.usage) {
+        const sizes=Object.entries(careReview.usage).sort((a,b)=>b[1]-a[1]);const high=sizes[0]?.[1] || 1;
+        box.append(node("h2","Files by folder"));
+        for(const [name,n] of sizes) {
+          const row=node("div","","usage-row"),meter=document.createElement("meter");meter.max=high;meter.value=n;meter.setAttribute("aria-label",name);
+          row.append(node("span",name),meter,node("strong",sizeText(n)));box.append(row);
+        }
+      }
       if(careTab==="storage") for(const [k,label] of Object.entries(storageSections)) listRows(box,label,g[k] || []);
       if(careTab==="apps"){ listRows(box,"Installed apps",g.apps);listRows(box,"Associated app data",g.leftovers); }
     }
@@ -140,6 +161,13 @@ function receiveCare(e) {
   lockCare(false);
   if(e.event==="careError") { error(e.message); return; }
   if(e.event==="careIdle") { if(e.message) el("care-status").textContent=e.message; return; }
+  if(e.event==="careBatch") {
+    for(const id of e.value.moved) completedActions.set(["catalog",id,undefined].join("/"),"Moved to Trash");
+    renderCare();
+    el("care-status").textContent=e.value.moved.length+" moved to Trash. "+e.value.failed.length+" could not be moved.";
+    if(e.value.failed.length) error(e.value.failed.map(f=>f.path+" · "+f.reason).join("\n"));
+    return;
+  }
   if(e.event==="careApplied") {
     careVault=e.value.vault;
     const k=[e.ref.source,e.ref.id,e.ref.index].join("/");
