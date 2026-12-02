@@ -20,7 +20,7 @@ cd mac-scanner
 ./Install.command
 ```
 
-The installer installs ClamAV through Homebrew if needed, compiles the native app, signs it locally, and opens it from **~/Applications/Mac Scanner.app**. To build a copy without installing or opening it, run `./build-mac.sh`. To install a newer version, quit the app, move the old app bundle aside, run `git pull --ff-only` in the checkout, and rerun the installer. The scan history stays in your Library.
+The installer installs ClamAV through Homebrew if needed, compiles the native app, signs it locally, and opens it from **~/Applications/Mac Scanner.app**. To build a copy without installing or opening it, run `./build-mac.sh`. To update, run `git pull --ff-only` and rerun the installer. It stages and verifies the new build, waits for active scans, and replaces the installed app in place. Once the new app launches, it moves the old build to Trash. Desktop aliases and scan data stay in place. An existing standalone installation keeps its bundled runtime. To install an already tested build directly, run `./Install.command "/path/to/Mac Scanner.app"`.
 
 ## Run a scan
 

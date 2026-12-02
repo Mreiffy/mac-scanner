@@ -87,7 +87,7 @@ if [[ $mode == --release ]]; then
     xcrun stapler validate "$image"
     mv "$image" build/
 else
-    dest="build/local-$arch"
+    dest=${SCANNER_LOCAL_OUTPUT:-"build/local-$arch"}
     mkdir -p "$dest"
     [[ ! -e "$dest/Mac Scanner.app" ]] || { echo "Move the existing $dest/Mac Scanner.app before rebuilding." >&2; exit 1; }
     mv "$app" "$dest/"

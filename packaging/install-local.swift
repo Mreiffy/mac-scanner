@@ -1,0 +1,121 @@
+// Stage a tested local build and preserve the existing bundle directory so Finder aliases stay valid.
+import AppKit
+import Darwin
+
+let fm = FileManager.default
+let identifier = "io.github.mreiffy.mac-file-scanner"
+
+func problem(_ message: String) -> NSError {
+    NSError(domain: "MacScannerInstaller", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+}
+
+func run(_ tool: String, _ arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool)
+    process.arguments = arguments
+    try process.run()
+    process.waitUntilExit()
+    if process.terminationStatus != 0 { throw problem("\(tool) failed with status \(process.terminationStatus).") }
+}
+
+func build(at app: URL) throws -> Int {
+    for url in [app, app.appendingPathComponent("Contents")] {
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw problem("Unexpected application path: " + url.path) }
+    }
+    let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+    let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String:Any]
+    guard plist?["CFBundleIdentifier"] as? String == identifier,
+          let number = plist?["CFBundleVersion"] as? String, let build = Int(number) else {
+        throw problem("The application identity could not be verified at " + app.path)
+    }
+    return build
+}
+
+func running(at app: URL) -> [NSRunningApplication] {
+    NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
+        $0.bundleURL?.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path && !$0.isTerminated
+    }
+}
+
+func exchange(_ a: URL, _ b: URL) throws {
+    if renamex_np(a.path, b.path, UInt32(RENAME_SWAP)) != 0 {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+}
+
+func install(_ source: URL, at target: URL) throws {
+    guard target.lastPathComponent == "Mac Scanner.app", source.resolvingSymlinksInPath() != target.resolvingSymlinksInPath() else {
+        throw problem("Choose the prepared build and a separate Mac Scanner installation.")
+    }
+    let number = try build(at: source)
+    let parent = target.deletingLastPathComponent()
+    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    let staging = parent.appendingPathComponent(".mac-scanner-install-" + UUID().uuidString)
+    try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let staged = staging.appendingPathComponent("Mac Scanner.app")
+    var keepStaging = false
+    defer { if !keepStaging { try? fm.removeItem(at: staging) } }
+    try run("/usr/bin/ditto", [source.path, staged.path])
+    try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path])
+    guard try build(at: staged) == number else { throw problem("The staged build changed during the copy.") }
+
+    let state = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Mac File Scanner")
+    try fm.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let lock = open(state.appendingPathComponent("scan.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard lock >= 0 else { throw problem("Could not check whether the scanner is busy.") }
+    defer { close(lock) }
+    if flock(lock, LOCK_EX | LOCK_NB) != 0 {
+        guard errno == EWOULDBLOCK else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        print("The update is ready. Waiting for the current scan or file operation to finish.")
+        fflush(stdout)
+        while flock(lock, LOCK_EX) != 0 { if errno != EINTR { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) } }
+    }
+
+    let replacing = fm.fileExists(atPath: target.path)
+    let installed = target.appendingPathComponent("Contents")
+    let replacement = staged.appendingPathComponent("Contents")
+    if replacing {
+        guard try build(at: target) <= number else { throw problem("A newer build is already installed.") }
+        for app in running(at: target) {
+            guard app.terminate() else { throw problem("Finish the open operation and quit Mac Scanner to update it.") }
+            let deadline = Date().addingTimeInterval(10)
+            while !app.isTerminated && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+            guard app.isTerminated else { throw problem("Finish the open operation and quit Mac Scanner to update it.") }
+        }
+        try exchange(installed, replacement)
+        keepStaging = true // The previous build remains recoverable through launch verification.
+    } else {
+        try fm.moveItem(at: staged, to: target)
+    }
+
+    do {
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", target.path])
+        try run("/usr/bin/open", [target.path])
+        let deadline = Date().addingTimeInterval(8)
+        while running(at: target).isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        guard !running(at: target).isEmpty else { throw problem("macOS could not launch the installed build.") }
+    } catch {
+        if replacing {
+            try exchange(installed, replacement)
+            keepStaging = false
+            try? run("/usr/bin/open", [target.path])
+        }
+        throw error
+    }
+    if replacing {
+        do {
+            try fm.trashItem(at: staged, resultingItemURL: nil)
+            keepStaging = false
+        } catch { print("Previous build retained at " + staged.path) }
+    }
+    print("Installed and opened Mac Scanner build \(number) at " + target.path)
+}
+
+do {
+    guard CommandLine.arguments.count == 3 else { throw problem("Usage: install-local.swift SOURCE DESTINATION") }
+    try install(URL(fileURLWithPath: CommandLine.arguments[1]), at: URL(fileURLWithPath: CommandLine.arguments[2]))
+} catch {
+    fputs(error.localizedDescription + "\n", stderr)
+    exit(1)
+}

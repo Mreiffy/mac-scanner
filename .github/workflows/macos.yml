@@ -20,3 +20,5 @@ jobs:
         run: ./tests/check-window.sh
       - name: Exercise native Mac care tools
         run: /usr/bin/python3 tests/check-care-mac.py
+      - name: Verify in-place installation and active-scan handoff
+        run: /usr/bin/python3 tests/check-install.py
