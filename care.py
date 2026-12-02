@@ -733,6 +733,16 @@ def execute_checked(state, ref, action, target, expected):
 
 def dispatch(req, state, progress=lambda message: None, reseal=True):
     op = req["op"]
+    if op == "ruleRefresh":
+        from skill_preflight import current_rules
+        rules = current_rules(state)
+        return {"version":rules["version"], "checked":now()}
+    if op == "skillCheck":
+        from skill_preflight import preflight
+        return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress)
+    if op == "installIntegration":
+        from skill_preflight import install_integration
+        return install_integration(req["host"])
     if op == "inventory": return inventory(state, progress)
     if op == "combined":
         review = inventory(state, progress)

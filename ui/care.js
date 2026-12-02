@@ -1,14 +1,16 @@
 "use strict";
-const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine"};
+const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI skill checks"};
 let latestUpdateIssue = "";
 const recentActions = [];
+const preflightResults = [];
+let skillURL = "", skillPackage = false, ruleStatus = "The app checks for new rules every six hours and before each URL check.";
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null;
 let careLoaded = false;
 let schedule = {}, careTimer;
 const careJobs = new Map();
 const jobIssues = new Map();
 const revisions = {review:0, updates:0, vault:0};
-const jobLabels = {inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
+const jobLabels = {ruleRefresh:"Refreshing AI rules",inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
 const reviewTabs = ["review","cleanup","storage","apps"];
 function updateSchedule(value) {
   schedule = value;
@@ -106,7 +108,7 @@ function requestCare(op, extra={}, message="Working…", label=message) {
   if (op !== "locate" && refs.some(reserved)) { error("An action on this item is already pending."); return; }
   const check = Object.hasOwn(jobLabels, op);
   const requestID = check ? null : crypto.randomUUID();
-  const tab = {updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
+  const tab = {ruleRefresh:"skills", updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
   const location = check ? tab : owner();
   error("");
   if (!send("care",{op,...extra,requestID})) return;
@@ -134,7 +136,7 @@ function goCare(tab="review") {
   renderCare();
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
-  else if (entering || !careLoaded || tab === "vault") requestCare("overview", {}, "Reading your saved review…");
+  else if (tab !== "skills" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
   const section=node("details","","care-group");
@@ -179,7 +181,8 @@ function renderCare() {
   const box = el("care-content");
   box.replaceChildren();
   el("care-title").textContent = careTabs[careTab];
-  if(careTab==="review") {
+  if (careTab === "skills") renderSkillChecks(box);
+  else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
       operationButton("Review my Mac","combined",()=>requestCare("combined",{},"Reviewing files, apps, activity, and updates. A quick malware scan follows…"),"care-primary"));
@@ -272,6 +275,51 @@ function renderCare() {
   paintFeedback();
   refreshControls();
 }
+const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
+function renderSkillChecks(box) {
+  box.append(node("p","Check a public Markdown URL or skill ZIP before giving it to an AI. The file is staged privately and discarded after the check.","intro"));
+  const form = node("form","","review-card");
+  const label = node("label","Public HTTPS URL");
+  const url = document.createElement("input");
+  url.type = "url"; url.required = true; url.placeholder = "https://…"; url.value = skillURL;
+  url.oninput = () => { skillURL = url.value; };
+  label.append(url);
+  const pkgLabel = node("label","","select-row"), pkg = document.createElement("input");
+  pkg.type = "checkbox"; pkg.checked = skillPackage;
+  pkg.onchange = () => { skillPackage = pkg.checked; };
+  pkgLabel.append(pkg,document.createTextNode("Require a complete skill ZIP with SKILL.md"));
+  const submit = node("button","Check URL","care-primary");
+  form.onsubmit = event => {
+    event.preventDefault();
+    let source;
+    try { source = new URL(url.value); } catch { error("Enter a public HTTPS URL."); return; }
+    if (source.protocol !== "https:" || source.username || source.password) { error("Enter a public HTTPS URL without credentials."); return; }
+    const label = source.hostname + " / " + (source.pathname.split("/").pop() || "skill");
+    requestCare("skillCheck",{url:url.value,package:pkg.checked},"Fetching rules and checking the candidate…",label);
+  };
+  form.append(label,pkgLabel,submit); box.append(form);
+  const source = node("p",ruleStatus,"meta"); source.id = "skill-rule-status"; box.append(source);
+  const results = node("div",""); results.id = "preflight-results"; box.append(results);
+  renderPreflightResults();
+  box.append(node("h2","Connect your AI"),node("p","Install the preflight skill for a local agent that can run commands on this Mac. Start a new agent session to load it.","meta"));
+  const actions = node("div","","row-actions");
+  for (const [host,name] of [["claude","Claude Code"],["codex","Codex"]]) {
+    actions.append(control("Install for "+name,()=>requestCare("installIntegration",{host},"Installing the integration…","Install for "+name)));
+  }
+  box.append(actions);
+}
+function renderPreflightResults() {
+  const results = el("preflight-results");
+  if (!results) return;
+  results.replaceChildren();
+  for (const {label,value} of preflightResults) {
+    const card = node("div","","review-card");
+    card.append(node("strong",verdicts[value.verdict]),node("p",label,"meta"));
+    if (value.reasons.length) card.append(node("p",value.reasons.map(reason=>reason.replace(/[-_]/g," ")).join(" · ")));
+    if (value.rule_version) card.append(node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions.daily || "unavailable"),"meta"));
+    results.append(card);
+  }
+}
 function renderUpdates() {
   const box = el("app-updates");
   if (!box) return;
@@ -291,6 +339,13 @@ function receiveJob(e) {
     return;
   }
   careJobs.delete(e.op);
+  if (e.op === "ruleRefresh") {
+    ruleStatus = e.event === "careError" ? "AI rule refresh unavailable. The next URL check will retry." :
+      "AI rules v" + e.value.version + " · Checked " + stamp(e.value.checked);
+    if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
+    refreshControls();
+    return;
+  }
   if (e.event === "careError") {
     jobIssues.set(job?.tab || careTab,e.message);
     if (e.op === "updates") { latestUpdateIssue = e.message; renderUpdates(); }
@@ -340,6 +395,12 @@ function receiveCare(e) {
   }
   careJobs.delete(e.requestID);
   let message = e.message || "";
+  if (e.event === "carePreflight") {
+    message = verdicts[e.value.verdict];
+    preflightResults.unshift({label:job.label,value:e.value});
+    if (preflightResults.length > 20) preflightResults.pop();
+    renderPreflightResults();
+  }
   if (e.event === "careBatch") {
     for (const id of e.value.moved) completedActions.set(refKey({source:"catalog",id}),"Moved to Trash");
     message = e.value.moved.length + " moved to Trash. " + e.value.failed.length + " could not be moved.";
@@ -369,7 +430,7 @@ function receiveCare(e) {
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;
   button.onclick = () => {
-      if (route === "scan") openScanner();
+    if (route === "scan") openScanner();
     else if (route === "history") showHistory();
     else goCare(route);
   };
@@ -385,4 +446,9 @@ el("stop-review").onclick = () => {
   }
 };
 showScreen("home");
-if (window.webkit?.messageHandlers?.scanner) send("ready");
+if (window.webkit?.messageHandlers?.scanner) {
+  send("ready");
+  const refreshRules = () => requestCare("ruleRefresh",{},"Refreshing AI risk rules…");
+  refreshRules();
+  window.setInterval(refreshRules, 6 * 60 * 60 * 1000);
+}

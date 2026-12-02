@@ -49,9 +49,27 @@ Results include signature names, paths, and **Scan coverage**. Expand a category
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
 - For older reports that lack file identity information, run a fresh scan before removal. An older quarantine entry without a content checksum can be restored and rescanned before permanent deletion. Cross-volume quarantine and multiply linked files require separate review.
 
+## AI skill and Markdown checks
+
+Open **AI skill checks** to inspect a public HTTPS Markdown URL, GitHub file link, or ZIP. For a skill installation, select **Require a complete skill ZIP** and supply the full package. Checking a standalone document covers only that document. Mac Scanner downloads the candidate into a private temporary folder, refreshes ClamAV, and checks the bytes locally. It inspects ZIP members without extracting or executing them. Supported packages have at most 256 entries, 4 MiB per file or download, and 16 MiB of expanded content.
+
+The Mac app checks the project's [versioned AI rules](definitions/skill-rules.json) at launch and every six hours while open. Every preflight also requires a fresh HTTPS check of these rules and ClamAV's official definitions. The AI rules are maintained in this repository. They flag known instruction patterns, credential access, execution hooks, and other content that needs review. They can miss novel or obfuscated instructions and can flag benign documentation. The checks use public HTTPS sources without account credentials. Private networks, failed updates, and incomplete inspections stop the preflight.
+
+**Connect your AI** installs the [Agent Skill](skills/mac-scanner-preflight/SKILL.md) for Claude Code or Codex on the Mac. Start a new session after installing. For another skill-capable assistant, import the same skill and give it access to the local checker. A hosted ChatGPT session needs an authorized tool that can run it on this Mac. Automatic invocation depends on the host's skill support. The integration doesn't intercept browser downloads or calls made outside the skill.
+
+The CLI returns JSON. For example, with the default per-user installation:
+
+```sh
+preflight="$HOME/Applications/Mac Scanner.app/Contents/Resources/mac-scanner-preflight"
+"$preflight" -- 'https://example.org/guide.md'
+"$preflight" --skill --keep -- 'https://example.org/skill.zip'
+```
+
+Exit 0 with `no_known_matches` permits the next step. `--keep` returns a private file containing the exact checked bytes and their SHA-256. Use that file for an approved import and delete it afterward. Exit 1 reports `blocked` or `review_required`, and exit 2 reports `incomplete`. Reviewed content, archive filenames, and remote error text are kept out of the agent's verdict. The scanner discards its staging copy by default.
+
 ## Mac care
 
-Choose tools from the sidebar or use the navigation menu in a compact window. **Review my Mac** inventories cleanup and storage candidates, samples performance and then runs a quick malware scan. It checks Homebrew app updates in parallel. Homebrew update checks can run alongside malware scans and file reviews. Open the activity menu in the upper-right corner to return to a running task. You can read saved reports and use Performance while a scan runs. The activity panel shows the current review step and elapsed time. During a malware scan, it shows definition checks, engine preparation, file counts, and the latest item reported by the worker. Each removal or upgrade remains a separate decision.
+Choose tools from the sidebar or use the navigation menu in a compact window. **Review my Mac** inventories cleanup and storage candidates, samples performance and then runs a quick malware scan. It checks Homebrew app updates in parallel. Homebrew update checks can run alongside malware scans and file reviews. Open the activity menu in the upper-right corner to return to a running task. You can navigate, inspect performance, or authorize independent file actions while a scan runs. Confirmations remain native. Actions sharing a file, a containing folder, or a package-management resource coordinate before applying changes, and recheck their targets. Choose **Choose another scan** during a scan to queue another selection. The activity menu shows queued scans and lets you remove them. The activity panel shows the current review step and elapsed time. During a malware scan, it shows definition checks, engine preparation, file counts, and the latest item reported by the worker. Each removal or upgrade remains a separate decision.
 
 | Tool | What you can do |
 | --- | --- |

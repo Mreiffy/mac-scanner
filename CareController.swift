@@ -16,7 +16,7 @@ final class CareController {
     private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
-    static let checks: Set<String> = ["overview", "inventory", "combined", "updates", "performance"]
+    static let checks: Set<String> = ["overview", "inventory", "combined", "updates", "performance", "ruleRefresh"]
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
@@ -165,7 +165,7 @@ final class CareController {
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
-        case "overview", "inventory", "performance", "updates", "combined":
+        case "overview", "inventory", "performance", "updates", "combined", "ruleRefresh":
             query(["op":op, "separateUpdates":op == "combined"], key:key) { result in
                 var value = result
                 if op == "performance" {
@@ -180,6 +180,16 @@ final class CareController {
                 }
                 if op == "combined" { reviewCompleted() }
                 reply(["event":"careData", "op":op, "value":value])
+            }
+        case "skillCheck":
+            guard let url = body["url"] as? String, url.utf8.count <= 8192 else { fail("Enter a public HTTPS URL."); return }
+            query(["op":op,"url":url,"package":body["package"] as? Bool ?? false], key:key) { value in
+                reply(["event":"carePreflight","value":value])
+            }
+        case "installIntegration":
+            guard let host = body["host"] as? String, ["codex","claude"].contains(host) else { fail("Choose a supported host."); return }
+            query(["op":op,"host":host], key:key) { _ in
+                reply(["event":"careIdle","message":host == "codex" ? "Skill installed for Codex." : "Skill installed for Claude Code."])
             }
         case "locate":
             guard let ref = body["ref"] as? [String: Any] else { fail("This action is no longer available. Refresh the view and try again."); return }

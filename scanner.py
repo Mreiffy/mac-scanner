@@ -600,7 +600,7 @@ def check_for_scan(report, database, temp, state):
     return success
 
 
-def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None):
+def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, history=True):
     report = new_report(scope, roots)
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
@@ -608,7 +608,9 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise RuntimeError("Another scan is already running.") from None
+                if not wait: raise RuntimeError("Another scan is already running.") from None
+                emit({"event":"phase","phase":"waiting","scope":scope})
+                fcntl.flock(lock, fcntl.LOCK_EX)
             database = state_dir / "definitions"
             database.mkdir(mode=0o700, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
@@ -640,7 +642,7 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None):
                 window_engine.close()
     report["finished"] = now()
     try:
-        save(report, state_dir / "history")
+        if history: save(report, state_dir / "history")
     except OSError as exc:
         report["saved"] = False
         report["notice"] = "Scan history could not be saved. File actions require a new scan. " + str(exc)
@@ -697,7 +699,7 @@ def window_session(stream, emit):
             roots = scan_roots(scope, paths, Path.home())
             # A received cancel is terminal for this session, even if it races
             # with result delivery. The window starts a fresh worker next time.
-            result = run_scan(scope, roots, emit, window_engine=engine)
+            result = run_scan(scope, roots, emit, window_engine=engine, wait=True)
             if result["state"] == "cancelled":
                 return 2
             if engine.endpoint is None:

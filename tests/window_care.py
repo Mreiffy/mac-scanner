@@ -7,6 +7,9 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixture_care_core as care
 
+# The UI test has no network dependency. Live tests exercise both official sources.
+import skill_preflight
+skill_preflight.current_rules = lambda state: {"version":1}
 real_command = care.command
 
 

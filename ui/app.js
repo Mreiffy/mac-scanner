@@ -8,6 +8,7 @@ const scopes = {
 };
 const phases = {
   starting: ["Starting scan", "Opening the local scan worker."],
+  waiting: ["Waiting for the scanner", "Another local check is using ClamAV. This scan will start automatically."],
   updating: ["Updating definitions", "Checking ClamAV’s official databases. The first download can take a few minutes."],
   loading: ["Preparing the scanner", "The definition check passed. Getting the detection engine ready."],
   scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
@@ -209,6 +210,7 @@ function showPhase(phase, scanScope, reveal=true) {
   el("stage-note").hidden = false;
   el("stage-note").textContent = {
     starting: "Waiting for the local worker.",
+    waiting: "You can continue using the workspace while this scan waits.",
     updating: "Files will be inspected after the official definitions are verified.",
     loading: "Loading the verified definitions into ClamAV.",
     scanning: "Waiting for the first file update."

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+resources=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+python=/usr/bin/python3
+if [ -d "$resources/runtime" ]; then python="$resources/runtime/python/bin/python3"; fi
+exec "$python" -I -B "$resources/skill_preflight.py" "$@"

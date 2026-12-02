@@ -75,6 +75,21 @@ def main():
             assert json.loads(ledger.read_bytes())[str(item["finding"]["index"])] == ("restored" if action == "restore" else "deleted")
         assert (samples/"archive.zip").is_file() and not selected_file.exists()
         assert not care.vault_list(state)
+        # Use the packaged CLI, its TLS stack, the published rule feed, and real AV.
+        url = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/91e6a3e3f214a3098280f063c39d616ae0194e58/design-qa.md"
+        preflight = subprocess.run([str(resources/"mac-scanner-preflight"), "--keep", "--", url],
+                                   env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
+        checked = json.loads(preflight.stdout)
+        assert preflight.returncode == 0 and checked["verdict"] == "no_known_matches", checked
+        kept = Path(checked["retained_path"])
+        try:
+            import hashlib
+            assert hashlib.sha256(kept.read_bytes()).hexdigest() == checked["sha256"] == "446ccaa886bbaa802bece3b3461ddd042547ef076d9724e9a9c3cebea8ff5d76"
+            assert checked["rule_version"] >= 1 and checked["definitions"]["daily"]
+        finally:
+            kept.unlink()
+            kept.parent.rmdir()
+        print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
         benchmark(root, state)
         check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")

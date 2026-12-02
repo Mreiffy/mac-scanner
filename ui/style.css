@@ -248,3 +248,7 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 
 .queued-scan { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; }
 #activity-list .queued-scan button { width: auto; flex: none; }
+
+#care-content input[type="url"] { display: block; width: 100%; margin: 5px 0 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+#care-content form .care-primary { margin-top: 14px; }
+#preflight-results { overflow-wrap: anywhere; }

@@ -1,0 +1,320 @@
+"""Fetch untrusted instructions into private staging and report only structured findings."""
+import argparse
+import hashlib
+import http.client
+import ipaddress
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import stat
+import sys
+import tempfile
+import time
+import unicodedata
+from urllib.parse import urljoin, urlsplit, urlunsplit
+import zipfile
+import zlib
+import struct
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import scanner
+
+ROOT = Path(__file__).resolve().parent
+FEED = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/main/definitions/skill-rules.json"
+LIMIT = 4 * 1024 * 1024
+EXPANDED = 16 * 1024 * 1024
+POLICY_LIMIT = 96 * 1024
+TEXT_FILES = {".md", ".markdown", ".txt", ".rst", ".yaml", ".yml", ".json", ".toml", ".csv"}
+EXIT = {"no_known_matches":0, "review_required":1, "blocked":1, "incomplete":2}
+
+
+class Incomplete(ValueError):
+    """Reasons are local fixed strings, never remote text or filenames."""
+
+
+def endpoint(url):
+    if not isinstance(url,str) or len(url) > 8192 or any(ord(c) < 33 or ord(c) > 126 or c == "\\" for c in url):
+        raise Incomplete("unsupported_url")
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None or parts.port not in (None,443):
+            raise Incomplete("public_https_required")
+    except ValueError:
+        raise Incomplete("public_https_required") from None
+    return parts
+
+
+class PublicConnection(http.client.HTTPSConnection):
+    def connect(self):
+        addresses = socket.getaddrinfo(self.host, 443, type=socket.SOCK_STREAM)
+        for _, _, _, _, addr in addresses:
+            ip = ipaddress.ip_address(addr[0])
+            if (not ip.is_global or ip.is_multicast or ip.is_reserved or
+                    (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96")))):
+                raise Incomplete("nonpublic_destination")
+        # Connect directly to the validated address. TLS still verifies the original hostname.
+        for family, kind, proto, _, addr in addresses:
+            raw = socket.socket(family,kind,proto)
+            try:
+                raw.settimeout(self.timeout)
+                raw.connect(addr)
+                self.sock = self._context.wrap_socket(raw,server_hostname=self.host)
+                return
+            except ssl.SSLError:
+                raw.close()
+                raise
+            except OSError:
+                raw.close()
+        raise Incomplete("connection_failed")
+
+
+def fetch(url, limit, *, feed=False):
+    deadline = time.monotonic() + 45
+    for _ in range(5):
+        parts = endpoint(url)
+        if feed and parts.hostname != "raw.githubusercontent.com":
+            raise Incomplete("unexpected_rule_source")
+        path = urlunsplit(("", "", parts.path or "/", parts.query, ""))
+        ca = "/etc/ssl/cert.pem"
+        context = ssl.create_default_context(cafile=ca if sys.platform == "darwin" and os.path.isfile(ca) else None)
+        conn = PublicConnection(parts.hostname,timeout=10,context=context)
+        try:
+            conn.request("GET",path,headers={"User-Agent":"Mac-Scanner-Preflight/1","Accept-Encoding":"identity","Cache-Control":"no-cache"})
+            response = conn.getresponse()
+            if response.status in (301,302,303,307,308):
+                location = response.getheader("Location")
+                if not location: raise Incomplete("invalid_redirect")
+                url = urljoin(url,location)
+                continue
+            if response.status != 200: raise Incomplete("download_unavailable")
+            if response.getheader("Content-Encoding","identity").lower() != "identity":
+                raise Incomplete("unsupported_transfer_encoding")
+            declared = response.getheader("Content-Length")
+            if declared and (not declared.isdecimal() or int(declared) > limit):
+                raise Incomplete("download_limit")
+            data = bytearray()
+            while len(data) <= limit and time.monotonic() < deadline:
+                chunk = response.read1(min(65536,limit + 1 - len(data)))
+                if not chunk:
+                    if declared and int(declared) != len(data): raise Incomplete("truncated_response")
+                    return bytes(data), parts.path, response.getheader("Content-Type","").split(";")[0].lower()
+                data.extend(chunk)
+            raise Incomplete("download_limit_or_timeout")
+        finally:
+            conn.close()
+    raise Incomplete("redirect_limit")
+
+
+def validate_rules(raw):
+    rules = json.loads(raw)
+    if (not isinstance(rules,dict) or rules.get("schema") != 1 or type(rules.get("version")) is not int or
+            rules["version"] < 1 or not isinstance(rules.get("rules"),list) or not 1 <= len(rules["rules"]) <= 256):
+        raise Incomplete("invalid_rule_feed")
+    ids = set()
+    for entry in rules["rules"]:
+        if (not isinstance(entry,dict) or not isinstance(entry.get("id"),str) or
+                not re.fullmatch(r"[a-z][a-z0-9-]{1,63}",entry["id"]) or entry["id"] in ids or
+                not isinstance(entry.get("any"),list) or not 1 <= len(entry["any"]) <= 32 or
+                not all(isinstance(t,str) and 2 <= len(t) <= 128 for t in entry["any"])):
+            raise Incomplete("invalid_rule_feed")
+        ids.add(entry["id"])
+    return rules
+
+
+def current_rules(state):
+    import fcntl
+    floor = validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
+    try:
+        raw, _, _ = fetch(FEED,POLICY_LIMIT,feed=True)
+        remote = validate_rules(raw)
+        with (state/"skill-rules.lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            cache = state/"skill-rules.json"
+            previous = validate_rules(cache.read_bytes()) if cache.exists() else floor
+            for known in (floor,previous):
+                if remote["version"] < known["version"] or (remote["version"] == known["version"] and remote != known):
+                    raise Incomplete("rule_feed_rollback")
+            if not cache.exists() or previous != remote: scanner.atomic(cache,remote)
+        return remote
+    except (ValueError,OSError,http.client.HTTPException):
+        raise Incomplete("rule_refresh_failed") from None
+
+
+def check_text(data, rules, findings):
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        findings.add("opaque-content")
+        return
+    if "\x00" in text:
+        findings.add("opaque-content")
+        return
+    if any(unicodedata.category(c) == "Cf" for c in text):
+        findings.add("hidden-formatting")
+    normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
+    if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
+    for rule in rules["rules"]:
+        if any(t.casefold() in normalized for t in rule["any"]):
+            findings.add(rule["id"])
+
+
+def inspect(data, path, media, rules, require_package):
+    hits = set()
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        if require_package: raise Incomplete("complete_skill_zip_required")
+        if not path.lower().endswith((".md",".markdown")) or media in ("text/html","application/zip") or not data.strip():
+            raise Incomplete("expected_markdown_or_zip")
+        check_text(data,rules,hits)
+        return "document", 1, hits
+    count = size = 0
+    seen, directories, files = set(), set(), set()
+    manifest = False
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        if len(bundle.infolist()) > 256: raise Incomplete("archive_member_limit")
+        for entry in bundle.infolist():
+            name = entry.orig_filename
+            parts = name.rstrip("/").split("/")
+            if (any(p in ("",".","..") or ":" in p or "\\" in p for p in parts)
+                    or any(unicodedata.category(c).startswith("C") for c in name)):
+                raise Incomplete("unsafe_archive_path")
+            if any(p.startswith(".") for p in parts):
+                hits.add("hidden-package-content")
+            if entry.compress_type not in (zipfile.ZIP_DEFLATED,zipfile.ZIP_STORED):
+                raise Incomplete("unsupported_archive_compression")
+            extra = entry.extra
+            while extra:
+                if len(extra) < 4: raise Incomplete("invalid_archive_metadata")
+                tag, length = struct.unpack_from("<HH",extra)
+                if length > len(extra)-4 or tag not in (0x5455,0x7875,0x0001):
+                    raise Incomplete("unsupported_archive_metadata")
+                extra = extra[4+length:]
+            key = unicodedata.normalize("NFD","/".join(parts)).casefold()
+            parents = [key[:i] for i,c in enumerate(key) if c == "/"]
+            if key in seen or files.intersection(parents) or (not entry.is_dir() and key in directories):
+                raise Incomplete("ambiguous_archive_path")
+            seen.add(key)
+            directories.update(parents)
+            mode = entry.external_attr >> 16
+            kind = stat.S_IFMT(mode)
+            if entry.flag_bits & 1 or kind not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
+                raise Incomplete("unsupported_archive_member")
+            if entry.is_dir():
+                if entry.file_size: raise Incomplete("invalid_archive_directory")
+                continue
+            files.add(key)
+            count += 1
+            size += entry.file_size
+            if entry.file_size > LIMIT or size > EXPANDED: raise Incomplete("archive_expansion_limit")
+            with bundle.open(entry) as source: content = source.read(LIMIT+1)
+            if len(content) != entry.file_size: raise Incomplete("invalid_archive_member")
+            if parts[-1] == "SKILL.md" and content.strip(): manifest = True
+            if mode & 0o111 or Path(parts[-1]).suffix.lower() not in TEXT_FILES:
+                hits.add("additional-code-or-binary")
+            check_text(content,rules,hits)
+    if not count or (require_package and not manifest): raise Incomplete("skill_manifest_missing")
+    return "archive", count, hits
+
+
+def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None):
+    state = state or scanner.APP_DATA
+    work = None
+    try:
+        parts = endpoint(url)
+        if parts.hostname == "github.com":
+            match = re.fullmatch(r"/([^/]+)/([^/]+)/blob/(.+)",parts.path)
+            if match: url = "https://raw.githubusercontent.com/" + "/".join(match.groups())
+        state.mkdir(mode=0o700,parents=True,exist_ok=True)
+        progress("Refreshing AI risk rules…")
+        rules = current_rules(state)
+        progress("Fetching the candidate into private staging…")
+        data, path, media = fetch(url,LIMIT)
+        digest = hashlib.sha256(data).hexdigest()
+        work = Path(tempfile.mkdtemp(prefix="mac-scanner-preflight-"))
+        candidate = work/"candidate"
+        with candidate.open("xb") as output:
+            os.fchmod(output.fileno(),0o600)
+            output.write(data)
+        progress("Waiting for the malware scanner…")
+        stages = {"updating":"Checking official ClamAV definitions…","loading":"Preparing ClamAV…","scanning":"Inspecting the staged bytes…"}
+        def scan_event(event):
+            if event.get("phase") in stages: progress(stages[event["phase"]])
+        report = scanner.run_scan("custom",[candidate],scan_event,state_dir=state,wait=True,history=False)
+        result = {"sha256":digest,"rule_version":rules["version"],"definitions":(report.get("definitions") or {}).get("versions",{})}
+        if report["detections"]: return dict(result,verdict="blocked",reasons=["malware-signature"])
+        if report["state"] != "finished" or not result["definitions"] or report["checked"] != 1 or report["skipped"]:
+            return dict(result,verdict="incomplete",reasons=["malware_check_incomplete"])
+        progress("Checking Markdown and package contents…")
+        scope, count, hits = inspect(data,path,media,rules,require_package)
+        result.update(scope=scope,files=count,reasons=sorted(hits),verdict="review_required" if hits else "no_known_matches")
+        if keep and not hits:
+            retained = work/("checked.zip" if scope == "archive" else "checked.md")
+            candidate.rename(retained)
+            result["retained_path"] = str(retained)
+            work = None
+        return result
+    except Incomplete as exc:
+        return {"verdict":"incomplete","reasons":[str(exc)]}
+    except (OSError,ValueError,RuntimeError,http.client.HTTPException,zipfile.BadZipFile,zlib.error,struct.error,EOFError,OverflowError):
+        return {"verdict":"incomplete","reasons":["fetch_or_inspection_failed"]}
+    finally:
+        if work is not None: shutil.rmtree(work)
+
+
+def install_integration(host):
+    root = {"claude":".claude","codex":".agents"}[host]
+    directory = Path.home()
+    for segment in (root,"skills","mac-scanner-preflight"):
+        directory = directory / segment
+        directory.mkdir(mode=0o700,exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("unsafe_skill_directory")
+    destination = directory / "SKILL.md"
+    source = (ROOT/"skills/mac-scanner-preflight/SKILL.md").read_bytes()
+    with tempfile.NamedTemporaryFile(dir=directory) as staged:
+        staged.write(source)
+        staged.flush()
+        try:
+            os.link(staged.name,destination)
+        except FileExistsError:
+            if destination.is_symlink() or not destination.is_file() or destination.stat().st_size != len(source) or destination.read_bytes() != source:
+                raise ValueError("existing_skill") from None
+    return {"installed":True,"host":host,"path":str(destination)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep",action="store_true",help="retain the exact checked bytes only after no known matches")
+    parser.add_argument("--skill",action="store_true",help="require a complete ZIP containing SKILL.md")
+    parser.add_argument("--install-for",choices=("claude","codex"),help="register the trusted integration in this user’s skill directory")
+    parser.add_argument("url",nargs="?")
+    args = parser.parse_args()
+    if args.install_for:
+        if args.url or args.keep or args.skill: parser.error("Use --install-for by itself.")
+        try:
+            result = install_integration(args.install_for)
+        except (ValueError,OSError):
+            print(json.dumps({"installed":False,"reason":"existing_or_unwritable_skill"}))
+            return 2
+        print(json.dumps(result))
+        return 0
+    if not args.url: parser.error("A public HTTPS URL is required.")
+    # Share the application installation gate with GUI checks and the installer.
+    import care
+    os.umask(0o077)
+    scanner.APP_DATA.mkdir(mode=0o700,parents=True,exist_ok=True)
+    try:
+        with care.operation_locks({"op":"skillCheck"},scanner.APP_DATA):
+            result = preflight(args.url,keep=args.keep,require_package=args.skill)
+    except (OSError,ValueError):
+        result = {"verdict":"incomplete","reasons":["workspace_unavailable"]}
+    print(json.dumps(result,ensure_ascii=True))
+    return EXIT[result["verdict"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
