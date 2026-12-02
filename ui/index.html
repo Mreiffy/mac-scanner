@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Mac File Scanner</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <section class="home" id="home" aria-labelledby="home-title">
+    <div class="copy">
+      <h1 id="home-title">Scan your Mac</h1>
+      <div class="scope" role="group" aria-label="Scan scope">
+        <button data-scope="quick" aria-pressed="true">Quick scan</button>
+        <button data-scope="home" aria-pressed="false">Home folder</button>
+        <button data-scope="custom" aria-pressed="false">Custom</button>
+      </div>
+      <p id="description">Check Downloads and common startup locations for known threats.</p>
+      <button id="choose" class="text-button" hidden>Choose files or folders…</button>
+      <button class="primary" id="start">Start scan</button>
+      <p class="update-note"><img src="refresh.svg" alt="">Definitions update before every scan</p>
+    </div>
+    <img class="folder" src="folder.webp" alt="" draggable="false">
+  </section>
+  <section id="working" class="reading" hidden aria-labelledby="work-title">
+    <h1 id="work-title" tabindex="-1">Updating definitions</h1>
+    <p class="intro" id="work-message"></p>
+    <progress aria-label="Scan in progress"></progress>
+    <div id="counts" class="metrics"></div>
+    <p class="path" id="current-path"></p>
+    <button class="secondary" id="cancel">Cancel scan</button>
+  </section>
+  <section id="results" class="reading" hidden aria-labelledby="result-title">
+    <button class="back" id="back-results">Back to scan</button>
+    <h1 id="result-title" tabindex="-1"></h1>
+    <p id="result-summary" class="intro"></p>
+    <div class="metrics" id="result-counts"></div>
+    <div id="details"></div>
+  </section>
+  <section id="history" class="reading" hidden aria-labelledby="history-title">
+    <button class="back" id="back-history">Back to scan</button>
+    <h1 id="history-title" tabindex="-1">Scan history</h1>
+    <div id="history-list"></div>
+  </section>
+  <p id="alert" role="alert" hidden></p>
+</main>
+<footer><span><strong>Last scan</strong><span id="last">No scans yet</span></span><button class="text-button" id="show-history" hidden>Scan history</button></footer>
+<p class="sr-only" id="announce" role="status" aria-live="polite"></p>
+</body>
+</html>

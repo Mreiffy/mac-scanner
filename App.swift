@@ -1,0 +1,194 @@
+import Cocoa
+import WebKit
+
+final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    private var window: NSWindow!
+    private var web: WKWebView!
+    private var worker: Process?
+    private var selected: [URL] = []
+    private var awaitingQuit = false
+    private var cancelRequested = false
+    private let assets = Bundle.main.resourceURL!
+    private let history = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Mac File Scanner/history")
+    private var index: URL { assets.appendingPathComponent("ui/index.html") }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let appMenu = NSMenu()
+        let appItem = NSMenuItem()
+        appMenu.addItem(appItem)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Quit Mac File Scanner", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = menu
+        let editItem = NSMenuItem()
+        appMenu.addItem(editItem)
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        NSApp.mainMenu = appMenu
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(self, name: "scanner")
+        web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.allowsLinkPreview = false
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "Mac File Scanner"
+        window.minSize = NSSize(width: 610, height: 450)
+        window.setFrameAutosaveName("MacFileScanner")
+        window.delegate = self
+        window.contentView = web
+        window.center()
+        web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let local = action.request.url?.standardizedFileURL == index.standardizedFileURL
+        decisionHandler(local && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
+    }
+
+    private func send(_ event: [String: Any]) {
+        // WebKit serializes native values as arguments; filenames never become script source.
+        web.callAsyncJavaScript("window.receiveScanner(event)", arguments: ["event": event], in: nil, in: .page) { _ in }
+    }
+
+    private func error(_ message: String) { send(["event": "error", "message": message]) }
+
+    private func report(_ id: String) -> [String: Any]? {
+        guard UUID(uuidString: id) != nil, id.count == 36 else { return nil }
+        let url = history.appendingPathComponent(id).appendingPathExtension("json")
+        guard let data = try? Data(contentsOf: url),
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              value["id"] as? String == id else { return nil }
+        return value
+    }
+
+    private func sendHistory() {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: history, includingPropertiesForKeys: Array(keys))) ?? []
+        let dated = files.filter { $0.pathExtension == "json" }.map { url in
+            (url, (try? url.resourceValues(forKeys: keys).contentModificationDate) ?? Date.distantPast)
+        }
+        let rows = dated.sorted { $0.1 > $1.1 }.prefix(30).compactMap { pair -> [String: Any]? in
+            guard let r = report(pair.0.deletingPathExtension().lastPathComponent) else { return nil }
+            return r.filter { ["id", "scope", "state", "checked", "detections", "skipped", "finished"].contains($0.key) }
+        }
+        send(["event": "history", "items": rows])
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.webView === web,
+              message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
+              let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        switch action {
+        case "ready": sendHistory()
+        case "choose":
+            guard worker == nil else { return }
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = true
+            panel.allowsMultipleSelection = true
+            panel.resolvesAliases = false
+            panel.prompt = "Choose"
+            panel.beginSheetModal(for: window) { response in
+                if response == .OK {
+                    self.selected = panel.urls
+                    self.send(["event": "selection", "items": panel.urls.map { $0.path }])
+                }
+            }
+        case "start":
+            guard worker == nil, let scope = body["scope"] as? String,
+                  ["quick", "home", "custom"].contains(scope) else { return }
+            guard scope != "custom" || !selected.isEmpty else { error("Choose at least one item."); return }
+            start(scope: scope)
+        case "cancel":
+            cancelRequested = true
+            if worker?.isRunning == true { worker?.terminate() }
+        case "report":
+            if let id = body["id"] as? String, let r = report(id) { send(["event": "result", "report": r]) }
+            else { error("This report is no longer available.") }
+        case "reveal":
+            guard let id = body["id"] as? String, let i = body["index"] as? Int,
+                  let matches = report(id)?["findings"] as? [[String: Any]], matches.indices.contains(i),
+                  let path = matches[i]["path"] as? String else { return }
+            if FileManager.default.fileExists(atPath: path) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            } else { error("This item is no longer at the scanned location.") }
+        default: break
+        }
+    }
+
+    private func start(scope: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = ["-I", assets.appendingPathComponent("scanner.py").path, "--json", scope] +
+            (scope == "custom" ? ["--"] + selected.map { $0.path } : [])
+        let out = Pipe()
+        task.standardOutput = out
+        task.standardError = FileHandle.standardError
+        do { try task.run() }
+        catch { self.error("Could not start the scanner. Install Apple’s Command Line Tools and try again."); return }
+        worker = task
+        cancelRequested = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            var buffer = Data()
+            var finalEvent: [String: Any]?
+            let reader = out.fileHandleForReading
+            while true {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }
+                buffer.append(chunk)
+                while let newline = buffer.firstIndex(of: 10) {
+                    let line = Data(buffer[..<newline])
+                    buffer.removeSubrange(...newline)
+                    guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+                    if event["event"] as? String == "result" { finalEvent = event }
+                    else { DispatchQueue.main.async { self.send(event) } }
+                }
+            }
+            task.waitUntilExit()
+            let result = finalEvent
+            DispatchQueue.main.async {
+                self.worker = nil
+                if let event = result { self.send(event) }
+                else {
+                    self.error(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before it could save a report.")
+                }
+                self.sendHistory()
+                if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil)
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let task = worker, task.isRunning else { return .terminateNow }
+        if awaitingQuit { return .terminateLater }
+        let alert = NSAlert()
+        alert.messageText = "Cancel this scan and quit?"
+        alert.informativeText = "Your files will stay in place."
+        alert.addButton(withTitle: "Keep scanning")
+        alert.addButton(withTitle: "Cancel scan and quit")
+        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        awaitingQuit = true
+        cancelRequested = true
+        task.terminate()
+        return .terminateLater
+    }
+}
+
+let app = NSApplication.shared
+let delegate = ScannerApp()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
