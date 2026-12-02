@@ -50,9 +50,12 @@ function stamp(value) {
   return new Date(value).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 }
 function headline(r) {
-  if (r.state === "failed") return "Scan stopped";
-  if (r.state === "cancelled") return "Scan cancelled";
-  if (r.detections) return r.detections === 1 ? "One detection" : r.detections + " detections";
+  const hits = r.detections === 1 ? "1 detection" : r.detections + " detections";
+  if (r.state === "failed" || r.state === "cancelled") {
+    const state = r.state === "failed" ? "Scan stopped" : "Scan cancelled";
+    return r.detections ? state + " · " + hits : state;
+  }
+  if (r.detections) return r.detections === 1 ? "One detection" : hits;
   if (!r.checked) return "No files inspected";
   if (r.skipped) return "Some items need review";
   return "No threats detected";
@@ -116,7 +119,8 @@ function showResult(r) {
   stats(el("result-counts"), r);
   const box = el("details");
   box.replaceChildren();
-  details(box, "Detected files", r.findings, r.detections, r.id, true);
+  if (r.notice) box.append(node("p", r.notice, "meta"));
+  details(box, "Detected files", r.findings, r.detections, r.id, r.saved !== false);
   details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", scopes[r.scope][0] + " · " + stamp(r.finished), "meta"));

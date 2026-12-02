@@ -1,6 +1,19 @@
 import AppKit
+import Darwin
 
 final class CareController {
+    private static func bundleIdentity() -> [UInt64]? {
+        let bundle = Bundle.main
+        guard bundle.bundleIdentifier == "io.github.mreiffy.mac-file-scanner",
+              bundle.bundleURL.pathExtension == "app", let binary = bundle.executableURL else { return nil }
+        var directory = stat(), executable = stat()
+        guard lstat(bundle.bundleURL.path, &directory) == 0, directory.st_mode & S_IFMT == S_IFDIR,
+              lstat(binary.path, &executable) == 0, executable.st_mode & S_IFMT == S_IFREG else { return nil }
+        return [UInt64(UInt32(bitPattern:directory.st_dev)), UInt64(directory.st_ino),
+                UInt64(UInt32(bitPattern:executable.st_dev)), UInt64(executable.st_ino)]
+    }
+
+    private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
     private var task: Process?
@@ -148,10 +161,21 @@ final class CareController {
             }
         case "uninstallSelf":
             let app = Bundle.main.bundleURL
-            guard app.pathExtension == "app" else { failure("Open the installed app to uninstall it."); return }
+            guard let identity = launchedBundle, identity == Self.bundleIdentity() else {
+                failure("The installed scanner changed. Reopen the current copy before uninstalling."); return
+            }
             confirm(title:"Uninstall Mac File Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + app.path, button:"Move app to Trash") {
-                do { try FileManager.default.trashItem(at: app, resultingItemURL:nil); NSApp.terminate(nil) }
-                catch { self.failure(error.localizedDescription) }
+                var coordination: NSError?
+                var moved = false
+                NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in
+                    guard url.standardizedFileURL == app.standardizedFileURL, identity == Self.bundleIdentity() else {
+                        self.failure("The scanner was moved or replaced. Uninstall was cancelled."); return
+                    }
+                    do { try FileManager.default.trashItem(at:url,resultingItemURL:nil); moved = true }
+                    catch { self.failure(error.localizedDescription) }
+                }
+                if let err = coordination { self.failure(err.localizedDescription) }
+                if moved { NSApp.terminate(nil) }
             }
         default: break
         }

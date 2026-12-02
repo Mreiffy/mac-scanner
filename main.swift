@@ -37,6 +37,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.allowsLinkPreview = false
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        _ = care  // Capture the launched bundle before presenting any removal actions.
         window.title = "Mac File Scanner"
         window.minSize = NSSize(width: 610, height: 450)
         window.setFrameAutosaveName("MacFileScanner")

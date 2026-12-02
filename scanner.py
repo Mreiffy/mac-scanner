@@ -188,26 +188,31 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             after = os.fstat(fd)
         finally:
             os.close(fd)
+        timestamps_match = (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (
+            after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        try:
+            stable = timestamps_match and os.path.samestat(after, path.lstat())
+        except OSError:
+            stable = False
         if verdict == "skipped":
             issue(path, name)
-        else:
+        elif stable or verdict == "detected":
             report["checked"] += 1
-            if verdict == "detected":
-                report["detections"] += 1
-                if len(report["findings"]) < MAX_DETAIL:
-                    finding = {"path": str(path), "reason": name}
-                    # Record the scanned inode, rather than trusting a path at action time.
-                    if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                        finding["identity"] = [str(n) for n in (after.st_dev, after.st_ino, after.st_size,
-                                               after.st_mtime_ns, after.st_ctime_ns, after.st_mode)]
-                        try:
-                            parent = os.fstat(directory_fd) if directory_fd is not None else path.parent.stat()
-                            finding["parent"] = [str(parent.st_dev), str(parent.st_ino)]
-                        except OSError:
-                            pass
-                    report["findings"].append(finding)
-            if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (before.st_size, before.st_mtime_ns, before.st_ctime_ns):
-                issue(path, "File changed during inspection")
+        if verdict == "detected":
+            report["detections"] += 1
+            if len(report["findings"]) < MAX_DETAIL:
+                finding = {"path": str(path), "reason": name}
+                if stable:
+                    finding["identity"] = [str(n) for n in (after.st_dev, after.st_ino, after.st_size,
+                                                           after.st_mtime_ns, after.st_ctime_ns, after.st_mode)]
+                    try:
+                        parent = os.fstat(directory_fd) if directory_fd is not None else path.parent.stat()
+                        finding["parent"] = [str(parent.st_dev), str(parent.st_ino)]
+                    except OSError:
+                        pass
+                report["findings"].append(finding)
+        if not stable and verdict != "skipped":
+            issue(path, "File changed or moved during inspection. Rescan its current location.")
         if time.monotonic() - last_progress >= 0.2:
             emit({"event": "progress", "path": str(path), "checked": report["checked"],
                   "detections": report["detections"], "skipped": report["skipped"]})
@@ -257,8 +262,8 @@ def save(report, history):
 
 def run_scan(scope, roots, emit, state_dir=APP_DATA):
     report = new_report(scope, roots)
-    state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
     try:
+        state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
         with (state_dir / "scan.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -280,7 +285,11 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA):
     except (RuntimeError, OSError, RecursionError) as exc:
         report.update(state="failed", message=str(exc))
     report["finished"] = now()
-    save(report, state_dir / "history")
+    try:
+        save(report, state_dir / "history")
+    except OSError as exc:
+        report["saved"] = False
+        report["notice"] = "Scan history could not be saved. File actions require a new scan. " + str(exc)
     emit({"event": "result", "report": report})
     return report
 
@@ -323,7 +332,7 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     os.umask(0o077)
     result = run_scan(args.scope, roots, emit)
-    if result["state"] != "finished" or result["skipped"]:
+    if result["state"] != "finished" or result["skipped"] or result.get("saved") is False:
         return 2
     return 1 if result["detections"] else 0
 

@@ -46,13 +46,14 @@ func photoHashes() throws {
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["photos"] { try photoHashes(); exit(0) }
-    guard args.count == 8, ["trash","evict"].contains(args[0]) else { throw failure("Expected a confirmed item and its file identity.") }
+    let appData = args.count == 10 && args[0] == "trash" && args[8] == "--app-data"
+    guard args.count >= 8, (args.count == 8 || appData), ["trash","evict"].contains(args[0]) else { throw failure("Expected a confirmed item and its file identity.") }
     let target = URL(fileURLWithPath: args[1])
     let address = target.resolvingSymlinksInPath().standardizedFileURL.path
     guard !["/System", "/bin", "/sbin", "/usr", "/private/etc", "/Library/Apple"].contains(where: { address == $0 || address.hasPrefix($0 + "/") }) else {
         throw failure("This macOS location is protected.")
     }
-    let expected = Array(args.dropFirst(2))
+    let expected = Array(args[2..<8])
     if args[0] == "evict" {
         guard try fingerprint(target.path) == expected else { throw failure("The file changed during review.") }
         let flags = try target.resourceValues(forKeys: [.isUbiquitousItemKey,.ubiquitousItemIsUploadedKey,
@@ -68,6 +69,20 @@ do {
     var operation: Error?
     NSFileCoordinator().coordinate(writingItemAt: target, options: .forDeleting, error: &coordination) { url in
         do {
+            if appData {
+                let id = args[9]
+                let fm = FileManager.default
+                let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).contains { candidate in
+                    let path = candidate.resolvingSymlinksInPath().standardizedFileURL
+                    guard fm.fileExists(atPath:path.path) else { return false }
+                    if let trash = try? fm.url(for:.trashDirectory, in:.userDomainMask, appropriateFor:path, create:false),
+                       path.path.hasPrefix(trash.resolvingSymlinksInPath().standardizedFileURL.path + "/") { return false }
+                    return true
+                }
+                guard !installed, NSRunningApplication.runningApplications(withBundleIdentifier:id).isEmpty else {
+                    throw failure("macOS still knows an installed or running copy of this app. Its data was kept.")
+                }
+            }
             if url.pathExtension.lowercased() == "app" {
                 let bundleID = Bundle(url: url)?.bundleIdentifier
                 guard let id = bundleID, !id.hasPrefix("com.apple."), id != "io.github.mreiffy.mac-file-scanner" else {

@@ -1,4 +1,5 @@
 """Local inventory and guarded file actions used by the Mac care window."""
+from contextlib import contextmanager
 import ctypes
 import errno
 import fcntl
@@ -88,14 +89,54 @@ def digest(item):
         return h.hexdigest()
 
 
+def resource_fork(path):
+    """Return the size of the macOS resource fork, or zero on a forkless file."""
+    if sys.platform != "darwin":
+        return 0
+    try:
+        return (path / "..namedfork/rsrc").stat().st_size
+    except FileNotFoundError:
+        return 0
+    except OSError as exc:
+        if exc.errno in (errno.ENOTSUP, errno.ENOTDIR):
+            return 0
+        raise
+
+
+def duplicate_digest(item):
+    p = current(item)
+    if resource_fork(p):
+        raise ValueError("This file has a resource fork and needs individual review.")
+    return digest(item)
+
+
+def resource_checksum(path):
+    if not resource_fork(path):
+        return None
+    h = hashlib.sha256()
+    with (path / "..namedfork/rsrc").open("rb") as fork:
+        for chunk in iter(lambda: fork.read(MIB), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def eligible_app(path):
     return (path.parent in (Path("/Applications"), HOME / "Applications") and path.suffix.lower() == ".app"
             and not path.is_symlink() and path.is_dir() and not protected(path))
 
 
 def app_info(path):
-    with (path / "Contents/Info.plist").open("rb") as f:
-        return plistlib.load(f)
+    source = path / "Contents/Info.plist"
+    fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_size > 8 * MIB:
+            raise ValueError("Unreadable application metadata.")
+        info = plistlib.load(f)
+    bid = info.get("CFBundleIdentifier") if isinstance(info, dict) else None
+    if not isinstance(bid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bid):
+        raise ValueError("Invalid application identifier.")
+    return info
 
 
 def walk_files(base, warnings):
@@ -184,7 +225,7 @@ def inventory(state):
             hash_files += 1
             hash_bytes += size
             try:
-                h = digest(item)
+                h = duplicate_digest(item)
             except (OSError, ValueError):
                 warnings["inaccessible"] += 1
                 continue
@@ -214,7 +255,7 @@ def inventory(state):
                     continue
                 app = record(p, p.lstat(), "app", str(info.get("CFBundleShortVersionString", "Installed")), bundle=bid)
                 groups["apps"].append(app)
-                known[bid] = str(p)
+                known.pop(bid, None)
             except (OSError, ValueError, plistlib.InvalidFileException):
                 warnings["inaccessible"] += 1
     for bid, app_path in known.items():
@@ -348,78 +389,125 @@ def find_item(state, ref):
     raise ValueError("This review is out of date. Run it again.")
 
 
-def no_replace(src, dst):
-    # Atomically move only into an unoccupied destination on the same volume.
+@contextmanager
+def checked_parent(path, expected):
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        s = os.fstat(fd)
+        if [str(s.st_dev), str(s.st_ino)] != expected:
+            raise ValueError("The original folder changed. Review the item again.")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def no_replace(src_dir, src, dst_dir, dst):
+    # Keep directory descriptors pinned across the no-overwrite rename.
     libc = ctypes.CDLL(None, use_errno=True)
     if sys.platform == "darwin":
-        result = libc.renamex_np(os.fsencode(src), os.fsencode(dst), 4)  # RENAME_EXCL
+        result = libc.renameatx_np(src_dir, os.fsencode(src), dst_dir, os.fsencode(dst), 4)
     else:
-        result = libc.renameat2(-100, os.fsencode(src), -100, os.fsencode(dst), 1)
+        result = libc.renameat2(src_dir, os.fsencode(src), dst_dir, os.fsencode(dst), 1)
     if result:
         err = ctypes.get_errno()
-        if err == errno.EXDEV: raise ValueError("Quarantine requires the same volume. Use Move to Trash for this item.")
+        if err == errno.EXDEV:
+            raise ValueError("Quarantine requires the same volume. Use Move to Trash for this item.")
         raise OSError(err, os.strerror(err))
 
 
 def quarantine(item, state):
     p = current(item)
-    s = p.lstat()
-    if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or protected(p):
-        raise ValueError("Only individual, unlinked regular files can be quarantined.")
-    checksum = digest(item)
-    uid = str(uuid.uuid4())
-    container = state / "quarantine" / uid
-    container.mkdir(parents=True, mode=0o700)
-    payload = container / "payload.disabled"
-    receipt = {"id":uid, "path":str(p), "reason":item["reason"], "time":now(), "mode":stat.S_IMODE(s.st_mode) & 0o777,
-               "parent":item["parent"], "object":item["identity"][:2], "bytes":s.st_size, "sha256":checksum}
-    atomic(container / "receipt.json", receipt)
-    try:
-        current(item)
-        no_replace(p, payload)
-    except BaseException:
-        if not payload.exists():
-            (container / "receipt.json").unlink()
-            container.rmdir()
-        raise
-    moved = payload.lstat()
-    if identity(moved)[:4] != item["identity"][:4] or moved.st_nlink != 1:
-        try:
-            no_replace(payload, p)
-        except OSError:
-            raise ValueError("The item changed during the move. Its saved copy is in the quarantine directory.") from None
-        (container / "receipt.json").unlink()
-        container.rmdir()
-        raise ValueError("The item changed during the move and was returned to its original path.")
-    os.chmod(payload, 0, follow_symlinks=False)
+    if protected(p):
+        raise ValueError("This location is protected.")
+    with checked_parent(p, item["parent"]) as source:
+        fd = os.open(p.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source)
+        with os.fdopen(fd, "rb") as original:
+            s = os.fstat(fd)
+            if identity(s) != item["identity"]:
+                raise ValueError("The file changed since the scan.")
+            if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1:
+                raise ValueError("Only individual, unlinked regular files can be quarantined.")
+            checksum = hashlib.sha256()
+            for chunk in iter(lambda: original.read(MIB), b""):
+                checksum.update(chunk)
+            fork_sum = resource_checksum(p)
+            uid = str(uuid.uuid4())
+            container = state / "quarantine" / uid
+            receipt = {"id":uid, "path":str(p), "reason":item["reason"], "time":now(),
+                       "mode":stat.S_IMODE(s.st_mode) & 0o777, "parent":item["parent"],
+                       "object":item["identity"][:2], "bytes":s.st_size, "sha256":checksum.hexdigest(),
+                       "resource_sha256":fork_sum}
+            container.mkdir(parents=True, mode=0o700)
+            atomic(container / "receipt.json", receipt)
+            vault = os.open(container, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            moved = False
+            try:
+                current(item)
+                no_replace(source, p.name, vault, "payload.disabled")
+                moved = True
+                at_vault = os.stat("payload.disabled", dir_fd=vault, follow_symlinks=False)
+                if identity(at_vault)[:4] != item["identity"][:4] or at_vault.st_nlink != 1:
+                    raise ValueError("The file changed during the move.")
+                os.fchmod(fd, 0)
+            except BaseException:
+                if moved:
+                    try:
+                        no_replace(vault, "payload.disabled", source, p.name)
+                    except (OSError, ValueError):
+                        raise ValueError("Quarantine was interrupted. The saved copy remains in the private vault. Review it in Quarantine.") from None
+                (container / "receipt.json").unlink()
+                container.rmdir()
+                raise
+            finally:
+                os.close(vault)
 
 
 def vault_action(item, state, action):
     container = state / "quarantine" / valid_id(item["id"])
     payload = container / "payload.disabled"
-    st = payload.lstat()
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or identity(st)[:2] != item["object"]:
-        raise ValueError("The vault item changed. No action was taken.")
-    if action == "restore":
-        original = Path(item["path"])
-        if folder_id(original.parent) != item["parent"] or os.path.lexists(original):
-            raise ValueError("The original folder changed or the destination is occupied. Restore requires an empty original location.")
-        # Change permissions inside the private vault. Never chmod a replaced destination.
+    original = Path(item["path"])
+    vault = os.open(container, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.stat(payload.name, dir_fd=vault, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or identity(st)[:2] != item["object"]:
+            raise ValueError("The vault item changed. No action was taken.")
+        if action not in ("restore", "erase"):
+            raise ValueError("Unsupported vault action.")
         os.chmod(payload, 0o400, follow_symlinks=False)
+        moved = False
         try:
-            if item.get("sha256"):
-                isolated = record(payload, payload.lstat(), "vault", "")
-                if digest(isolated) != item["sha256"]:
-                    raise ValueError("The isolated file contents changed. Restore was blocked.")
-            os.chmod(payload, item["mode"], follow_symlinks=False)
-            no_replace(payload, original)
-        except BaseException:
-            os.chmod(payload, 0, follow_symlinks=False)
-            raise
-    elif action == "erase":
-        payload.unlink()
-    else:
-        raise ValueError("Unsupported vault action.")
+            with payload.open("rb") as f:
+                before = os.fstat(f.fileno())
+                if not os.path.samestat(st, before):
+                    raise ValueError("The vault item changed.")
+                checksum = hashlib.sha256()
+                for chunk in iter(lambda: f.read(MIB), b""):
+                    checksum.update(chunk)
+                if item.get("sha256") and checksum.hexdigest() != item["sha256"]:
+                    raise ValueError("The isolated file contents changed. The operation was blocked.")
+                if "resource_sha256" in item and resource_checksum(payload) != item["resource_sha256"]:
+                    raise ValueError("The isolated resource fork changed. The operation was blocked.")
+                if identity(before) != identity(os.stat(payload.name, dir_fd=vault, follow_symlinks=False)):
+                    raise ValueError("The vault item changed.")
+                if action == "erase":
+                    os.unlink(payload.name, dir_fd=vault)
+                else:
+                    with checked_parent(original, item["parent"]) as dest:
+                        try:
+                            no_replace(vault, payload.name, dest, original.name)
+                        except FileExistsError:
+                            raise ValueError("The original destination is occupied. Restore requires an empty location.") from None
+                        moved = True
+                        try:
+                            os.fchmod(f.fileno(), item["mode"] & 0o777)
+                        except OSError:
+                            # The restored file remains readable, with execute permissions disabled.
+                            raise ValueError("The file was restored at its original path with read-only permissions. Check its permissions in Finder.") from None
+        finally:
+            if not moved and os.path.lexists(payload) and os.path.samestat(st, payload.lstat()):
+                os.chmod(payload, 0, follow_symlinks=False)
+    finally:
+        os.close(vault)
     (container / "receipt.json").unlink()
     container.rmdir()
 
@@ -461,6 +549,9 @@ def action_plan(state, ref, action):
     note = "Move this item to the macOS Trash. You can recover it from Trash until it is emptied."
     if action == "quarantine": note = "Move this file to the private quarantine folder and disable its permissions."
     if kind in ("app-data","app-cache"):
+        receipts = state / "removed-apps.json"
+        if not receipts.exists() or read(receipts).get(item["bundle"]) != item["app"]:
+            raise ValueError("The scanner has no matching uninstall record for this app data.")
         note += " This app-specific item can contain preferences or user data. Review its contents in Finder first."
     if kind == "duplicate": note += " The matching copy will be checked again and kept at " + item["keeper"]["path"]
     return item, str(p), note
@@ -478,23 +569,36 @@ def execute(state, ref, action, target, expected):
         quarantine(item, state)
     else:
         if item["kind"] == "duplicate":
-            if digest(item) != item["sha256"] or digest(item["keeper"]) != item["sha256"]:
+            if duplicate_digest(item) != item["sha256"] or duplicate_digest(item["keeper"]) != item["sha256"]:
                 raise ValueError("The files no longer match. Both were kept.")
         p = Path(actual)
         if identity(p.lstat()) != expected:
             raise ValueError("The selected item changed while the confirmation was open.")
         if item["kind"] in ("app-cache","app-data"):
             for directory in (Path("/Applications"), HOME / "Applications"):
-                for app in directory.glob("*.app"):
-                    try:
-                        installed_id = app_info(app).get("CFBundleIdentifier")
-                    except (OSError, ValueError, plistlib.InvalidFileException):
-                        continue
-                    if installed_id == item["bundle"]:
-                        raise ValueError("An installed copy of this app still uses its data. Uninstall it first.")
+                if not directory.exists():
+                    continue
+                def cannot_check(exc):
+                    raise ValueError("An Applications folder could not be checked for remaining copies.") from exc
+                for root, dirs, _ in os.walk(directory, onerror=cannot_check):
+                    for name in dirs[:]:
+                        app = Path(root) / name
+                        if name.lower().endswith(".app"):
+                            dirs.remove(name)
+                            try:
+                                installed_id = app_info(app)["CFBundleIdentifier"]
+                            except (OSError, ValueError, plistlib.InvalidFileException):
+                                continue  # Launch Services also checks registered and running copies.
+                            if installed_id == item["bundle"]:
+                                raise ValueError("An installed copy of this app still uses its data. Uninstall it first.")
+                        elif name.startswith(".") or name.lower().endswith(PACKAGES):
+                            dirs.remove(name)
         if action == "uninstall":
             bid = app_info(p).get("CFBundleIdentifier")
-        command([str(TOOLS), "evict" if action == "evict" else "trash", str(p), *expected], 60)
+        args = [str(TOOLS), "evict" if action == "evict" else "trash", str(p), *expected]
+        if item["kind"] in ("app-cache", "app-data"):
+            args.extend(["--app-data", item["bundle"]])
+        command(args, 60)
         if action == "uninstall" and bid:
             known_path = state / "removed-apps.json"
             known = read(known_path) if known_path.exists() else {}

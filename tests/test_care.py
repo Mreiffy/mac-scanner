@@ -1,4 +1,6 @@
 import os
+import plistlib
+import sys
 from pathlib import Path
 import tempfile
 import time
@@ -56,6 +58,63 @@ class CareTests(unittest.TestCase):
             care.vault_action(v,self.state,"restore")
         self.assertFalse(self.p.exists())
         self.assertEqual(payload.stat().st_mode & 0o777,0)
+
+    def test_quarantine_permission_failure_restores_source(self):
+        with patch.object(care.os, "fchmod", side_effect=PermissionError("Test permission failure")):
+            with self.assertRaises(PermissionError):
+                care.quarantine(self.item, self.state)
+        self.assertEqual(self.p.read_bytes(), b"A harmless test")
+        self.assertEqual(self.p.stat().st_mode & 0o777, 0o751)
+        self.assertEqual(care.vault_list(self.state), [])
+
+    def test_erase_refuses_changed_content(self):
+        care.quarantine(self.item, self.state)
+        entry, = care.vault_list(self.state)
+        payload = self.state/"quarantine"/entry["id"]/"payload.disabled"
+        payload.chmod(0o600)
+        payload.write_bytes(b"Different contents")
+        with self.assertRaisesRegex(ValueError, "contents changed"):
+            care.vault_action(entry, self.state, "erase")
+        self.assertTrue(payload.exists())
+        self.assertEqual(payload.stat().st_mode & 0o777, 0)
+
+    def test_malformed_app_metadata_does_not_abort_review(self):
+        info = self.home/"Applications/Fixture.app/Contents/Info.plist"
+        info.parent.mkdir(parents=True)
+        for invalid in ([], {"CFBundleIdentifier":123}):
+            info.write_bytes(plistlib.dumps(invalid))
+            with patch.object(care, "HOME", self.home):
+                review = care.inventory(self.state)
+            self.assertGreaterEqual(review["warnings"]["inaccessible"], 1)
+
+    def test_app_data_requires_an_uninstall_receipt(self):
+        bid = "org.example.fixture"
+        data = self.home/"Library/Caches"/bid
+        data.mkdir(parents=True)
+        item = care.record(data, data.stat(), "app-data", "Cache", bundle=bid,
+                           app=str(self.home/"Applications/Fixture.app"))
+        care.atomic(self.state/"care-review.json", {"groups":{"leftovers":[item]}})
+        ref = {"source":"catalog", "id":item["id"]}
+        with self.assertRaisesRegex(ValueError, "uninstall record"):
+            care.action_plan(self.state, ref, "trash")
+        self.assertTrue(data.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires native macOS resource forks")
+    def test_resource_fork_is_preserved_and_checked(self):
+        fork = self.p/"..namedfork/rsrc"
+        fork.write_bytes(b"resource contents")
+        item = care.record(self.p, self.p.lstat(), "finding", "fixture")
+        with self.assertRaisesRegex(ValueError, "resource fork"):
+            care.duplicate_digest(item)
+        care.quarantine(item, self.state)
+        entry, = care.vault_list(self.state)
+        payload = self.state/"quarantine"/entry["id"]/"payload.disabled"
+        payload.chmod(0o600)
+        (payload/"..namedfork/rsrc").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "resource fork changed"):
+            care.vault_action(entry, self.state, "restore")
+        self.assertFalse(self.p.exists())
+        self.assertTrue(payload.exists())
 
     def test_hardlinks_are_not_quarantined(self):
         os.link(self.p,self.home/"other")

@@ -86,6 +86,31 @@ class ScannerTests(unittest.TestCase):
                          ("finished", 2, 1, 3, 1))
         self.assertEqual(r["findings"][0]["path"], str(self.files / "flag\nme"))
 
+    def test_replaced_path_is_reported_as_uninspected(self):
+        path = self.files/"document"
+        path.write_text("first version")
+        def replace(_endpoint, _fd):
+            path.rename(self.root/"moved")
+            path.write_text("new version")
+            return "clear", ""
+        r = scanner.new_report("custom", [path])
+        with patch.object(scanner, "inspect_file", side_effect=replace):
+            scanner.scan_paths("fixture", [path], r, lambda e: None, set())
+        self.assertEqual((r["checked"], r["skipped"]), (0, 1))
+
+    def test_reports_findings_when_history_write_fails(self):
+        sample = self.files/"harmless"
+        sample.write_text("fixture")
+        events = []
+        with patch.object(scanner, "update_definitions", return_value={}), \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("endpoint")), \
+             patch.object(scanner, "inspect_file", return_value=("detected","Test.Marker")), \
+             patch.object(scanner, "save", side_effect=OSError("test volume full")):
+            r = scanner.run_scan("custom", [sample], events.append, self.data)
+        self.assertEqual(r["detections"], 1)
+        self.assertFalse(r["saved"])
+        self.assertEqual(events[-1], {"event":"result","report":r})
+
     def test_competing_scan_leaves_running_scan_alone(self):
         self.data.mkdir()
         with (self.data / "scan.lock").open("w") as lock, patch.object(scanner, "update_definitions") as update:
