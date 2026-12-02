@@ -4,6 +4,7 @@ import WebKit
 final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var web: WKWebView!
+    private lazy var care = CareController(window: window, send: { [weak self] event in self?.send(event) })
     private var worker: Process?
     private var selected: [URL] = []
     private var awaitingQuit = false
@@ -88,6 +89,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
         case "ready": sendHistory()
+        case "care":
+            guard worker == nil else { send(["event":"careError","message":"Wait for the scan to finish."]); return }
+            care.handle(body) { self.start(scope:"quick") }
         case "choose":
             guard worker == nil else { return }
             let panel = NSOpenPanel()
@@ -103,7 +107,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
             }
         case "start":
-            guard worker == nil, let scope = body["scope"] as? String,
+            guard worker == nil, !care.busy, let scope = body["scope"] as? String,
                   ["quick", "home", "custom"].contains(scope) else { return }
             guard scope != "custom" || !selected.isEmpty else { error("Choose at least one item."); return }
             start(scope: scope)
@@ -172,6 +176,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if care.busy {
+            send(["event":"careNotice", "message":"Wait for the current operation to finish before quitting."])
+            return .terminateCancel
+        }
         guard let task = worker, task.isRunning else { return .terminateNow }
         if awaitingQuit { return .terminateLater }
         let alert = NSAlert()

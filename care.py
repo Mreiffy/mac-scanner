@@ -1,0 +1,458 @@
+"""Local inventory and guarded file actions used by the Mac care window."""
+import contextlib
+import ctypes
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import plistlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from scanner import APP_DATA, now
+
+HOME = Path.home()
+LIMIT = 120
+MIB = 1024 ** 2
+DAY = 86400
+PACKAGES = (".app", ".bundle", ".framework", ".photoslibrary", ".photolibrary", ".musiclibrary", ".library",
+            ".pages", ".numbers", ".key", ".rtfd", ".pkg", ".sparsebundle")
+TOOLS = Path(__file__).resolve().parent.parent / "MacOS" / "CareHelper"
+GROUPS = ("cleanup", "large", "old", "duplicates", "apps", "cloud", "leftovers")
+
+
+def atomic(path, value):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        json.dump(value, out, ensure_ascii=True)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def identity(s):
+    return [str(n) for n in (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_mode)]
+
+
+def folder_id(path):
+    s = path.stat()
+    return [str(s.st_dev), str(s.st_ino)]
+
+
+def record(path, s, kind, reason, **extra):
+    return {"id": str(uuid.uuid4()), "kind": kind, "path": str(path), "name": path.name,
+            "identity": identity(s), "parent": folder_id(path.parent), "bytes": s.st_size,
+            "reason": reason, **extra}
+
+
+def current(item):
+    if not item.get("identity") or not item.get("parent"):
+        raise ValueError("Rescan this file to enable safe actions.")
+    path = Path(item["path"])
+    if identity(path.lstat()) != item.get("identity") or folder_id(path.parent) != item.get("parent"):
+        raise ValueError("This item changed since the review. Run a new scan or review.")
+    return path
+
+
+def protected(path):
+    real = path.resolve()
+    return (real == APP_DATA.resolve() or APP_DATA.resolve() in real.parents or
+            any(str(real) == part or str(real).startswith(part + "/")
+                for part in ("/System", "/bin", "/sbin", "/usr", "/private/etc", "/Library/Apple")))
+
+
+def digest(item):
+    p = current(item)
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        if identity(os.fstat(fd)) != item["identity"] or not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("The file changed during review.")
+        h = hashlib.sha256()
+        for chunk in iter(lambda: f.read(MIB), b""):
+            h.update(chunk)
+        if identity(os.fstat(fd)) != item["identity"]:
+            raise ValueError("The file changed during review.")
+        return h.hexdigest()
+
+
+def eligible_app(path):
+    return (path.parent in (Path("/Applications"), HOME / "Applications") and path.suffix.lower() == ".app"
+            and not path.is_symlink() and path.is_dir() and not protected(path))
+
+
+def app_info(path):
+    with (path / "Contents/Info.plist").open("rb") as f:
+        return plistlib.load(f)
+
+
+def walk_files(base, warnings):
+    if not base.is_dir() or base.is_symlink():
+        return
+    def error(exc):
+        warnings["inaccessible"] += 1
+    for parent, dirs, names in os.walk(base, followlinks=False, onerror=error):
+        here = Path(parent)
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not d.lower().endswith(PACKAGES)
+                   and not (here / d).is_symlink()]
+        for name in names:
+            if name.startswith("."):
+                continue
+            p = here / name
+            try:
+                s = p.lstat()
+                if stat.S_ISREG(s.st_mode):
+                    yield p, s
+            except OSError:
+                warnings["inaccessible"] += 1
+
+
+def keep(items, item):
+    items.append(item)
+    if len(items) > LIMIT * 2:
+        items.sort(key=lambda r: -r["bytes"])
+        del items[LIMIT:]
+
+
+def inventory(state):
+    groups = {g: [] for g in GROUPS}
+    warnings = {"inaccessible": 0, "comparison_limit": False}
+    sizes = {}
+    used = set()
+    timestamp = time.time()
+    # Bound hashing work. Range and truncation are shown in the review.
+    hash_files = hash_bytes = 0
+    for name in ("Downloads", "Desktop", "Documents", "Movies", "Music", "Pictures"):
+        for p, s in walk_files(HOME / name, warnings):
+            if getattr(s, "st_flags", 0) & 0x40000000:  # SF_DATALESS: skip cloud placeholders
+                continue
+            token = (s.st_dev, s.st_ino)
+            if token in used:
+                continue
+            used.add(token)
+            item = record(p, s, "file", "")
+            if s.st_size >= 100 * MIB:
+                keep(groups["large"], dict(item, reason="100 MiB or larger"))
+            if s.st_size >= MIB and timestamp - s.st_mtime > 180 * DAY:
+                keep(groups["old"], dict(item, reason="Last modified over 180 days ago"))
+            if s.st_nlink == 1 and 4096 <= s.st_size <= 512 * MIB:
+                if len(used) <= 80000:
+                    sizes.setdefault(s.st_size, []).append(item)
+                else:
+                    warnings["comparison_limit"] = True
+    for size, items in sorted(sizes.items(), reverse=True):
+        if len(items) < 2:
+            continue
+        hashes = {}
+        for item in sorted(items, key=lambda r: r["path"]):
+            if hash_files >= 5000 or hash_bytes + size > 8 * 1024 * MIB:
+                warnings["comparison_limit"] = True
+                break
+            hash_files += 1
+            hash_bytes += size
+            try:
+                h = digest(item)
+            except (OSError, ValueError):
+                warnings["inaccessible"] += 1
+                continue
+            if h in hashes:
+                keep(groups["duplicates"], dict(item, id=str(uuid.uuid4()), kind="duplicate",
+                     reason="Matches " + hashes[h]["path"], keeper=hashes[h], sha256=h))
+            else:
+                hashes[h] = item
+
+    for name in ("Caches", "Logs"):
+        for p, s in walk_files(HOME / "Library" / name, warnings):
+            if timestamp - s.st_mtime > 30 * DAY and s.st_size and s.st_nlink == 1:
+                keep(groups["cleanup"], record(p, s, "junk", "User " + name.lower() + " · older than 30 days"))
+
+    for parent in (Path("/Applications"), HOME / "Applications"):
+        for p in sorted(parent.glob("*.app")):
+            try:
+                if not eligible_app(p):
+                    continue
+                info = app_info(p)
+                bid = info.get("CFBundleIdentifier", "")
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bid) or bid.startswith("com.apple.") or bid == "io.github.mreiffy.mac-file-scanner":
+                    continue
+                app = record(p, p.lstat(), "app", str(info.get("CFBundleShortVersionString", "Installed")), bundle=bid)
+                groups["apps"].append(app)
+                for dirname in ("Caches", "Logs"):
+                    associated = HOME / "Library" / dirname / bid
+                    if associated.is_dir() and not associated.is_symlink():
+                        groups["leftovers"].append(record(associated, associated.lstat(), "app-cache",
+                            "Associated with " + p.name + " · " + dirname, bundle=bid, app=str(p)))
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                warnings["inaccessible"] += 1
+
+    cloud = HOME / "Library/CloudStorage"
+    for p, s in walk_files(cloud, warnings):
+        if s.st_size >= 100 * MIB:
+            keep(groups["cloud"], record(p, s, "cloud", "Cloud provider file · review in Finder"))
+    for name, rows in groups.items():
+        rows.sort(key=(lambda r: r["name"].lower()) if name in ("apps", "leftovers") else (lambda r: -r["bytes"]))
+        del rows[LIMIT:]
+    result = {"time": now(), "groups": groups, "warnings": warnings}
+    atomic(state / "care-review.json", result)
+    return result
+
+
+def brew_path():
+    return next((str(p) for p in map(Path, ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")) if os.access(p, os.X_OK)), None)
+
+
+def command(args, timeout=120):
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            errors="replace", timeout=timeout, check=False)
+    if result.returncode:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        raise ValueError((lines or ["The operation did not complete."])[-1][:500])
+    return result.stdout
+
+
+def updates(state):
+    brew = brew_path()
+    if not brew:
+        raise ValueError("Homebrew is unavailable. Use the App Store or Software Update.")
+    command([brew, "update"], 300)
+    raw = json.loads(command([brew, "outdated", "--cask", "--json=v2"]))
+    rows = []
+    for entry in raw.get("casks", []):
+        name = entry["name"]
+        if re.fullmatch(r"[a-z0-9][a-z0-9@+._-]*", name):
+            rows.append({"id":str(uuid.uuid4()), "kind":"update", "name":name,
+                         "reason":", ".join(entry.get("installed_versions", [])) + " → " + str(entry.get("current_version", ""))})
+    data = {"time": now(), "items": rows}
+    atomic(state / "updates.json", data)
+    return data
+
+
+def performance():
+    free = shutil.disk_usage(HOME)
+    rows = []
+    for line in command(["/bin/ps", "-axo", "pid=,pcpu=,rss=,comm="]).splitlines():
+        fields = line.strip().split(None, 3)
+        if len(fields) == 4:
+            try:
+                rows.append({"name":Path(fields[3]).name, "cpu":float(fields[1]), "rss":int(fields[2])*1024})
+            except ValueError:
+                pass
+    return {"total":free.total, "free":free.free, "cpu": sorted(rows, key=lambda r: -r["cpu"])[:6],
+            "memory":sorted(rows, key=lambda r: -r["rss"])[:6], "load":os.getloadavg()[0]}
+
+
+def vault_list(state):
+    rows = []
+    for p in sorted((state / "quarantine").glob("*/receipt.json")):
+        try:
+            r = read(p)
+            if (p.parent / "payload.disabled").is_file():
+                rows.append(r)
+        except (ValueError, OSError):
+            continue
+    return sorted(rows, key=lambda r:r["time"], reverse=True)
+
+
+def valid_id(value):
+    if not isinstance(value, str) or str(uuid.UUID(value)) != value.lower():
+        raise ValueError("Invalid item reference.")
+    return value
+
+
+def find_item(state, ref):
+    source, key = ref["source"], valid_id(ref["id"])
+    if source == "finding":
+        r = read(state / "history" / (key + ".json"))
+        index = ref["index"]
+        if not isinstance(index, int) or not 0 <= index < len(r["findings"]):
+            raise ValueError("Unknown detection.")
+        return dict(r["findings"][index], kind="finding")
+    if source == "vault":
+        r = read(state / "quarantine" / key / "receipt.json")
+        if r["id"] != key: raise ValueError("Invalid quarantine receipt.")
+        return dict(r, kind="vault")
+    if source == "catalog":
+        for items in read(state / "care-review.json")["groups"].values():
+            for item in items:
+                if item["id"] == key: return item
+    if source == "updates":
+        for item in read(state / "updates.json")["items"]:
+            if item["id"] == key: return item
+    raise ValueError("This review is out of date. Run it again.")
+
+
+def no_replace(src, dst):
+    # Atomically move only into an unoccupied destination on the same volume.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        result = libc.renamex_np(os.fsencode(src), os.fsencode(dst), 4)  # RENAME_EXCL
+    else:
+        result = libc.renameat2(-100, os.fsencode(src), -100, os.fsencode(dst), 1)
+    if result:
+        err = ctypes.get_errno()
+        if err == errno.EXDEV: raise ValueError("Quarantine requires the same volume. Use Move to Trash for this item.")
+        raise OSError(err, os.strerror(err))
+
+
+def quarantine(item, state):
+    p = current(item)
+    s = p.lstat()
+    if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or protected(p):
+        raise ValueError("Only individual, unlinked regular files can be quarantined.")
+    uid = str(uuid.uuid4())
+    container = state / "quarantine" / uid
+    container.mkdir(parents=True, mode=0o700)
+    payload = container / "payload.disabled"
+    receipt = {"id":uid, "path":str(p), "reason":item["reason"], "time":now(), "mode":stat.S_IMODE(s.st_mode) & 0o777,
+               "parent":item["parent"], "object":item["identity"][:2], "bytes":s.st_size}
+    atomic(container / "receipt.json", receipt)
+    try:
+        current(item)
+        no_replace(p, payload)
+    except BaseException:
+        if not payload.exists():
+            (container / "receipt.json").unlink()
+            container.rmdir()
+        raise
+    if identity(payload.lstat())[:2] != receipt["object"]:
+        raise ValueError("The file changed during the move. The isolated item was retained for inspection.")
+    os.chmod(payload, 0, follow_symlinks=False)
+
+
+def vault_action(item, state, action):
+    container = state / "quarantine" / valid_id(item["id"])
+    payload = container / "payload.disabled"
+    st = payload.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or identity(st)[:2] != item["object"]:
+        raise ValueError("The vault item changed. No action was taken.")
+    if action == "restore":
+        original = Path(item["path"])
+        if folder_id(original.parent) != item["parent"] or os.path.lexists(original):
+            raise ValueError("The original folder changed or the destination is occupied. Restore requires an empty original location.")
+        # Change permissions inside the private vault. Never chmod a replaced destination.
+        os.chmod(payload, item["mode"], follow_symlinks=False)
+        try:
+            no_replace(payload, original)
+        except BaseException:
+            os.chmod(payload, 0, follow_symlinks=False)
+            raise
+    elif action == "erase":
+        payload.unlink()
+    else:
+        raise ValueError("Unsupported vault action.")
+    (container / "receipt.json").unlink()
+    container.rmdir()
+
+
+def detected_app(item):
+    current(item)
+    for p in Path(item["path"]).parents:
+        if eligible_app(p):
+            bid = app_info(p).get("CFBundleIdentifier", "")
+            if bid and not bid.startswith("com.apple.") and bid != "io.github.mreiffy.mac-file-scanner":
+                return p
+    return None
+
+
+def action_plan(state, ref, action):
+    item = find_item(state, ref)
+    kind = item["kind"]
+    allowed = {"finding":("quarantine","trash","uninstall"), "file":("trash",), "junk":("trash",),
+               "duplicate":("trash",), "app":("uninstall",), "app-cache":("trash",), "vault":("restore","erase"),
+               "update":("upgrade",)}
+    if action not in allowed.get(kind, ()):
+        raise ValueError("This action is unavailable for the selected item.")
+    if kind == "update":
+        return item, item["name"], "Homebrew will upgrade this installed cask."
+    if kind == "vault":
+        return item, item["path"], ("Restore the isolated file to its original location, with its original permissions."
+            if action == "restore" else "Permanently delete the isolated copy. This cannot be undone.")
+    p = current(item)
+    if protected(p): raise ValueError("This location is protected.")
+    if action == "uninstall":
+        target = detected_app(item) if kind == "finding" else p
+        if not target or not eligible_app(target):
+            raise ValueError("Use Applications in Mac care to review removable apps.")
+        return item, str(target), "Move the entire app bundle to Trash. User documents and settings stay in place."
+    if kind == "finding" and any(q.suffix.lower() == ".app" for q in p.parents):
+        raise ValueError("This file is inside an app bundle. Use Review app removal to preserve the bundle as a unit.")
+    note = "Move this item to the macOS Trash. You can recover it from Trash until it is emptied."
+    if action == "quarantine": note = "Move this file to the private quarantine folder and disable its permissions."
+    if kind == "duplicate": note += " The matching copy will be checked again and kept at " + item["keeper"]["path"]
+    return item, str(p), note
+
+
+def execute(state, ref, action, target, expected):
+    item, actual, _ = action_plan(state, ref, action)
+    if actual != target:
+        raise ValueError("The action target changed. Review it again.")
+    if action == "upgrade":
+        command([brew_path(), "upgrade", "--cask", item["name"]], 900)
+    elif action in ("restore", "erase"):
+        vault_action(item, state, action)
+    elif action == "quarantine":
+        quarantine(item, state)
+    else:
+        if item["kind"] == "duplicate":
+            if digest(item) != item["sha256"] or digest(item["keeper"]) != item["sha256"]:
+                raise ValueError("The files no longer match. Both were kept.")
+        p = Path(actual)
+        if identity(p.lstat()) != expected:
+            raise ValueError("The selected item changed while the confirmation was open.")
+        if item["kind"] == "app-cache" and Path(item["app"]).exists():
+            raise ValueError("Uninstall the associated app before removing its cache or logs.")
+        command([str(TOOLS), "trash", str(p), *expected], 60)
+
+
+def dispatch(req, state):
+    op = req["op"]
+    if op == "inventory": return inventory(state)
+    if op == "overview":
+        return {"vault":vault_list(state), "review":read(state/"care-review.json") if (state/"care-review.json").exists() else None,
+                "updates":read(state/"updates.json") if (state/"updates.json").exists() else None}
+    if op == "updates": return updates(state)
+    if op == "performance": return performance()
+    if op == "locate":
+        item = find_item(state, req["ref"])
+        return {"path":str(current(item)) if item.get("identity") else item["path"]}
+    if op == "plan":
+        _, target, note = action_plan(state, req["ref"], req["action"])
+        snapshot = identity(Path(target).lstat()) if req["action"] in ("trash","uninstall") else []
+        return {"target":target, "note":note, "expected":snapshot}
+    if op == "apply":
+        execute(state, req["ref"], req["action"], req["target"], req["expected"])
+        return {"vault":vault_list(state), "done":True}
+    raise ValueError("Unknown operation.")
+
+
+def main():
+    os.umask(0o077)
+    try:
+        req = json.load(sys.stdin)
+        APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (APP_DATA/"scan.lock").open("a") as lock:
+            if req["op"] in ("inventory","updates","apply"):
+                try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError: raise ValueError("A scan or review is running. Try again when it finishes.") from None
+            result = dispatch(req, APP_DATA)
+        print(json.dumps({"ok":True, "value":result}, ensure_ascii=True))
+    except (OSError, ValueError, RuntimeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
+        print(json.dumps({"ok":False, "message":str(exc)}, ensure_ascii=True))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

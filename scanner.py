@@ -195,7 +195,17 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             if verdict == "detected":
                 report["detections"] += 1
                 if len(report["findings"]) < MAX_DETAIL:
-                    report["findings"].append({"path": str(path), "reason": name})
+                    finding = {"path": str(path), "reason": name}
+                    # Record the scanned inode, rather than trusting a path at action time.
+                    if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                        finding["identity"] = [str(n) for n in (after.st_dev, after.st_ino, after.st_size,
+                                               after.st_mtime_ns, after.st_ctime_ns, after.st_mode)]
+                        try:
+                            parent = os.fstat(directory_fd) if directory_fd is not None else path.parent.stat()
+                            finding["parent"] = [str(parent.st_dev), str(parent.st_ino)]
+                        except OSError:
+                            pass
+                    report["findings"].append(finding)
             if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (before.st_size, before.st_mtime_ns, before.st_ctime_ns):
                 issue(path, "File changed during inspection")
         if time.monotonic() - last_progress >= 0.2:

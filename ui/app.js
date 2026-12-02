@@ -31,8 +31,9 @@ function error(message) {
   el("alert").hidden = !message;
 }
 function showScreen(id) {
-  for (const section of ["home", "working", "results", "history"]) el(section).hidden = section !== id;
+  for (const section of ["home", "working", "results", "history", "care"]) el(section).hidden = section !== id;
   el("show-history").hidden = !reports.length || id !== "home";
+  el("show-care").hidden = id === "working" || id === "care";
   error("");
   window.scrollTo(0, 0);
 }
@@ -87,7 +88,17 @@ function details(container, title, entries, total, reportID, reveal) {
     if (reveal) {
       const b = node("button", "Show in Finder", "text-button");
       b.onclick = () => send("reveal", {id: reportID, index});
-      row.append(b);
+      const actions = node("div", "", "row-actions");
+      actions.append(b);
+      const ref = {source:"finding", id:reportID, index};
+      if (item.identity && item.parent) {
+        if (/\.app\//i.test(item.path)) {
+          actions.append(careAction("Review app removal", ref, "uninstall"));
+        } else {
+          actions.append(careAction("Quarantine", ref, "quarantine"), careAction("Move to Trash", ref, "trash"));
+        }
+      } else { actions.append(node("span","Rescan to enable safe removal.", "meta")); }
+      row.append(actions);
     }
     container.append(row);
   }
@@ -115,11 +126,13 @@ function showResult(r) {
   el("result-title").focus();
 }
 window.receiveScanner = function(event) {
+  if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
     case "history": setHistory(event.items); break;
     case "selection": selection = event.items; chooseScope("custom"); break;
     case "phase":
       active = true;
+      if (event.phase === "updating") { el("cancel").disabled = false; el("cancel").textContent = "Cancel scan"; }
       returnToHistory = false;
       showScreen("working");
       el("work-title").textContent = phases[event.phase][0];

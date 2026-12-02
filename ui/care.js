@@ -1,0 +1,152 @@
+"use strict";
+const careTabs = {"review":"Overview","cleanup":"Cleanup","storage":"Storage","apps":"Apps","performance":"Performance","vault":"Quarantine"};
+let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null, careBusy = false;
+const completedActions = new Map();
+const storageSections = {large:"Large files", old:"Older files", duplicates:"Verified duplicates", cloud:"Large cloud files"};
+function sizeText(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KiB","MiB","GiB","TiB"];
+  let n = bytes / 1024, u = 0;
+  while (n >= 1024 && u < units.length - 1) { n /= 1024; u++; }
+  return n.toLocaleString(undefined,{maximumFractionDigits:1}) + " " + units[u];
+}
+function control(label, fn, cls="secondary") {
+  const b=node("button",label,cls); b.onclick=fn; return b;
+}
+function lockCare(value, message="", cancellable=false) {
+  careBusy=value;
+  el("care-status").textContent=message;
+  el("care-content").setAttribute("aria-busy",String(value));
+  el("stop-review").hidden=!cancellable;
+  for (const b of document.querySelectorAll("#care-content button, #care-nav button, #back-care, .remedy")) b.disabled=value;
+}
+function requestCare(op, extra={}, message="Working…") {
+  if (careBusy) return;
+  error("");
+  if (send("care",{op,...extra})) lockCare(true,message,["inventory","combined"].includes(op));
+}
+function careAction(label, ref, operation) {
+  const key=[ref.source,ref.id,ref.index].join("/");
+  if (completedActions.has(key)) return node("span",completedActions.get(key),"meta");
+  const b=control(label,()=>requestCare("act",{ref,operation},"Preparing your confirmation…"),"text-button remedy");
+  b.dataset.ref=key;
+  return b;
+}
+function goCare(tab="review") {
+  if (active || careBusy) return;
+  careTab=tab; showScreen("care"); renderCare();
+  el("care-title").focus();
+  requestCare("overview",{},"Loading your Mac care workspace…");
+}
+function listRows(box, title, rows, countLabel=true) {
+  const section=node("details","","care-group");
+  const header=node("summary",title + (countLabel ? " · " + rows.length : ""));
+  section.append(header);
+  if (!rows.length) section.append(node("p","No items in this review.","meta"));
+  for (const item of rows) {
+    const row=node("div","","detail");
+    row.append(node("strong",item.name || item.path),node("div",item.reason,"meta"));
+    if (item.path && item.name) row.append(node("div",item.path,"detail-path"));
+    if (item.bytes !== undefined && !["app","app-cache"].includes(item.kind)) row.append(node("span",sizeText(item.bytes),"meta"));
+    const actions=node("div","","row-actions");
+    const ref={source:item.kind==="update"?"updates":"catalog",id:item.id};
+    if (item.kind!=="update") actions.append(control("Show in Finder",()=>requestCare("locate",{ref},"Locating item…"),"text-button"));
+    if (item.kind==="app") actions.append(careAction("Uninstall…",ref,"uninstall"));
+    else if (item.kind==="update") actions.append(careAction("Update…",ref,"upgrade"));
+    else if (item.kind!=="cloud") actions.append(careAction("Move to Trash…",ref,"trash"));
+    row.append(actions); section.append(row);
+  }
+  box.append(section);
+}
+function links(box, destinations) {
+  const buttons=node("div","","row-actions");
+  for(const [name,destination] of destinations) buttons.append(control(name,()=>requestCare("open",{destination},"Opening macOS…"),"text-button"));
+  box.append(buttons);
+}
+function renderCare() {
+  const nav=el("care-nav"),box=el("care-content");
+  nav.replaceChildren(); box.replaceChildren();
+  for(const [tab,label] of Object.entries(careTabs)) {
+    const b=control(label,()=>{careTab=tab;renderCare();if(tab==="performance")requestCare("performance",{},"Measuring current activity…");},"tab");
+    b.setAttribute("aria-pressed",String(tab===careTab));nav.append(b);
+  }
+  if(careTab==="review") {
+    box.append(node("h2","Review your Mac"),node("p","Find reclaimable storage and installed apps, then run a quick malware scan with freshly checked definitions.","intro"),
+      control("Review my Mac",()=>requestCare("combined",{},"Reviewing local files and apps. A quick malware scan follows…"),"care-primary"));
+    if(careReview) {
+      box.append(node("p","Latest storage review · "+stamp(careReview.time),"meta"));
+      const metrics=node("div","","metrics");
+      for(const [label,k,tab] of [["cleanup items","cleanup","cleanup"],["duplicate copies","duplicates","storage"],["apps","apps","apps"]])
+        metrics.append(control(careReview.groups[k].length+" "+label,()=>{careTab=tab;renderCare();},"text-button"));
+      box.append(metrics);
+    }
+    links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
+    box.append(control("Uninstall Mac File Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
+  } else if(careTab==="vault") {
+    box.append(node("h2","Quarantined files"),node("p","Isolated files stay here until you restore or permanently delete them.","meta"));
+    if(!careVault.length) box.append(node("p","Quarantine is empty."));
+    for(const v of careVault) {
+      const r=node("div","","detail");r.append(node("strong",v.reason),node("div",v.path),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
+      const actions=node("div","","row-actions"),ref={source:"vault",id:v.id};
+      actions.append(careAction("Restore…",ref,"restore"),careAction("Delete permanently…",ref,"erase"));r.append(actions);box.append(r);
+    }
+  } else if(careTab==="performance") {
+    box.append(node("h2","Performance"),control("Refresh activity",()=>requestCare("performance",{},"Measuring current activity…")));
+    if(careMetrics) {
+      const m=careMetrics;
+      box.append(node("p",sizeText(m.free)+" free of "+sizeText(m.total)+" · One-minute load average "+m.load.toFixed(1),"meta"));
+      for(const [label,k] of [["Highest CPU use","cpu"],["Highest memory use","memory"]]) {
+        box.append(node("h2",label));
+        for(const item of m[k]) {
+          const row=node("div","","compact-row");
+          row.append(node("span",item.name),node("strong",k==="cpu"?item.cpu+"%":sizeText(item.rss)));
+          box.append(row);
+        }
+      }
+    }
+    links(box,[["Open Activity Monitor","activity"],["Manage login items","login"]]);
+  } else {
+    const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching cache and logs, or check for updates."};
+    box.append(node("h2",careTabs[careTab]),node("p",descriptions[careTab],"meta"),
+      control(careReview?"Refresh file review":"Review files and apps",()=>requestCare("inventory",{},"Reviewing local files and apps…")));
+    if(careReview) {
+      box.append(node("p","Reviewed "+stamp(careReview.time)+" · Up to 120 items per group","meta"));
+      const w=careReview.warnings;
+      if(w.inaccessible || w.comparison_limit) box.append(node("p",[w.inaccessible? w.inaccessible+" inaccessible or changed items":"",w.comparison_limit?"Duplicate comparison reached its work limit":""].filter(Boolean).join(" · "),"meta"));
+      const g=careReview.groups;
+      if(careTab==="cleanup") listRows(box,"Cache and log files",g.cleanup);
+      if(careTab==="storage") for(const [k,label] of Object.entries(storageSections)) listRows(box,label,g[k]);
+      if(careTab==="apps"){ listRows(box,"Installed apps",g.apps);listRows(box,"Associated caches and logs",g.leftovers); }
+    }
+    if(careTab==="apps") {
+      box.append(node("h2","App updates"),control("Check Homebrew updates",()=>requestCare("updates",{},"Refreshing Homebrew and checking installed casks…")));
+      if(careUpdates) { box.append(node("p","Checked "+stamp(careUpdates.time),"meta"));listRows(box,"Available cask updates",careUpdates.items); }
+      links(box,[["Open App Store updates","store"],["Open Software Update","system"]]);
+    }
+  }
+  lockCare(careBusy,el("care-status").textContent,!el("stop-review").hidden);
+}
+function receiveCare(e) {
+  if(e.event==="careNotice"){error(e.message);return;}
+  lockCare(false);
+  if(e.event==="careError") { error(e.message); return; }
+  if(e.event==="careIdle") return;
+  if(e.event==="careApplied") {
+    careVault=e.value.vault;
+    const k=[e.ref.source,e.ref.id,e.ref.index].join("/");
+    const label={trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated"}[e.operation];
+    completedActions.set(k,label);
+    for(const b of [...document.querySelectorAll("[data-ref]")].filter(b=>b.dataset.ref===k)) b.replaceWith(node("span",label,"meta"));
+    renderCare(); el("announce").textContent=label; el("care-status").textContent=label;
+    return;
+  }
+  const v=e.value;
+  if(e.op==="overview"){ careVault=v.vault;careReview=v.review;careUpdates=v.updates; }
+  if(e.op==="inventory") careReview=v;
+  if(e.op==="performance") careMetrics=v;
+  if(e.op==="updates") careUpdates=v;
+  renderCare();
+}
+el("show-care").onclick=()=>goCare();
+el("back-care").onclick=()=>{if(!careBusy){showScreen("home");el("start").focus();}};
+el("stop-review").onclick=()=>send("care",{op:"cancelReview"});

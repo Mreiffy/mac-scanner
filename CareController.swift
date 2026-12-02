@@ -1,0 +1,119 @@
+import AppKit
+
+final class CareController {
+    private let window: NSWindow
+    private let send: ([String: Any]) -> Void
+    private var task: Process?
+    private var confirming = false
+    private var canCancelReview = false
+    private var cancelledReview = false
+    var busy: Bool { task != nil || confirming }
+    init(window: NSWindow, send: @escaping ([String: Any]) -> Void) {
+        self.window = window
+        self.send = send
+    }
+
+    private func failure(_ message: String) { send(["event":"careError", "message":message]) }
+
+    private func query(_ request: [String: Any], then: @escaping ([String: Any]) -> Void) {
+        guard task == nil else { failure("A review is already running."); return }
+        let proc = Process()
+        let input = Pipe(), output = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = ["-I", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
+        proc.standardInput = input; proc.standardOutput = output
+        do {
+            let data = try JSONSerialization.data(withJSONObject: request)
+            try proc.run()
+            task = proc
+            canCancelReview = request["op"] as? String == "inventory"
+            cancelledReview = false
+            input.fileHandleForWriting.write(data)
+            input.fileHandleForWriting.closeFile()
+        } catch { failure(error.localizedDescription); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            DispatchQueue.main.async {
+                self.task = nil
+                self.canCancelReview = false
+                if self.cancelledReview { self.failure("Review cancelled. Your files stayed in place."); return }
+                guard let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      response["ok"] as? Bool == true, let value = response["value"] as? [String: Any] else {
+                    let response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                    self.failure(response?["message"] as? String ?? "The review ended before it completed.")
+                    return
+                }
+                then(value)
+            }
+        }
+    }
+
+    private func confirm(title: String, body: String, button: String, approved: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = body
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: button)
+        confirming = true
+        alert.beginSheetModal(for: window) { choice in
+            self.confirming = false
+            if choice == .alertSecondButtonReturn { approved() }
+            else { self.send(["event":"careIdle"]) }
+        }
+    }
+
+    func handle(_ body: [String: Any], reviewCompleted: @escaping () -> Void) {
+        guard let op = body["op"] as? String else { return }
+        if op == "cancelReview" {
+            if canCancelReview, let process = task, process.isRunning { cancelledReview = true; process.terminate() }
+            return
+        }
+        if busy { failure("Please wait for the current operation to finish."); return }
+        switch op {
+        case "overview", "inventory", "performance", "updates", "combined":
+            query(["op":op == "combined" ? "inventory" : op]) { value in
+                self.send(["event":"careData", "op":op == "combined" ? "inventory" : op, "value":value])
+                if op == "combined" { reviewCompleted() }
+            }
+        case "locate":
+            guard let ref = body["ref"] as? [String: Any] else { return }
+            query(["op":"locate","ref":ref]) { value in
+                if let p = value["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:p)]) }
+                self.send(["event":"careIdle"])
+            }
+        case "act":
+            let labels = ["trash":"Move to Trash","uninstall":"Uninstall app","quarantine":"Quarantine file",
+                          "restore":"Restore file","erase":"Delete permanently","upgrade":"Update app"]
+            guard let ref = body["ref"] as? [String: Any], let action = body["operation"] as? String,
+                  let label = labels[action] else { return }
+            self.query(["op":"plan","ref":ref,"action":action]) { plan in
+                guard let target = plan["target"] as? String, let note = plan["note"] as? String else { return }
+                self.confirm(title:label + "?", body:note + "\n\n" + target, button:label) {
+                    self.query(["op":"apply","ref":ref,"action":action,"target":target,"expected":plan["expected"] ?? []]) { value in
+                        self.send(["event":"careApplied","ref":ref,"operation":action,"value":value])
+                    }
+                }
+            }
+        case "open":
+            let destinations = ["activity":"file:///System/Applications/Utilities/Activity%20Monitor.app",
+                "login":"x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+                "system":"x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
+                "privacy":"x-apple.systempreferences:com.apple.preference.security?Privacy",
+                "store":"macappstore://showUpdatesPage"]
+            if let key = body["destination"] as? String, let dst = destinations[key], let url = URL(string:dst) {
+                if !NSWorkspace.shared.open(url) { failure("macOS could not open that destination.") }
+                else { send(["event":"careIdle"]) }
+            }
+        case "uninstallSelf":
+            let app = Bundle.main.bundleURL
+            guard app.pathExtension == "app" else { failure("Open the installed app to uninstall it."); return }
+            confirm(title:"Uninstall Mac File Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + app.path, button:"Move app to Trash") {
+                do { try FileManager.default.trashItem(at: app, resultingItemURL:nil); NSApp.terminate(nil) }
+                catch { self.failure(error.localizedDescription) }
+            }
+        default: break
+        }
+    }
+}

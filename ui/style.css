@@ -61,3 +61,16 @@ h2 { font-size: 19px; margin: 30px 0 9px; }
   #description { margin-bottom: 25px; }
   footer { padding: 17px 0; font-size: 16px; }
 }
+.footer-actions, .row-actions, #care-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.row-actions { margin: 15px 0 8px; }
+.footer-actions { justify-content: flex-end; }
+#care-nav { margin: 22px 0; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.tab { border: 0; background: transparent; border-radius: 7px; padding: 8px 11px; }
+.tab[aria-pressed="true"] { color: #fff; background: var(--green); }
+.care-primary { color: white; background: var(--green); border: 0; border-radius: 8px; font-weight: 620; padding: 12px 20px; }
+.care-group { padding: 15px 0; border-bottom: 1px solid var(--line); }
+.care-group summary { cursor: pointer; font-weight: 600; }
+.detail-path { font-size: 13px; overflow-wrap: anywhere; }
+.compact-row { display: flex; justify-content: space-between; padding: 7px 0; gap: 16px; border-bottom: 1px solid var(--line); }
+.uninstall-self { margin-top: 32px; }
+#care-status { color: var(--green); }

@@ -8,6 +8,7 @@
   <link rel="icon" href="folder.webp" type="image/webp">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
+  <script src="care.js" defer></script>
 </head>
 <body>
 <main>
@@ -46,9 +47,17 @@
     <h1 id="history-title" tabindex="-1">Scan history</h1>
     <div id="history-list"></div>
   </section>
+  <section id="care" class="reading" hidden aria-labelledby="care-title">
+    <button class="back" id="back-care">Back to scan</button>
+    <h1 id="care-title" tabindex="-1">Mac care</h1>
+    <nav id="care-nav" aria-label="Mac care tools"></nav>
+    <p id="care-status" role="status"></p>
+    <button class="secondary" id="stop-review" hidden>Cancel review</button>
+    <div id="care-content"></div>
+  </section>
   <p id="alert" role="alert" hidden></p>
 </main>
-<footer><span><strong>Last scan</strong><span id="last">No scans yet</span></span><button class="text-button" id="show-history" hidden>Scan history</button></footer>
+<footer><span><strong>Last scan</strong><span id="last">No scans yet</span></span><span class="footer-actions"><button class="text-button" id="show-history" hidden>Scan history</button><button class="text-button" id="show-care">Mac care</button></span></footer>
 <p class="sr-only" id="announce" role="status" aria-live="polite"></p>
 </body>
 </html>
