@@ -9,6 +9,7 @@ let careLoaded = false;
 let schedule = {}, careTimer;
 const careJobs = new Map();
 const jobIssues = new Map();
+let focusedJob = null;
 const revisions = {review:0, updates:0, vault:0};
 const jobLabels = {ruleRefresh:"Refreshing AI rules",inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
 const reviewTabs = ["review","cleanup","storage","apps"];
@@ -79,7 +80,9 @@ function refreshControls() {
 function paintFeedback() {
   const inCare = !el("care").hidden;
   const location = owner();
-  const job = [...careJobs.values()].find(j => j.requestID && j.owner === location) ||
+  const focused = careJobs.get(focusedJob);
+  const job = (focused && (focused.owner === location || (inCare && focused.tab === careTab)) && focused) ||
+    [...careJobs.values()].find(j => j.requestID && j.owner === location) ||
     (inCare && (reviewTabs.includes(careTab) && reviewJob() || (careTab === "apps" && careJobs.get("updates")) ||
     (careTab === "performance" && careJobs.get("performance")) || careJobs.get("overview")));
   const busy = Boolean(job);
@@ -91,6 +94,7 @@ function paintFeedback() {
   if (el("care-status").textContent !== (message || "")) el("care-status").textContent = message || "";
   el("care-content").setAttribute("aria-busy",String(busy));
   el("stop-review").hidden = !job || !["inventory","combined"].includes(job.op);
+  el("stop-review").dataset.job = job?.op || "";
   el("stop-review").disabled = Boolean(job?.cancelling);
   el("stop-review").textContent = job?.cancelling ? "Cancelling…" : "Cancel review";
   el("care-elapsed").hidden = !busy;
@@ -110,11 +114,11 @@ function requestCare(op, extra={}, message="Working…", label=message) {
   const requestID = check ? null : crypto.randomUUID();
   const tab = {ruleRefresh:"skills", updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
   const location = check ? tab : owner();
-  error("");
+  if (op !== "ruleRefresh") error("");
   if (!send("care",{op,...extra,requestID})) return;
   careJobs.set(requestID || op, {op, tab, owner:location, reportID:!check && !el("results").hidden ? visibleReport?.id : null,
     requestID, label:check ? jobLabels[op] : label, refs:op === "locate" ? [] : refs, message, started:performance.now(), revisions:{...revisions}});
-  if (op !== "overview") jobIssues.delete(location);
+  if (!["overview","ruleRefresh"].includes(op)) jobIssues.delete(location);
   paintFeedback();
   refreshControls();
   if (op === "combined" && !careJobs.has("updates")) startUpdateCheck();
@@ -129,7 +133,8 @@ function careAction(label, ref, operation, name) {
   b.dataset.ref=key;
   return b;
 }
-function goCare(tab="review") {
+function goCare(tab="review", jobID=null) {
+  focusedJob = jobID;
   const entering = el("care").hidden;
   careTab = tab;
   showScreen("care");
@@ -277,7 +282,7 @@ function renderCare() {
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 function renderSkillChecks(box) {
-  box.append(node("p","Check a public Markdown URL or skill ZIP before giving it to an AI. The file is staged privately and discarded after the check.","intro"));
+  box.append(node("p","Paste a public Markdown link, GitHub skill folder, or skill ZIP. Mac Scanner checks a private copy and discards it afterward.","intro"));
   const form = node("form","","review-card");
   const label = node("label","Public HTTPS URL");
   const url = document.createElement("input");
@@ -287,7 +292,7 @@ function renderSkillChecks(box) {
   const pkgLabel = node("label","","select-row"), pkg = document.createElement("input");
   pkg.type = "checkbox"; pkg.checked = skillPackage;
   pkg.onchange = () => { skillPackage = pkg.checked; };
-  pkgLabel.append(pkg,document.createTextNode("Require a complete skill ZIP with SKILL.md"));
+  pkgLabel.append(pkg,document.createTextNode("Check the entire skill package (requires SKILL.md)"));
   const submit = node("button","Check URL","care-primary");
   form.onsubmit = event => {
     event.preventDefault();
@@ -315,6 +320,8 @@ function renderPreflightResults() {
   for (const {label,value} of preflightResults) {
     const card = node("div","","review-card");
     card.append(node("strong",verdicts[value.verdict]),node("p",label,"meta"));
+    if (value.scope) card.append(node("p",value.scope === "document" ? "Checked this Markdown file only." :
+      "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.")));
     if (value.reasons.length) card.append(node("p",value.reasons.map(reason=>reason.replace(/[-_]/g," ")).join(" · ")));
     if (value.rule_version) card.append(node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions.daily || "unavailable"),"meta"));
     results.append(card);
@@ -343,6 +350,7 @@ function receiveJob(e) {
     ruleStatus = e.event === "careError" ? "AI rule refresh unavailable. The next URL check will retry." :
       "AI rules v" + e.value.version + " · Checked " + stamp(e.value.checked);
     if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
+    paintFeedback();
     refreshControls();
     return;
   }
@@ -437,8 +445,8 @@ for (const button of document.querySelectorAll("[data-destination]")) {
 }
 el("back-care").onclick=openScanner;
 el("stop-review").onclick = () => {
-  const job = reviewJob();
-  if (job && send("care",{op:"cancelReview"})) {
+  const job = careJobs.get(el("stop-review").dataset.job);
+  if (job && send("care",{op:"cancelReview",review:job.op})) {
     job.cancelling = true;
     job.message = "Waiting for the review to stop.";
     paintFeedback();

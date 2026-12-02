@@ -88,6 +88,22 @@ func verifyScannerWindow() {
             return false;
           }
           if (!\(brewStarted)) return false;
+          if (!window.checkedSkillForm) {
+            document.querySelector('[data-destination="skills"]').click();
+            const form = document.querySelector('#care-content form');
+            if (!form) return false;
+            form.querySelector('input[type=url]').value = 'https://127.0.0.1/example.md';
+            form.requestSubmit();
+            window.checkedSkillForm = true;
+            return false;
+          }
+          if (!window.checkedSkillResult) {
+            const result = document.querySelector('#preflight-results');
+            if (!result?.textContent.includes('Check incomplete') || !result.textContent.includes('nonpublic destination')) return false;
+            document.querySelector('[data-destination="apps"]').click();
+            window.checkedSkillResult = true;
+            return false;
+          }
           if (!window.requestedFull) {
             if (!document.querySelector('[data-operation="updates"]').disabled ||
                 document.querySelector('[data-destination="scan"]').disabled) return false;

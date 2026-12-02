@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import zipfile
 import zlib
 import struct
@@ -157,6 +157,7 @@ def check_text(data, rules, findings):
     if any(unicodedata.category(c) == "Cf" for c in text):
         findings.add("hidden-formatting")
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
+    if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
     for rule in rules["rules"]:
         if any(t.casefold() in normalized for t in rule["any"]):
@@ -220,19 +221,80 @@ def inspect(data, path, media, rules, require_package):
     return "archive", count, hits
 
 
+def fetch_candidate(url, require_package):
+    parts = endpoint(url)
+    if parts.hostname != "github.com":
+        return fetch(url, LIMIT)
+    segments = parts.path.strip("/").split("/")
+    if len(segments) < 2 or not all(re.fullmatch(r"[\w.-]+", x, re.ASCII) and x not in (".","..") for x in segments[:2]):
+        raise Incomplete("unsupported_github_url")
+    repo = "/".join(segments[:2])
+    if len(segments) == 2:
+        ref, folder = "HEAD", ""
+    elif len(segments) >= 4 and segments[2] in ("tree","blob"):
+        ref = unquote(segments[3],errors="strict")
+        folder = unquote("/".join(segments[4:]),errors="strict")
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+",ref) or ref in (".",".."):
+            raise Incomplete("unsupported_github_ref")
+        if segments[2] == "blob":
+            if not require_package or folder.split("/")[-1] != "SKILL.md":
+                return fetch(f"https://raw.githubusercontent.com/{repo}/{ref}/{quote(folder)}", LIMIT)
+            folder = folder.rpartition("/")[0]
+    else:
+        return fetch(url, LIMIT)
+    # The tree fixes the membership, modes and blob IDs before downloading any member.
+    tree_data, _, _ = fetch(f"https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1", LIMIT)
+    tree = json.loads(tree_data)
+    if not isinstance(tree,dict) or tree.get("truncated") is not False or not isinstance(tree.get("tree"),list):
+        raise Incomplete("github_tree_incomplete")
+    prefix = folder + "/" if folder else ""
+    members = []
+    size = 0
+    for entry in tree["tree"]:
+        if not isinstance(entry,dict) or not isinstance(entry.get("path"),str):
+            raise Incomplete("invalid_github_tree")
+        path = entry["path"]
+        if not path.startswith(prefix) or entry.get("type") == "tree":
+            continue
+        if entry.get("type") != "blob" or entry.get("mode") not in ("100644","100755"):
+            raise Incomplete("unsupported_github_member")
+        length = entry.get("size")
+        if type(length) is not int or not 0 <= length <= LIMIT or not re.fullmatch(r"[0-9a-f]{40}",str(entry.get("sha"))):
+            raise Incomplete("invalid_github_member")
+        size += length
+        members.append(entry)
+        if len(members) > 64 or size > LIMIT:
+            raise Incomplete("github_folder_limit")
+    if not any(e["path"] == prefix + "SKILL.md" and e["size"] for e in members):
+        raise Incomplete("skill_manifest_missing")
+    output = io.BytesIO()
+    deadline = time.monotonic() + 90
+    with zipfile.ZipFile(output,"w") as bundle:
+        for entry in sorted(members,key=lambda e:e["path"]):
+            if time.monotonic() >= deadline: raise Incomplete("github_folder_timeout")
+            path = entry["path"]
+            data, _, _ = fetch(f"https://raw.githubusercontent.com/{repo}/{ref}/{quote(path)}",entry["size"])
+            blob_id = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+            if len(data) != entry["size"] or blob_id != entry["sha"]:
+                raise Incomplete("github_content_changed")
+            member = zipfile.ZipInfo("skill/" + path[len(prefix):])
+            member.create_system = 3
+            member.external_attr = int(entry["mode"],8) << 16
+            bundle.writestr(member,data,compress_type=zipfile.ZIP_DEFLATED)
+    if output.tell() > LIMIT: raise Incomplete("github_folder_limit")
+    return output.getvalue(), "skill.zip", "application/zip"
+
+
 def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None):
     state = state or scanner.APP_DATA
     work = None
     try:
-        parts = endpoint(url)
-        if parts.hostname == "github.com":
-            match = re.fullmatch(r"/([^/]+)/([^/]+)/blob/(.+)",parts.path)
-            if match: url = "https://raw.githubusercontent.com/" + "/".join(match.groups())
+        endpoint(url)
         state.mkdir(mode=0o700,parents=True,exist_ok=True)
         progress("Refreshing AI risk rules…")
         rules = current_rules(state)
         progress("Fetching the candidate into private staging…")
-        data, path, media = fetch(url,LIMIT)
+        data, path, media = fetch_candidate(url,require_package)
         digest = hashlib.sha256(data).hexdigest()
         work = Path(tempfile.mkdtemp(prefix="mac-scanner-preflight-"))
         candidate = work/"candidate"
@@ -289,7 +351,7 @@ def install_integration(host):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep",action="store_true",help="retain the exact checked bytes only after no known matches")
-    parser.add_argument("--skill",action="store_true",help="require a complete ZIP containing SKILL.md")
+    parser.add_argument("--skill",action="store_true",help="require a complete ZIP or GitHub skill folder containing SKILL.md")
     parser.add_argument("--install-for",choices=("claude","codex"),help="register the trusted integration in this user’s skill directory")
     parser.add_argument("url",nargs="?")
     args = parser.parse_args()

@@ -20,7 +20,7 @@ final class CareController {
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
-    private var cancelledReview = false
+    private var cancelledReviews: Set<String> = []
     private var running: [String:NSRunningApplication] = [:]
     var busy: Bool { !pending.isEmpty }
     private var removalID: String?
@@ -59,7 +59,6 @@ final class CareController {
             let data = try JSONSerialization.data(withJSONObject: inputMessage)
             try proc.run()
             jobs[key] = proc
-            if key == "combined" || key == "inventory" { cancelledReview = false }
             input.fileHandleForWriting.write(data)
             input.fileHandleForWriting.closeFile()
         } catch { failure(error.localizedDescription, for:key); return }
@@ -78,7 +77,7 @@ final class CareController {
                     if let frame = (try? JSONSerialization.jsonObject(with: partial)) as? [String: Any] {
                         if let message = frame["progress"] as? String {
                             DispatchQueue.main.async {
-                                if self.jobs[key] === proc && (!(key == "inventory" || key == "combined") || !self.cancelledReview) {
+                                if self.jobs[key] === proc && !self.cancelledReviews.contains(key) {
                                     self.emit(["event":"careProgress", "message":message], for:key)
                                 }
                             }
@@ -93,7 +92,7 @@ final class CareController {
             proc.waitUntilExit()
             DispatchQueue.main.async {
                 self.jobs.removeValue(forKey:key)
-                if (key == "combined" || key == "inventory") && self.cancelledReview {
+                if self.cancelledReviews.remove(key) != nil {
                     self.failure("Review cancelled. Your files stayed in place.", for:key)
                     return
                 }
@@ -148,7 +147,10 @@ final class CareController {
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
         if op == "cancelReview" {
-            if let process = jobs["inventory"] ?? jobs["combined"], process.isRunning { cancelledReview = true; process.terminate() }
+            if let review = body["review"] as? String, ["inventory", "combined"].contains(review),
+               let process = jobs[review], process.isRunning, cancelledReviews.insert(review).inserted {
+                process.terminate()
+            }
             return
         }
         let key: String

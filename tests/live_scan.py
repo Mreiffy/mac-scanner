@@ -76,7 +76,7 @@ def main():
         assert (samples/"archive.zip").is_file() and not selected_file.exists()
         assert not care.vault_list(state)
         # Use the packaged CLI, its TLS stack, the published rule feed, and real AV.
-        url = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/91e6a3e3f214a3098280f063c39d616ae0194e58/design-qa.md"
+        url = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/91e6a3e3f214a3098280f063c39d616ae0194e58/README.md"
         preflight = subprocess.run([str(resources/"mac-scanner-preflight"), "--keep", "--", url],
                                    env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
         checked = json.loads(preflight.stdout)
@@ -84,12 +84,21 @@ def main():
         kept = Path(checked["retained_path"])
         try:
             import hashlib
-            assert hashlib.sha256(kept.read_bytes()).hexdigest() == checked["sha256"] == "446ccaa886bbaa802bece3b3461ddd042547ef076d9724e9a9c3cebea8ff5d76"
+            assert hashlib.sha256(kept.read_bytes()).hexdigest() == checked["sha256"] == "4b271af21181073cf373264c710b164a33cae9065bb16bab6127a9fec2381d60"
             assert checked["rule_version"] >= 1 and checked["definitions"]["daily"]
         finally:
             kept.unlink()
             kept.parent.rmdir()
         print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
+        revision = os.environ.get("GITHUB_SHA") or subprocess.check_output(
+            ["git","rev-parse","HEAD"],cwd=Path(__file__).parent,text=True).strip()
+        folder_url = f"https://github.com/Mreiffy/mac-scanner/tree/{revision}/tests/fixtures/review-skill"
+        flagged = subprocess.run([str(resources/"mac-scanner-preflight"),"--skill","--keep","--",folder_url],
+                                 env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
+        decision = json.loads(flagged.stdout)
+        assert flagged.returncode == 1 and decision["verdict"] == "review_required", decision
+        assert "override-instructions" in decision["reasons"] and decision["files"] == 2 and "retained_path" not in decision
+        print("A harmless quoted pattern in a GitHub skill's helper document stopped installation.",flush=True)
         benchmark(root, state)
         check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")

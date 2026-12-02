@@ -70,8 +70,8 @@ function refreshActivity() {
   for (const [op, job] of careJobs) {
     const label = job.cancelling ? "Cancelling review" : job.label || jobLabels[op];
     entries.push([label, () => {
-      if (job.reportID) { returnToHistory = true; send("report", {id:job.reportID}); }
-      else goCare(job.tab);
+      if (job.reportID) { focusedJob = op; returnToHistory = true; send("report", {id:job.reportID}); }
+      else goCare(job.tab, op);
     }]);
   }
 
