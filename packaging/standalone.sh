@@ -64,8 +64,8 @@ find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -name clamd -o -na
 codesign "${sign[@]}" "$app/Contents/MacOS/CareHelper"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
-"$runtime/clamav/bin/clamd" --version
-"$runtime/clamav/bin/freshclam" --version
+"$runtime/clamav/bin/clamd" --config-file=/dev/null --version
+"$runtime/clamav/bin/freshclam" --config-file=/dev/null --version
 mkdir "$work/test-home"
 env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/scanner.py" health
 echo '{"op":"overview"}' | env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/care.py" | grep '"ok": true'
