@@ -182,7 +182,7 @@ function details(container, title, entries, total, reportID, reveal) {
     const status = reveal && visibleReport?.actions?.[index];
     if (reveal) {
       row.append(node("strong", item.path.split("/").pop()), node("p", dispositions[status] ||
-        (visibleReport.actionHistoryUnavailable ? "Action history unavailable" : "Needs review"), "finding-status"));
+        (visibleReport.actionHistoryUnavailable || !visibleReport.action_tracking ? "No recorded action" : "Needs review"), "finding-status"));
       const inApp = /\.app\//i.test(item.path);
       let advice = inApp ? "This match is inside an app. Review the whole app before removing it."
         : "Keep the file closed. Quarantine isolates it and lets you restore it later.";

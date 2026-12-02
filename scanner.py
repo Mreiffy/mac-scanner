@@ -328,7 +328,7 @@ def inspect_resource_fork(endpoint, target, directory_fd):
 
 def new_report(scope, roots):
     return {"id": str(uuid.uuid4()), "started": now(), "scope": scope, "roots": list(map(str, roots)),
-            "state": "running", "checked": 0, "detections": 0, "skipped": 0, "links": 0,
+            "state": "running", "action_tracking": True, "checked": 0, "detections": 0, "skipped": 0, "links": 0,
             "findings": [], "issues": [], "coverage": {}, "definitions": None, "message": ""}
 
 

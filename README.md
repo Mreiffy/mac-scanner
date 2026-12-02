@@ -6,7 +6,11 @@ A local malware scanner and maintenance app for macOS, with a native window, a b
 
 ## Install on your Mac
 
-You’ll need macOS 13 or later, Apple’s Command Line Tools, and Homebrew with a supported ClamAV formula. Both Apple silicon and Intel builds use the toolchain installed on that Mac. See [Homebrew’s installation guide](https://brew.sh/).
+The standalone app for macOS 14.8 or later includes ClamAV 1.5.5 and Python 3.13.18. Once a notarized disk image is published, open the image for your Mac’s architecture and drag **Mac Scanner** into Applications. **Mac Scanner → Check for Mac Scanner Updates…** checks the public release and offers the matching disk image. Quit the running app before replacing it. Your scan data stays in your Library. [Public releases](https://github.com/Mreiffy/mac-scanner/releases)
+
+### Build from source
+
+For the lightweight Homebrew edition, you’ll need macOS 13 or later, Apple’s Command Line Tools, and Homebrew with a supported ClamAV formula. Both Apple silicon and Intel builds use the toolchain installed on that Mac. See [Homebrew’s installation guide](https://brew.sh/).
 
 If the Command Line Tools are missing, run `xcode-select --install` and finish Apple’s installer. Then run these commands in Terminal.
 
@@ -24,7 +28,11 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 - **Full scan** checks accessible regular files across the startup System and Data volumes, including applications and user folders. It skips virtual filesystems, network and external mounts, and the scanner’s own data. macOS controls access to protected folders. A large startup disk can take hours.
 - **Files & folders** lets you open the native picker with **Choose files or folders…**. Hold Command to select multiple files, folders, or both. Review the selected paths, then choose **Scan selection**. You can include an external drive or select your home folder here.
 
-The progress view shows definition updates, engine startup, and file inspection as separate stages, with elapsed time, recent paths, and live counts. The animation respects the macOS Reduce Motion setting. You can cancel at any stage. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Retry after the reported cooldown expires. Engine upgrades come separately through `brew upgrade clamav`.
+In Finder, select files or folders and use **Services → Scan with Mac Scanner**, drop them onto the app icon, or drag them into the window. Review the selected paths, then choose **Scan selection**. The Finder service can be enabled in System Settings under Keyboard → Keyboard Shortcuts → Services.
+
+In **Mac care → Overview**, enable **Daily Quick Scan** to check the usual locations at 9 AM local time while signed in. macOS can request background-item approval. The overview shows the next scheduled time. A sleeping Mac can run the job after waking. Scheduled results use the same definition checks and history as manual scans.
+
+The progress view shows definition updates, engine startup, and file inspection as separate stages, with elapsed time, recent paths, and live counts. The animation respects the macOS Reduce Motion setting. You can cancel at any stage. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Choose **Retry automatically** on a timed cooldown and keep the result open. You can cancel the retry or leave the result. **Retry this scan** repeats a saved scope and its original selection. Standalone app updates include the engine. The Homebrew edition uses `brew upgrade clamav`.
 
 Open **Threat definitions** on the home screen to see the last successful update check, the newest installed daily database version, and its publication time from ClamAV’s database header. This view reads local information. It also identifies missing databases and the latest update failure, including the earliest retry time when FreshClam supplies one.
 
@@ -32,6 +40,8 @@ Results include signature names, paths, and **Scan coverage**. Expand a category
 
 ## Handle a detection
 
+- New actions record a finding’s disposition separately from its scan results. Reopen **Scan history** to see whether the file was quarantined, restored, deleted from quarantine, or sent to Trash. **Open Quarantine** leads back to the vault. **Select for rescan** prepares a restored file for inspection. Reports from earlier versions may predate action tracking.
+- **Review skipped folders** opens the permission-related coverage group and links to macOS privacy settings.
 - **Quarantine** moves an individual detected file into a private vault on the same volume and disables its permissions. The app records the original path, identity, permissions, and a SHA-256 checksum. If the file changed after the scan, the app asks for a rescan.
 - **Mac care → Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies the recorded checksums and requires the original destination to be unoccupied. New receipts cover both data and resource forks. If a prior restore was interrupted after moving the file, **Finish restore** verifies that same file before restoring permissions.
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
@@ -61,7 +71,7 @@ ClamAV inspects regular files, their nonempty macOS resource forks, and supporte
 
 This is an on-demand file scanner. Real-time interception, process-memory inspection, and automatic remediation are outside its scope. macOS privacy permissions determine which folders it can read. A result with zero detections describes the files ClamAV inspected during that scan.
 
-File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. App-update checks also contact Homebrew and its configured repositories. Photo comparisons run locally. No browser server or background system service is installed. The app stores definitions, the private quarantine, care reviews, and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. New reports keep full category counts, up to 250 detection details, and 25 example paths per coverage category. Each skipped item contributes once, under its primary reason. An inaccessible folder counts as one folder because its contents could not be listed. Older reports keep their original list of skipped items.
+File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. The Mac Scanner update menu checks GitHub. Homebrew cask update checks contact Homebrew and its configured repositories. Photo comparisons run locally. The daily Quick Scan uses a per-user macOS launch agent when enabled. The app stores definitions, the private quarantine, care reviews, and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. New reports keep full category counts, up to 250 detection details, and 25 example paths per coverage category. Each skipped item contributes once, under its primary reason. An inaccessible folder counts as one folder because its contents could not be listed. Older reports keep their original list of skipped items.
 
 ## Terminal use
 
@@ -85,7 +95,13 @@ python3 -m unittest discover -s tests -v
 ./build-mac.sh
 ```
 
-The Mac build also exercises the native WebKit bridge, Trash, and care worker on GitHub Actions. Run the optional **Live detection check** workflow for a fresh official update followed by EICAR detection, quarantine, restore, and removal on a macOS runner.
+The Mac build also exercises the native WebKit bridge, Trash, and care worker on GitHub Actions. The **Standalone detection and recovery** workflow runs on version tags and on request. It downloads fresh official definitions, checks harmless EICAR detections in file data, an archive, and a resource fork, then tests quarantine, restoration and deletion. On Intel and Apple silicon the workflow also records Quick Scan time and sampled peak memory of the worker and its subprocesses against 67 benign fixtures. The fixture benchmark uses a temporary home and startup directory with warm definitions. [Run summaries](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml)
+
+### Build a standalone release
+
+On each target architecture, `packaging/standalone.sh --local` builds an ad-hoc-signed app for local testing. The build verifies the download hashes for the upstream Python runtime and ClamAV package. The app uses its bundled workers and ClamAV certificate directory. Homebrew is optional for Mac care’s cask management.
+
+For distribution, set `DEVELOPER_ID_APPLICATION` to the Developer ID Application identity and `NOTARY_PROFILE` to a valid notarytool keychain profile. Run `packaging/standalone.sh --release` on each architecture. It tests the bundled engine, signs with the hardened runtime, and notarizes and staples the app and disk image. Publish the two DMGs under a matching `v<version>` tag with the corresponding upstream source archives and their licenses. The update menu recognizes the generated asset names. Publishing requires the maintainer’s signing identity and Apple notarization credentials.
 
 For a harmless end-to-end detection check, use the standard [EICAR antivirus test file](https://www.eicar.org/download-anti-malware-testfile/), select it in a custom scan, and confirm that the result names the test signature. The [ClamAV documentation](https://docs.clamav.net/) describes the detection engine and its limits.
 

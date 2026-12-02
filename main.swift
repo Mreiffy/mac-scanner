@@ -246,8 +246,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
                 error("The scan could not restart. Select the items again."); return
             }
-            if scope == "custom" { selected = roots.map { URL(fileURLWithPath:$0) } }
-            start(scope:scope)
+            start(scope:scope, paths:roots.map { URL(fileURLWithPath:$0) })
         case "definitionHealth": sendDefinitionHealth()
         case "care":
             guard worker == nil else { send(["event":"careError","message":"Wait for the scan to finish."]); return }
@@ -302,7 +301,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
-    private func start(scope: String) {
+    private func start(scope: String, paths: [URL]? = nil) {
         let task = Process()
         task.executableURL = WorkerRuntime.python
         #if SCANNER_UI_TEST
@@ -311,12 +310,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let script = "scanner.py"
         #endif
         task.arguments = ["-I", "-B", assets.appendingPathComponent(script).path, "--json", scope] +
-            (scope == "custom" ? ["--"] + selected.map { $0.path } : [])
+            (scope == "custom" ? ["--"] + (paths ?? selected).map { $0.path } : [])
         let out = Pipe()
         task.standardOutput = out
         task.standardError = FileHandle.standardError
         do { try task.run() }
-        catch { self.error("Could not start the scanner. Install Apple’s Command Line Tools and try again."); return }
+        catch { self.error("Could not start the scan worker. Reinstall the app or check the runtime used by your source build."); return }
         worker = task
         cancelRequested = false
         DispatchQueue.global(qos: .userInitiated).async {

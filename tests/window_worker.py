@@ -33,7 +33,7 @@ if __name__ == "__main__":
         stat = sample.stat()
         signature = [str(n) for n in (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_mode)]
         parent = sample.parent.stat()
-        report = dict(id="11111111-1111-4111-8111-111111111111",scope="custom",state="finished",checked=1,
+        report = dict(id="11111111-1111-4111-8111-111111111111",scope="custom",state="finished",action_tracking=True,checked=1,
                       skipped=0,detections=1,links=0,roots=[str(sample)],coverage={},issues=[],
                       findings=[dict(path=str(sample),reason="Eicar-Test-Signature",identity=signature,
                                      parent=[str(parent.st_dev),str(parent.st_ino)])],finished="2026-01-01T00:00:00Z")
