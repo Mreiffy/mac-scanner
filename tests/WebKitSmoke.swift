@@ -68,7 +68,11 @@ func verifyScannerWindow() {
             return false;
           }
           if (!window.cancelledScan) {
-            if (document.querySelector('[aria-current="step"]')?.dataset.phase !== 'scanning' ||
+            const loupe = getComputedStyle(document.querySelector('.loupe'));
+            const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (document.querySelector('.stages [aria-current="step"]')?.dataset.phase !== 'scanning' ||
+                document.querySelectorAll('.stages .complete').length !== 2 ||
+                loupe.display === 'none' || loupe.animationName !== (reduced ? 'none' : 'examine') ||
                 document.querySelector('#working').hidden || document.querySelector('#work-scope').textContent !== 'Full scan' ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
@@ -78,6 +82,7 @@ func verifyScannerWindow() {
           }
           if (!window.closedReport) {
             if (document.querySelector('#result-title').textContent !== 'Scan cancelled') return false;
+            if (document.querySelector('#outcome-mark').dataset.outcome === 'clear') return false;
             const group = document.querySelector('.coverage-group');
             if (!group?.textContent.includes('Changed during the scan · 1')) return false;
             group.querySelector('summary').click();

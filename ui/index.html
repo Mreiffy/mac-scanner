@@ -15,10 +15,10 @@
   <section class="home" id="home" aria-labelledby="home-title">
     <div class="copy">
       <h1 id="home-title">Scan your Mac</h1>
-      <div class="scope" role="group" aria-label="Scan scope">
-        <button data-scope="quick" aria-pressed="true">Quick scan</button>
-        <button data-scope="full" aria-pressed="false">Full scan</button>
-        <button data-scope="custom" aria-pressed="false">Selected items</button>
+      <div class="scope" id="scope" role="radiogroup" aria-label="Scan scope" data-selected="quick">
+        <label><input type="radio" name="scope" data-scope="quick" checked><span>Quick scan</span></label>
+        <label><input type="radio" name="scope" data-scope="full"><span>Full scan</span></label>
+        <label><input type="radio" name="scope" data-scope="custom"><span>Files &amp; folders</span></label>
       </div>
       <p id="description">Recommended for routine checks. Scan Downloads and common startup locations.</p>
       <details id="selection-details" hidden><summary id="selection-count"></summary><ul id="selected-paths"></ul></details>
@@ -37,18 +37,22 @@
         <h1 id="work-title" tabindex="-1">Starting scan</h1>
         <p class="intro" id="work-message"></p>
       </div>
-      <div class="work-art" aria-hidden="true"><img src="folder.webp" alt=""><span class="scan-line"></span></div>
+      <div class="work-art" aria-hidden="true">
+        <img src="folder.webp" alt="">
+        <span class="update-seal"><img src="refresh.svg" alt=""></span>
+        <span class="loupe"><span class="lens"><img src="folder.webp" alt=""></span></span>
+      </div>
     </div>
     <ol class="stages" aria-label="Scan stages">
-      <li data-phase="updating">Definitions</li><li data-phase="loading">Engine setup</li><li data-phase="scanning">File inspection</li>
+      <li data-phase="updating">Check definitions</li><li data-phase="loading">Prepare engine</li><li data-phase="scanning">Inspect files</li>
     </ol>
     <div id="counts" class="metrics"></div>
-    <p class="path" id="current-path" dir="auto"></p>
+    <div id="recent-item" hidden><span>Latest item</span><p class="path" id="current-path" dir="auto"></p></div>
     <button class="secondary" id="cancel">Cancel scan</button>
   </section>
   <section id="results" class="reading" hidden aria-labelledby="result-title">
     <button class="back" id="back-results">Back to scan</button>
-    <h1 id="result-title" tabindex="-1"></h1>
+    <div class="result-heading"><span id="outcome-mark" aria-hidden="true"></span><h1 id="result-title" tabindex="-1"></h1></div>
     <p id="result-summary" class="intro"></p>
     <div class="metrics" id="result-counts"></div>
     <div id="details"></div>

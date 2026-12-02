@@ -4,7 +4,7 @@ const scopes = {
   quick: ["Quick scan", "Recommended for routine checks. Scan Downloads and common startup locations."],
   full: ["Full scan", "Check accessible files on your Mac’s startup disk. Large disks can take hours. Connected drives are excluded."],
   home: ["Home folder", "Check the files in your home folder, including documents, downloads, and apps."],
-  custom: ["Selected items", "Choose one or more files or folders, including items on connected drives."]
+  custom: ["Files & folders", "Choose files, folders, or a connected drive to scan."]
 };
 const phases = {
   starting: ["Starting scan", "Opening the local scan worker."],
@@ -42,21 +42,25 @@ function showScreen(id) {
 }
 function chooseScope(value) {
   scope = value;
-  document.querySelectorAll("[data-scope]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scope === scope)));
+  el("scope").dataset.selected = value;
+  document.querySelectorAll("[data-scope]").forEach(input => { input.checked = input.dataset.scope === value; });
   const chosen = scope === "custom" && selection.length > 0;
   el("description").textContent = chosen ? "Review your selection, then start the scan." : scopes[scope][1];
   el("selection-details").hidden = !chosen;
   el("choose").hidden = !chosen;
-  el("start").textContent = scope === "custom" ? (chosen ? "Scan selection" : "Choose items…") : "Start " + scopes[scope][0].toLowerCase();
+  el("start").textContent = scope === "custom" ? (chosen ? "Scan selection" : "Choose files or folders…") : "Start " + scopes[scope][0].toLowerCase();
 }
 function showPhase(phase, scanScope) {
-  if (el("working").hidden) {
+  const entering = el("working").hidden;
+  if (entering) {
     active = true;
     returnToHistory = false;
     el("cancel").disabled = false;
     el("cancel").textContent = "Cancel scan";
     el("counts").replaceChildren();
     el("current-path").textContent = "";
+    el("recent-item").hidden = true;
+    delete el("working").dataset.cancelling;
     showScreen("working");
     const start = performance.now();
     const tick = () => {
@@ -66,14 +70,16 @@ function showPhase(phase, scanScope) {
     };
     tick();
     elapsedTimer = window.setInterval(tick, 1000);
-    el("work-title").focus();
   }
+  if (el("working").dataset.cancelling) return;
+  el("working").dataset.phase = phase;
   if (scanScope) el("work-scope").textContent = scopes[scanScope][0];
   const [title, message] = phases[phase];
   el("work-title").textContent = title;
+  if (entering) el("work-title").focus();
   el("announce").textContent = title;
   el("work-message").textContent = message;
-  const steps = [...document.querySelectorAll("[data-phase]")];
+  const steps = [...document.querySelectorAll(".stages [data-phase]")];
   const current = steps.findIndex(step => step.dataset.phase === phase);
   steps.forEach((step, index) => {
     step.classList.toggle("complete", index < current);
@@ -103,7 +109,7 @@ function renderHealth(health) {
   }
   const checked = health.success?.checked;
   el("health-status").textContent = health.failure ? "Last update failed" : checked
-    ? "Last verified " + stamp(checked) : "No successful check recorded";
+    ? "Last verified " + stamp(checked) : "Checked before your first scan";
   const facts = node("dl", "");
   for (const [label, value] of [
     ["Last verified", checked ? stamp(checked) : "No successful check recorded"],
@@ -136,8 +142,20 @@ function setHistory(list) {
   el("show-history").hidden = !recent || el("home").hidden;
 }
 function stats(container, r) {
-  container.replaceChildren(...[["checked","file checked","files checked"],["detections","detection","detections"],["skipped","skipped item","skipped items"]]
-    .map(([key, one, many]) => node("span", (r[key] || 0).toLocaleString() + " " + (r[key] === 1 ? one : many))));
+  for (const [key, one, many] of [["checked","file checked","files checked"],["detections","detection","detections"],["skipped","skipped item","skipped items"]]) {
+    let metric = container.querySelector('[data-metric="' + key + '"]');
+    if (!metric) {
+      metric = node("div", "", "metric");
+      metric.dataset.metric = key;
+      metric.append(node("strong", ""), document.createTextNode(" "), node("span", ""));
+      container.append(metric);
+    }
+    const count = r[key] || 0;
+    const value = count.toLocaleString(), label = count === 1 ? one : many;
+    if (metric.firstChild.textContent !== value) metric.firstChild.textContent = value;
+    if (metric.lastChild.textContent !== label) metric.lastChild.textContent = label;
+    metric.classList.toggle("attention", count > 0 && key !== "checked");
+  }
 }
 function showHistory() {
   showScreen("history");
@@ -182,7 +200,7 @@ const coverageGroups = {
   encrypted: ["Encrypted content", "ClamAV could not inspect the protected contents. If you already have a trusted decrypted copy, choose that copy for a new scan."],
   cloud: ["Cloud-only content", "Download the item from its provider, then retry.", true],
   changed: ["Changed during the scan", "Retry when the item has finished changing. Choose its new location if it has moved.", true],
-  missing: ["Missing items", "Choose the item’s current location in Selected items."],
+  missing: ["Missing items", "Choose the item’s current location in Files & folders."],
   oversized: ["Files over the size limit", "These items exceed the scanner’s 400 MiB limit."],
   engine_limit: ["Inspection limits reached", "Size, expansion, time, or nesting limits prevented complete inspection."],
   special: ["Special files", "Sockets, devices, and other special files are outside file-scan coverage."],
@@ -224,6 +242,9 @@ function showResult(r) {
   showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
   el("result-title").textContent = headline(r);
+  const outcome = r.detections ? "detected" : r.state === "failed" || r.skipped ? "partial" : r.state === "finished" && r.checked ? "clear" : "neutral";
+  el("outcome-mark").dataset.outcome = outcome;
+  el("outcome-mark").textContent = {detected: "!", partial: "!", neutral: "–", clear: ""}[outcome];
   el("result-summary").textContent = r.message || (r.detections
     ? "Review the matches below. Leave flagged items closed while you investigate."
     : r.skipped ? "Review the items ClamAV could not fully inspect." : r.checked
@@ -269,15 +290,16 @@ window.receiveScanner = function(event) {
     case "progress":
       stats(el("counts"), event);
       el("current-path").textContent = event.path;
+      el("recent-item").hidden = !event.path;
       break;
     case "result": showResult(event.report); break;
     case "error":
-      if (active) { window.clearInterval(elapsedTimer); active = false; showScreen("home"); }
+      if (active) { window.clearInterval(elapsedTimer); active = false; showScreen("home"); el("start").focus(); }
       error(event.message);
       break;
   }
 };
-document.querySelectorAll("[data-scope]").forEach(b => b.onclick = () => chooseScope(b.dataset.scope));
+document.querySelectorAll("[data-scope]").forEach(input => input.onchange = () => chooseScope(input.dataset.scope));
 el("choose").onclick = () => send("choose");
 el("definition-health").ontoggle = () => {
   if (el("definition-health").open && window.webkit?.messageHandlers?.scanner) send("definitionHealth");
@@ -288,7 +310,14 @@ el("start").onclick = () => {
   if (send("start", {scope})) showPhase("starting", scope);
 };
 el("cancel").onclick = () => {
-  if (send("cancel")) { el("cancel").disabled = true; el("cancel").textContent = "Cancelling…"; }
+  if (send("cancel")) {
+    el("working").dataset.cancelling = "true";
+    el("cancel").disabled = true;
+    el("cancel").textContent = "Cancelling…";
+    el("work-title").textContent = "Cancelling scan";
+    el("work-message").textContent = "Waiting for the scan worker to stop.";
+    el("announce").textContent = "Cancelling scan";
+  }
 };
 el("show-history").onclick = showHistory;
 el("back-results").onclick = () => {

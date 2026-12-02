@@ -179,7 +179,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard worker == nil, !care.busy, let id = body["id"] as? String, let i = body["index"] as? Int,
                   let issues = report(id)?["issues"] as? [[String: Any]], issues.indices.contains(i),
                   let path = issues[i]["path"] as? String, path.hasPrefix("/") else {
-                error("The saved item is unavailable. Choose its current location in Selected items.")
+                error("The saved item is unavailable. Choose its current location in Files & folders.")
                 return
             }
             selected = [URL(fileURLWithPath: path)]

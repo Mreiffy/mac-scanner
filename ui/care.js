@@ -80,11 +80,14 @@ function links(box, destinations) {
 }
 function renderCare() {
   const nav=el("care-nav"),box=el("care-content");
-  nav.replaceChildren(); box.replaceChildren();
-  for(const [tab,label] of Object.entries(careTabs)) {
-    const b=control(label,()=>{careTab=tab;renderCare();if(tab==="performance")requestCare("performance",{},"Measuring current activity…");},"tab");
-    b.setAttribute("aria-pressed",String(tab===careTab));nav.append(b);
+  box.replaceChildren();
+  if (!nav.childElementCount) {
+    for (const [tab,label] of Object.entries(careTabs)) {
+      const b=control(label,()=>{careTab=tab;renderCare();if(tab==="performance")requestCare("performance",{},"Measuring current activity…");},"tab");
+      b.dataset.tab=tab;nav.append(b);
+    }
   }
+  for (const b of nav.children) b.setAttribute("aria-pressed",String(b.dataset.tab===careTab));
   if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),

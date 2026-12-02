@@ -22,13 +22,13 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 - **Quick scan** is recommended for routine checks. It checks Downloads and common user and system launch-agent and launch-daemon folders.
 - **Full scan** checks accessible regular files across the startup System and Data volumes, including applications and user folders. It skips virtual filesystems, network and external mounts, and the scanner’s own data. macOS controls access to protected folders. A large startup disk can take hours.
-- **Selected items** opens a native picker. Hold Command to select multiple files, folders, or both. Review the selected paths, then choose **Scan selection**. You can include an external drive or select your home folder here.
+- **Files & folders** lets you open the native picker with **Choose files or folders…**. Hold Command to select multiple files, folders, or both. Review the selected paths, then choose **Scan selection**. You can include an external drive or select your home folder here.
 
 The progress view shows definition updates, engine startup, and file inspection as separate stages, with elapsed time, recent paths, and live counts. The animation respects the macOS Reduce Motion setting. You can cancel at any stage. The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Retry after the reported cooldown expires. Engine upgrades come separately through `brew upgrade clamav`.
 
 Open **Threat definitions** on the home screen to see the last successful update check, the newest installed daily database version, and its publication time from ClamAV’s database header. This view reads local information. It also identifies missing databases and the latest update failure, including the earliest retry time when FreshClam supplies one.
 
-Results include signature names, paths, and **Scan coverage**. Expand a category to see why items were skipped and what you can do. **Select for rescan** puts a saved path in Selected items for review. Starting the new scan checks definitions again. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation.
+Results include signature names, paths, and **Scan coverage**. Expand a category to see why items were skipped and what you can do. **Select for rescan** puts a saved path in Files & folders for review. Starting the new scan checks definitions again. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation.
 
 ## Handle a detection
 
