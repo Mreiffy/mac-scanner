@@ -1,0 +1,14 @@
+name: Live detection check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install ClamAV
+        run: brew install clamav
+      - name: Verify fresh official definitions and EICAR detection
+        run: /usr/bin/python3 tests/live_scan.py

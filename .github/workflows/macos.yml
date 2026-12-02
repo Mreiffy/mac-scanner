@@ -12,3 +12,5 @@ jobs:
         run: /usr/bin/python3 -m unittest discover -s tests -v
       - name: Build and verify the native app
         run: ./build-mac.sh
+      - name: Exercise the native window and bridge
+        run: ./tests/check-window.sh

@@ -191,4 +191,7 @@ let app = NSApplication.shared
 let delegate = ScannerApp()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+#if SCANNER_UI_TEST
+verifyScannerWindow()
+#endif
 app.run()
