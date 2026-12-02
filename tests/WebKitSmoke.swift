@@ -13,7 +13,18 @@ func verifyScannerWindow() {
             fputs("The native interface did not complete its bridge check.\n", stderr)
             exit(1)
         }
-        guard !testing, let web = NSApp.windows.compactMap({ $0.contentView as? WKWebView }).first else { return }
+        let views = NSApp.windows.compactMap(\.contentView).flatMap(\.subviews)
+        guard !testing, let web = views.compactMap({ $0 as? WKWebView }).first,
+              let content = web.superview else { return }
+        content.layoutSubtreeIfNeeded()
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let label = content.subviews.compactMap({ $0 as? NSTextField }).first,
+              label.stringValue == "Version " + version, !label.isHidden, label.frame.height > 0,
+              content.bounds.contains(label.frame), content.bounds.maxX - label.frame.maxX <= 24,
+              label.frame.minY - content.bounds.minY <= 16, label.frame.maxY <= web.frame.minY else {
+            fputs("The bundle version is missing or outside the bottom-right corner.\n", stderr)
+            exit(1)
+        }
         if let sheet = web.window?.attachedSheet {
             if let panel = sheet as? NSOpenPanel {
                 guard panel.canChooseFiles, panel.canChooseDirectories, panel.allowsMultipleSelection else {
@@ -22,6 +33,7 @@ func verifyScannerWindow() {
                 }
                 checkedPicker = true
                 panel.cancel(nil)
+                web.window?.setContentSize(NSSize(width: 680, height: 460))
                 return
             }
             func cancelButton(_ root: NSView) -> NSButton? {

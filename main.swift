@@ -44,7 +44,27 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         window.minSize = NSSize(width: 610, height: 450)
         window.setFrameAutosaveName("MacFileScanner")
         window.delegate = self
-        window.contentView = web
+        let content = NSView()
+        window.contentView = content
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor(srgbRed: 252/255, green: 250/255, blue: 246/255, alpha: 1).cgColor
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let label = NSTextField(labelWithString: version.map { "Version " + $0 } ?? "Version unavailable")
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.appearance = NSAppearance(named: .aqua)
+        label.textColor = .secondaryLabelColor
+        for view in [web as NSView, label] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: content.topAnchor),
+            web.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: label.topAnchor, constant: -2),
+            label.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            label.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8)
+        ])
         window.center()
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
         window.makeKeyAndOrderFront(nil)
