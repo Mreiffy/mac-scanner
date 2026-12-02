@@ -478,6 +478,11 @@ def quarantine(item, state):
                         no_replace(vault, "payload.disabled", source, p.name)
                     except (OSError, ValueError):
                         raise ValueError("Quarantine was interrupted. The saved copy remains in the private vault. Review it in Quarantine.") from None
+                    if stat.S_IMODE(os.fstat(fd).st_mode) != stat.S_IMODE(s.st_mode):
+                        try:
+                            os.fchmod(fd, receipt["mode"])
+                        except OSError:
+                            raise ValueError("The file returned to its original location, but its permissions could not be restored.") from None
                 (container / "receipt.json").unlink()
                 container.rmdir()
                 raise

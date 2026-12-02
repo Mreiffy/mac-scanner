@@ -31,7 +31,7 @@ Results include signature names, file paths, and skipped items. **Show in Finder
 ## Handle a detection
 
 - **Quarantine** moves an individual detected file into a private vault on the same volume and disables its permissions. The app records the original path, identity, permissions, and a SHA-256 checksum. If the file changed after the scan, the app asks for a rescan.
-- **Mac care → Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies its contents and requires the original destination to be unoccupied.
+- **Mac care → Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies the recorded checksums and requires the original destination to be unoccupied. New receipts cover both data and resource forks. If a prior restore was interrupted after moving the file, **Finish restore** verifies that same file before restoring permissions.
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
 - For older reports that lack file identity information, run a fresh scan before removal. Cross-volume quarantine and multiply linked files require separate review.
 
@@ -42,7 +42,7 @@ Open **Mac care** in the scan window. **Review my Mac** inventories cleanup and 
 | Tool | What you can do |
 | --- | --- |
 | Cleanup | Review regular files in your user caches and logs that are over 30 days old. Select individual items or review a batch of exact paths before moving them to Trash. |
-| Storage | See the bytes represented by reviewed files in each folder. Review files at least 100 MiB, files at least 1 MiB last modified over 180 days ago, SHA-256 duplicates, and visually similar pictures. A duplicate removal rechecks both files. Similar-photo matches open in Finder for comparison. |
+| Storage | See the bytes represented by reviewed files in each folder. Review files at least 100 MiB, files at least 1 MiB last modified over 180 days ago, SHA-256 duplicates, and visually similar pictures. A duplicate removal rechecks both files. Files with a macOS resource fork require individual review and are excluded from duplicate cleanup. Similar-photo matches open in Finder for comparison. |
 | Cloud storage | Find large files under iCloud Drive and local cloud-provider folders. For a fully uploaded, conflict-free iCloud file, remove its local download while keeping its cloud copy. Other providers use their own Finder controls. |
 | Apps | Move eligible app bundles from Applications or your user Applications folder to Trash. Review exact bundle-ID matches for caches, logs, preferences, saved state, and application support separately after uninstall. This data can include user content. |
 | Updates | Check and upgrade eligible Homebrew casks individually. Open Apple’s own App Store and Software Update screens for their updates. |
@@ -55,7 +55,7 @@ To uninstall the scanner, choose **Mac care → Overview → Uninstall Mac File 
 
 ## Coverage and privacy
 
-ClamAV inspects the contents of supported archives and document formats. Detections represent signature or heuristic matches. Encrypted content flagged by ClamAV, reported unpacking limits, unreadable items, and oversized files appear under skipped items. The scanner excludes symlinks, special files, and its own working directories. It limits individual files to 400 MiB and archive expansion to 1000 MiB per input. File-format support and internal engine limits also affect coverage.
+ClamAV inspects regular files, their nonempty macOS resource forks, and supported archive and document formats. Detections represent signature or heuristic matches. Encrypted content flagged by ClamAV, reported unpacking limits, unreadable items, and oversized files appear under skipped items. The scanner excludes symlinks, special files, and its own working directories. It limits individual files to 400 MiB and archive expansion to 1000 MiB per input. File-format support and internal engine limits also affect coverage.
 
 This is an on-demand file scanner. Real-time interception, process-memory inspection, and automatic remediation are outside its scope. macOS privacy permissions determine which folders it can read. A result with zero detections describes the files ClamAV inspected during that scan.
 
@@ -72,7 +72,7 @@ The command-line entry point uses the same update and detection pipeline.
 /usr/bin/python3 scanner.py --json custom -- "$HOME/Downloads"
 ```
 
-Exit status 0 means the scan finished with no detections or reported skipped items. Status 1 means a completed scan found detections. Status 2 means a partial, failed, or cancelled scan. A partial scan can also contain detections. Intentional symlink exclusions have a separate counter.
+Exit status 0 means the scan finished with no detections or reported skipped items. Status 1 means a completed scan found detections. Status 2 means a partial, failed, or cancelled scan, or a result that could not be saved to history. Findings remain visible if the history write fails. A partial scan can also contain detections. Intentional symlink exclusions have a separate counter.
 
 ## Verify
 

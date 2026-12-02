@@ -4,6 +4,7 @@ import argparse
 import array
 import contextlib
 import datetime
+import errno
 import fcntl
 import json
 import os
@@ -147,6 +148,27 @@ def inspect_file(endpoint, fd):
     return "skipped", verdict
 
 
+def inspect_resource_fork(endpoint, target, directory_fd):
+    if sys.platform != "darwin":
+        return None
+    try:
+        fd = os.open(Path(target)/"..namedfork/rsrc", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+                     dir_fd=directory_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENOTSUP):
+            return None
+        return "skipped", exc.strerror
+    try:
+        size = os.fstat(fd).st_size
+        if not size:
+            return None
+        if size > FILE_LIMIT:
+            return "skipped", "Larger than the 400 MiB file limit"
+        return inspect_file(endpoint, fd)
+    finally:
+        os.close(fd)
+
+
 def new_report(scope, roots):
     return {"id": str(uuid.uuid4()), "started": now(), "scope": scope, "roots": list(map(str, roots)),
             "state": "running", "checked": 0, "detections": 0, "skipped": 0, "links": 0,
@@ -157,7 +179,11 @@ def scan_paths(endpoint, roots, report, emit, excluded):
     selected = set(roots)
     visited = set()
     excluded_paths = {p.resolve() for p in excluded}
-    excluded_dirs = {(s.st_dev, s.st_ino) for p in excluded if p.is_dir() for s in (p.stat(),)}
+    excluded_dirs = set()
+    for directory in excluded_paths:
+        if directory.is_dir():
+            metadata = directory.stat()
+            excluded_dirs.add((metadata.st_dev, metadata.st_ino))
     last_progress = 0
 
     def issue(path, reason):
@@ -192,6 +218,14 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                 return
             # Transport errors abort the run. One dead engine cannot produce a clean report.
             verdict, name = inspect_file(endpoint, fd)
+            coverage = [name] if verdict == "skipped" else []
+            fork = inspect_resource_fork(endpoint, target, directory_fd)
+            if fork and fork[0] == "detected":
+                match = fork[1] + " (resource fork)"
+                name = name + ", " + match if verdict == "detected" else match
+                verdict = "detected"
+            elif fork and fork[0] == "skipped":
+                coverage.append("Resource fork: " + fork[1])
             after = os.fstat(fd)
         finally:
             os.close(fd)
@@ -201,9 +235,11 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             stable = timestamps_match and os.path.samestat(after, path.lstat())
         except OSError:
             stable = False
-        if verdict == "skipped":
-            issue(path, name)
-        elif stable or verdict == "detected":
+        if not stable:
+            coverage.append("File changed or moved during inspection. Rescan its current location.")
+        if coverage:
+            issue(path, " · ".join(coverage))
+        if not coverage or verdict == "detected":
             report["checked"] += 1
         if verdict == "detected":
             report["detections"] += 1
@@ -218,8 +254,6 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                     except OSError:
                         pass
                 report["findings"].append(finding)
-        if not stable and verdict != "skipped":
-            issue(path, "File changed or moved during inspection. Rescan its current location.")
         if time.monotonic() - last_progress >= 0.2:
             emit({"event": "progress", "path": str(path), "checked": report["checked"],
                   "detections": report["detections"], "skipped": report["skipped"]})
