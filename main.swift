@@ -5,6 +5,14 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var window: NSWindow!
     private var web: WKWebView!
     private lazy var care = CareController(window: window, send: { [weak self] event in self?.send(event) })
+    private struct ScanRequest {
+        let id = UUID().uuidString
+        let scope: String
+        let paths: [String]
+        let fromReview: Bool
+    }
+    private var scanQueue: [ScanRequest] = []
+    private var currentScanID = ""
     private var worker: Process? // Non-nil only during a scan.
     private var session: (process: Process, input: FileHandle)?
     private let workerInput = DispatchQueue(label:"MacScanner.workerInput")
@@ -58,7 +66,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.allowsLinkPreview = false
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        _ = care  // Capture the launched bundle before presenting any removal actions.
+        care.didFinish = { [weak self] in self?.finishQuitIfIdle() }
         window.title = "Mac Scanner"
         window.minSize = NSSize(width: 610, height: 450)
         window.setFrameAutosaveName("MacFileScanner")
@@ -137,8 +145,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     @discardableResult
     private func acceptSelection(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }) else { return false }
-        if ready && (worker != nil || care.blocksScan || window.attachedSheet != nil) {
-            send(["event":"careNotice","message":"Finish the current operation, then select the Finder items again."])
+        if ready && (care.removingSelf || awaitingQuit) {
+            send(["event":"careNotice","message":"Mac Scanner is closing. Reopen it to select Finder items."])
             return false
         }
         selected = ready ? urls : selected + urls
@@ -246,6 +254,11 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard message.frameInfo.isMainFrame, message.webView === web,
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule"].contains(action) {
+            if action == "care" { send(["event":"careError", "op":body["op"] ?? "", "requestID":body["requestID"] ?? "", "message":"Mac Scanner is closing."]) }
+            else { error("Mac Scanner is closing.") }
+            return
+        }
         switch action {
         case "ready":
             ready = true
@@ -261,18 +274,17 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             } catch { self.error(error.localizedDescription) }
             send(DailyScan.status())
         case "retryReport":
-            guard worker == nil, !care.blocksScan, let id = body["id"] as? String, let saved = report(id),
+            guard let id = body["id"] as? String, let saved = report(id),
                   saved["definition_failure"] is [String:Any], let scope = saved["scope"] as? String,
                   ["quick","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
-                scanError("The scan could not restart. Select the items again."); return
+                error("The scan could not restart. Select the items again."); return
             }
-            start(scope:scope, paths:roots.map { URL(fileURLWithPath:$0) })
+            enqueueScan(scope:scope, paths:roots)
         case "definitionHealth": sendDefinitionHealth()
         case "care":
-            care.handle(body, scanning:worker != nil) { self.start(scope:"quick") }
+            care.handle(body, scanning:worker != nil || !scanQueue.isEmpty) { self.enqueueScan(scope:"quick", fromReview:true) }
         case "choose":
-            guard worker == nil else { return }
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = true
@@ -287,22 +299,26 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
             }
         case "start":
-            guard worker == nil else { return }
-            guard !care.blocksScan else { scanError("Wait for the current Mac care operation to finish."); return }
             guard let scope = body["scope"] as? String, ["quick", "full", "home", "custom"].contains(scope) else {
-                scanError("Choose a scan mode and try again.")
+                error("Choose a scan mode and try again.")
                 return
             }
-            guard scope != "custom" || !selected.isEmpty else { scanError("Choose at least one item."); return }
-            start(scope: scope)
+            guard scope != "custom" || !selected.isEmpty else { error("Choose at least one item."); return }
+            enqueueScan(scope:scope, paths:scope == "custom" ? selected.map { $0.path } : [])
+        case "removeQueued":
+            if let id = body["id"] as? String {
+                scanQueue.removeAll { $0.id == id }
+                sendQueue()
+            }
         case "cancel":
+            guard body["id"] as? String == currentScanID else { return }
             cancelRequested = true
             if worker?.isRunning == true { worker?.terminate() }
         case "report":
             if let id = body["id"] as? String, let r = report(id) { send(["event": "savedReport", "report": r]) }
             else { error("This report is no longer available.") }
         case "selectIssue", "selectFinding":
-            guard worker == nil, !care.blocksScan, let id = body["id"] as? String, let i = body["index"] as? Int,
+            guard let id = body["id"] as? String, let i = body["index"] as? Int,
                   let issues = report(id)?[action == "selectIssue" ? "issues" : "findings"] as? [[String: Any]], issues.indices.contains(i),
                   let path = issues[i]["path"] as? String, path.hasPrefix("/") else {
                 error("The saved item is unavailable. Choose its current location in Files & folders.")
@@ -368,7 +384,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             if cancelled || self.cancelRequested || self.retireAfterScan || self.awaitingQuit { self.closeSession() }
                             self.sendHistory()
                             self.sendDefinitionHealth()
-                            if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate:true) }
+                            self.advanceQueue()
                         }
                     }
                 }
@@ -379,17 +395,47 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 if self.worker === task {
                     self.worker = nil
                     self.scanError(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before saving a result. Start the scan again.")
-                    if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate:true) }
+                    self.advanceQueue()
                 }
             }
         }
         return (task, input.fileHandleForWriting)
     }
 
-    private func start(scope: String, paths: [URL]? = nil) {
+    private func sendQueue() {
+        send(["event":"scanQueue", "items":scanQueue.map {
+            ["id":$0.id, "scope":$0.scope, "first":$0.paths.first ?? "", "count":$0.paths.count] as [String:Any]
+        }])
+    }
+
+    private func enqueueScan(scope: String, paths: [String] = [], fromReview: Bool = false) {
+        let request = ScanRequest(scope:scope, paths:paths, fromReview:fromReview)
+        if worker != nil || !scanQueue.isEmpty {
+            scanQueue.append(request)
+            sendQueue()
+        } else { launch(request, queued:false) }
+    }
+
+    private func advanceQueue() {
+        guard worker == nil else { return }
+        if scanQueue.isEmpty { finishQuitIfIdle(); return }
+        let next = scanQueue.removeFirst()
+        sendQueue()
+        launch(next, queued:true)
+    }
+
+    private func finishQuitIfIdle() {
+        if awaitingQuit && !care.busy && worker == nil && scanQueue.isEmpty {
+            closeSession()
+            NSApp.reply(toApplicationShouldTerminate:true)
+        }
+    }
+
+    private func launch(_ scan: ScanRequest, queued: Bool) {
+        currentScanID = scan.id
+        send(["event":"scanStarted", "id":scan.id, "scope":scan.scope, "queued":queued, "fromReview":scan.fromReview])
         do {
-            let selection = scope == "custom" ? (paths ?? selected).map { $0.path } : []
-            var request = try JSONSerialization.data(withJSONObject:["scope":scope, "paths":selection])
+            var request = try JSONSerialization.data(withJSONObject:["scope":scan.scope, "paths":scan.paths])
             request.append(10)
             if session?.process.isRunning != true {
                 closeSession()
@@ -408,7 +454,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     }
                 }
             }
-        } catch { self.scanError("Could not start the scan worker. Check the app installation and try again.") }
+        } catch {
+            scanError("Could not start the scan worker. Check the app installation and try again.")
+            DispatchQueue.main.async { self.advanceQueue() }
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -417,21 +466,21 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if care.busy {
-            send(["event":"careNotice", "message":"Wait for the current operation to finish before quitting."])
-            return .terminateCancel
-        }
-        guard let task = worker, task.isRunning else { closeSession(); return .terminateNow }
         if awaitingQuit { return .terminateLater }
+        guard care.busy || worker != nil || !scanQueue.isEmpty else { closeSession(); return .terminateNow }
+        let drain = care.busy || !scanQueue.isEmpty
         let alert = NSAlert()
-        alert.messageText = "Cancel this scan and quit?"
-        alert.informativeText = "Your files will stay in place."
-        alert.addButton(withTitle: "Keep scanning")
-        alert.addButton(withTitle: "Cancel scan and quit")
+        alert.messageText = drain ? "Quit after your tasks finish?" : "Cancel this scan and quit?"
+        alert.informativeText = drain ? "Mac Scanner will finish the current tasks and queued scans before closing." : "Your files will stay in place."
+        alert.addButton(withTitle: "Keep working")
+        alert.addButton(withTitle: drain ? "Finish tasks and quit" : "Cancel scan and quit")
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        if !care.busy && worker == nil && scanQueue.isEmpty { closeSession(); return .terminateNow }
         awaitingQuit = true
-        cancelRequested = true
-        task.terminate()
+        if !drain, let process = worker, process.isRunning {
+            cancelRequested = true
+            process.terminate()
+        }
         return .terminateLater
     }
 }

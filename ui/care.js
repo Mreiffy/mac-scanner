@@ -1,9 +1,10 @@
 "use strict";
 const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine"};
-let combinedScanPending = false, latestUpdateIssue = "";
-let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null, careBusy = false;
+let latestUpdateIssue = "";
+const recentActions = [];
+let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null;
 let careLoaded = false;
-let schedule = {}, careTimer, actionStatus = "", actionStarted = 0;
+let schedule = {}, careTimer;
 const careJobs = new Map();
 const jobIssues = new Map();
 const revisions = {review:0, updates:0, vault:0};
@@ -44,14 +45,18 @@ function reviewJob() {
   return careJobs.get("inventory") || careJobs.get("combined");
 }
 function conflict(op) {
-  if (careBusy) return "Finish the current action first.";
-  if (op === "uninstallSelf" && (active || careJobs.size)) return "Finish running tasks before uninstalling Mac Scanner.";
+  if (op === "uninstallSelf" && (active || scanQueue.length || careJobs.size)) return "Finish running tasks before uninstalling Mac Scanner.";
   if (careJobs.has(op)) return "This check is already running.";
-  if (["inventory","combined","file","upgrade"].includes(op) && reviewJob()) return "Wait for the file review to finish.";
-  if (["file","upgrade","combined","scan"].includes(op) && active) return "Wait for the current scan to finish.";
-  if (op === "scan" && (careJobs.has("combined") || combinedScanPending)) return "Mac care has a quick scan scheduled.";
-  if (op === "upgrade" && careJobs.has("updates")) return "Wait for Homebrew to finish checking updates.";
+  if (op === "scan" && scanSubmitting) return "Adding scan…";
   return "";
+}
+function refKey(ref) { return [ref.source,ref.id,ref.index].join("/"); }
+function reserved(key) {
+  return key && [...careJobs.values()].some(job => job.refs?.includes(key));
+}
+function owner() {
+  if (!el("results").hidden && visibleReport) return visibleReport.id;
+  return el("care").hidden ? "" : careTab;
 }
 function operationButton(label, op, run, cls) {
   const b = control(label, run, cls);
@@ -60,77 +65,72 @@ function operationButton(label, op, run, cls) {
 }
 function refreshControls() {
   for (const b of document.querySelectorAll("[data-operation], .scan-selection, #start")) {
-    const reason = conflict(b.dataset.operation || "scan");
+    const reason = reserved(b.dataset.ref) ? "An action on this item is already pending." :
+      conflict(b.dataset.operation || (b.id === "start" ? "scan" : ""));
+
     b.disabled = Boolean(reason);
     b.title = reason;
   }
-  for (const b of document.querySelectorAll("[data-destination], #back-care, #back-results, #back-history")) b.disabled = careBusy;
+  chooseScope(scope);
   refreshActivity();
 }
 function paintFeedback() {
   const inCare = !el("care").hidden;
-  const job = inCare && (reviewTabs.includes(careTab) && reviewJob() ||
-    (careTab === "apps" && careJobs.get("updates")) ||
-    (careTab === "performance" && careJobs.get("performance")) || careJobs.get("overview"));
-  const issue = inCare && (jobIssues.get(careTab) || "");
-  const busy = Boolean(careBusy || job);
-  const message = careBusy ? actionStatus : job?.message || issue || actionStatus;
+  const location = owner();
+  const job = [...careJobs.values()].find(j => j.requestID && j.owner === location) ||
+    (inCare && (reviewTabs.includes(careTab) && reviewJob() || (careTab === "apps" && careJobs.get("updates")) ||
+    (careTab === "performance" && careJobs.get("performance")) || careJobs.get("overview")));
+  const busy = Boolean(job);
+  const message = job?.message || jobIssues.get(location) || "";
   const feedback = el("care-feedback");
   (el("results").hidden ? el("care-content") : el("result-counts")).before(feedback);
   feedback.hidden = !message || (!inCare && el("results").hidden);
   feedback.classList.toggle("busy", busy);
   if (el("care-status").textContent !== (message || "")) el("care-status").textContent = message || "";
   el("care-content").setAttribute("aria-busy",String(busy));
-  el("stop-review").hidden = !job || !["inventory","combined"].includes(job.op) || careBusy;
+  el("stop-review").hidden = !job || !["inventory","combined"].includes(job.op);
   el("stop-review").disabled = Boolean(job?.cancelling);
   el("stop-review").textContent = job?.cancelling ? "Cancelling…" : "Cancel review";
   el("care-elapsed").hidden = !busy;
   window.clearInterval(careTimer);
   if (busy) {
-    const start = careBusy ? actionStarted : job.started;
+    const start = job.started;
     const tick = () => el("care-elapsed").textContent = elapsedText(Math.floor((performance.now() - start) / 1000));
     tick();
     careTimer = window.setInterval(tick, 1000);
   }
 }
-function lockCare(value, message="") {
-  careBusy = value;
-  actionStatus = message;
-  if (value) actionStarted = performance.now();
+function requestCare(op, extra={}, message="Working…", label=message) {
+  if (conflict(op)) return;
+  const refs = (extra.refs || (extra.ref ? [extra.ref] : [])).map(refKey);
+  if (op !== "locate" && refs.some(reserved)) { error("An action on this item is already pending."); return; }
+  const check = Object.hasOwn(jobLabels, op);
+  const requestID = check ? null : crypto.randomUUID();
+  const tab = {updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
+  const location = check ? tab : owner();
+  error("");
+  if (!send("care",{op,...extra,requestID})) return;
+  careJobs.set(requestID || op, {op, tab, owner:location, reportID:!check && !el("results").hidden ? visibleReport?.id : null,
+    requestID, label:check ? jobLabels[op] : label, refs:op === "locate" ? [] : refs, message, started:performance.now(), revisions:{...revisions}});
+  if (op !== "overview") jobIssues.delete(location);
   paintFeedback();
   refreshControls();
-}
-function requestCare(op, extra={}, message="Working…") {
-  const resource = op === "batch" || op === "act" ? (extra.operation === "upgrade" ? "upgrade" : "file") : op;
-  if (conflict(resource)) return;
-  error("");
-  if (!send("care",{op,...extra})) return;
-  if (Object.hasOwn(jobLabels, op)) {
-    const tab = {updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
-    careJobs.set(op, {op, tab, message, started:performance.now(), revisions:{...revisions}});
-    jobIssues.delete(tab);
-    actionStatus = "";
-    paintFeedback();
-    refreshControls();
-    if (op === "combined" && !careJobs.has("updates")) startUpdateCheck();
-  } else lockCare(true,message);
+  if (op === "combined" && !careJobs.has("updates")) startUpdateCheck();
 }
 function startUpdateCheck() {
   requestCare("updates", {}, "Refreshing Homebrew and checking installed casks…");
 }
-function careAction(label, ref, operation) {
+function careAction(label, ref, operation, name) {
   const key=[ref.source,ref.id,ref.index].join("/");
   if (completedActions.has(key)) return node("span",completedActions.get(key),"meta");
-  const b=operationButton(label,operation === "upgrade" ? "upgrade" : "file",()=>requestCare("act",{ref,operation},"Preparing your confirmation…"),"text-button remedy");
+  const b=operationButton(label,operation === "upgrade" ? "upgrade" : "file",()=>requestCare("act",{ref,operation},"Preparing your confirmation…",label.replace(/…$/,"") + (name ? " · " + name.split("/").pop() : "")),"text-button remedy");
   b.dataset.ref=key;
   return b;
 }
 function goCare(tab="review") {
-  if (careBusy) return;
   const entering = el("care").hidden;
   careTab = tab;
   showScreen("care");
-  actionStatus = "";
   renderCare();
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
@@ -162,10 +162,10 @@ function listRows(box, title, rows, countLabel=true) {
     const actions=node("div","","row-actions");
     const ref={source:item.kind==="update"?"updates":"catalog",id:item.id};
     if (item.kind!=="update") actions.append(control(["similar","duplicate"].includes(item.kind)?"Show both in Finder":"Show in Finder",()=>requestCare("locate",{ref},"Locating item…"),"text-button"));
-    if (item.kind==="app") actions.append(careAction("Uninstall…",ref,"uninstall"));
-    else if (item.kind==="update") actions.append(careAction("Update…",ref,"upgrade"));
-    else if (item.kind==="icloud") actions.append(careAction("Remove local download…",ref,"evict"));
-    else if (!["cloud","similar"].includes(item.kind)) actions.append(careAction("Move to Trash…",ref,"trash"));
+    if (item.kind==="app") actions.append(careAction("Uninstall…",ref,"uninstall",item.name));
+    else if (item.kind==="update") actions.append(careAction("Update…",ref,"upgrade",item.name));
+    else if (item.kind==="icloud") actions.append(careAction("Remove local download…",ref,"evict",item.name));
+    else if (!["cloud","similar"].includes(item.kind)) actions.append(careAction("Move to Trash…",ref,"trash",item.name));
     row.append(actions); section.append(row);
   }
   box.append(section);
@@ -210,8 +210,8 @@ function renderCare() {
       const actions=node("div","","row-actions"),ref={source:"vault",id:v.id};
       if (v.notice) r.append(node("p",v.notice,"meta"));
       if (!v.blocked) {
-        actions.append(careAction(v.interrupted?"Finish restore…":"Restore…",ref,"restore"));
-        if (!v.interrupted) actions.append(careAction("Delete permanently…",ref,"erase"));
+        actions.append(careAction(v.interrupted?"Finish restore…":"Restore…",ref,"restore",v.path));
+        if (!v.interrupted) actions.append(careAction("Delete permanently…",ref,"erase",v.path));
       }
       r.append(actions);box.append(r);
     }
@@ -307,10 +307,7 @@ function receiveJob(e) {
     if (e.op === "combined" || e.op === "inventory") {
       ++revisions.review;
       careReview = e.op === "combined" ? v.review : v;
-      if (e.op === "combined") {
-        careMetrics = v.performance;
-        combinedScanPending = true;
-      }
+      if (e.op === "combined") careMetrics = v.performance;
     }
     if (e.op === "performance") careMetrics = v;
     if (e.op === "updates") {
@@ -325,51 +322,59 @@ function receiveJob(e) {
         e.op === "performance" && careTab === "performance" ||
         ["combined","inventory"].includes(e.op) && reviewTabs.includes(careTab))) renderCare();
   }
+  if (e.op === "overview" && job && job.revisions.vault !== revisions.vault && !el("care").hidden && careTab === "vault") {
+    requestCare("overview", {}, "Reading quarantine…");
+  }
   paintFeedback();
   refreshControls();
 }
 function receiveCare(e) {
   if (Object.hasOwn(jobLabels,e.op)) { receiveJob(e); return; }
+  if (e.event === "careNotice") { error(e.message); return; }
+  const job = careJobs.get(e.requestID);
+  if (!job) return;
   if (e.event === "careProgress") {
-    if (careBusy) { actionStatus = e.message; paintFeedback(); }
+    job.message = e.message;
+    paintFeedback();
     return;
   }
-  if(e.event==="careNotice"){error(e.message);return;}
-  lockCare(false);
-  if(e.event==="careError") { error(e.message); return; }
-  if(e.event==="careIdle") { lockCare(false,e.message || ""); return; }
-  if(e.event==="careBatch") {
-    for(const id of e.value.moved) completedActions.set(["catalog",id,undefined].join("/"),"Moved to Trash");
-    renderCare();
-    lockCare(false,e.value.moved.length+" moved to Trash. "+e.value.failed.length+" could not be moved.");
-    if(e.value.failed.length) error(e.value.failed.map(f=>f.path+" · "+f.reason).join("\n"));
-    return;
+  careJobs.delete(e.requestID);
+  let message = e.message || "";
+  if (e.event === "careBatch") {
+    for (const id of e.value.moved) completedActions.set(refKey({source:"catalog",id}),"Moved to Trash");
+    message = e.value.moved.length + " moved to Trash. " + e.value.failed.length + " could not be moved.";
+    if (e.value.failed.length) message += " " + e.value.failed.map(f=>f.path+" · "+f.reason).join("\n");
   }
-  if(e.event==="careApplied") {
-    ++revisions.vault;
-    careVault=e.value.vault;
-    const k=[e.ref.source,e.ref.id,e.ref.index].join("/");
-    const label={trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated",evict:"Local download removed"}[e.operation];
-    completedActions.set(k,label);
-    for(const b of [...document.querySelectorAll("[data-ref]")].filter(b=>b.dataset.ref===k)) b.replaceWith(node("span",label,"meta"));
-    if (e.ref.source === "finding" && !el("results").hidden && visibleReport?.id === e.ref.id) {
-      send("report",{id:e.ref.id});
+  if (e.event === "careApplied") {
+    const key = refKey(e.ref);
+    message = {trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated",evict:"Local download removed"}[e.operation];
+    completedActions.set(key,message);
+    if (["quarantine","erase","restore"].includes(e.operation)) {
+      ++revisions.vault;
+      if (e.ref.source === "vault") careVault = careVault.filter(v => v.id !== e.ref.id);
+      if (!el("care").hidden && careTab === "vault") requestCare("overview",{},"Reading quarantine…");
     }
-    renderCare(); el("announce").textContent=label; lockCare(false,label);
-    return;
+    if (e.ref.source === "finding" && !el("results").hidden && visibleReport?.id === e.ref.id) send("report",{id:e.ref.id});
   }
-
+  if (message) {
+    jobIssues.set(job.owner,message);
+    recentActions.unshift(job.label + " · " + message);
+    recentActions.length = Math.min(recentActions.length, 4);
+    el("announce").textContent = message;
+  }
+  if ((e.event === "careApplied" || e.event === "careBatch") && !el("care").hidden && (job.tab === careTab || careTab === "vault")) renderCare();
+  paintFeedback();
+  refreshControls();
 }
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;
   button.onclick = () => {
-    if (careBusy) return;
-    if (route === "scan") openScanner();
+      if (route === "scan") openScanner();
     else if (route === "history") showHistory();
     else goCare(route);
   };
 }
-el("back-care").onclick=()=>{if(!careBusy){showScreen("home");el("start").focus();}};
+el("back-care").onclick=openScanner;
 el("stop-review").onclick = () => {
   const job = reviewJob();
   if (job && send("care",{op:"cancelReview"})) {

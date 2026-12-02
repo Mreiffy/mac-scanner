@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import fcntl
 import os
 import plistlib
@@ -26,23 +28,48 @@ class CareTests(unittest.TestCase):
         self.item = care.record(self.p, self.p.lstat(), "finding", "Test signature")
         care.atomic(self.state/"history"/(self.report + ".json"), {"findings":[self.item]})
 
-    def test_independent_work_and_conflicting_operations(self):
-        with care.operation_locks({"op":"updates"}, self.state):
-            with (self.state / "scan.lock").open("a") as scan:
-                fcntl.flock(scan, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                for op in ("overview", "performance", "inventory"):
-                    with care.operation_locks({"op":op}, self.state):
-                        pass
-                with self.assertRaises(ValueError), care.operation_locks({"op":"apply"}, self.state):
-                    self.fail("A file operation raced a scan")
-            for req in ({"op":"updates"}, {"op":"apply","action":"upgrade"}):
-                with self.assertRaises(ValueError), care.operation_locks(req, self.state):
-                    self.fail("Conflicting Homebrew operations overlapped")
+    def test_independent_writes_and_lock_order(self):
+        other = self.home / "other"
+        other.write_text("ordinary")
+        with care.operation_locks({"op":"updates"}, self.state), (self.state/"scan.lock").open("a") as scan:
+            fcntl.flock(scan, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with care.operation_locks({"op":"apply","action":"quarantine","target":str(self.p)}, self.state):
+                with care.operation_locks({"op":"overview"}, self.state) as reseal:
+                    self.assertFalse(reseal)
+                with care.operation_locks({"op":"inventory"}, self.state):
+                    pass
             with (self.state / "care.lock").open("a") as installer, self.assertRaises(BlockingIOError):
                 fcntl.flock(installer, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with care.operation_locks({"op":"inventory"}, self.state):
-            with self.assertRaises(ValueError), care.operation_locks({"op":"applyBatch"}, self.state):
-                self.fail("The catalog changed during an approved file action")
+        def lock(target, entered, keeper=None):
+            with care.target_locks(self.state, str(target), {"keeper": keeper}):
+                entered.set()
+        for overlapping in (self.p, self.p.parent):
+            waiting, independent = Event(), Event()
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                with care.target_locks(self.state, str(self.p), {}):
+                    queued = pool.submit(lock, overlapping, waiting)
+                    free = pool.submit(lock, other, independent)
+                    free.result(timeout=3)
+                    self.assertTrue(independent.is_set())
+                    self.assertFalse(waiting.is_set())
+                queued.result(timeout=3)
+                self.assertTrue(waiting.is_set())
+
+    def test_concurrent_dispositions_and_duplicate_keeper(self):
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            list(pool.map(lambda i: care.record_disposition(self.state,dict(self.ref,index=i),"quarantined"),range(20)))
+        ledger = care.read(self.state/"finding-actions"/(self.report+".json"))
+        self.assertEqual(len(ledger),20)
+        acquired = Event()
+        def remove_keeper():
+            with care.target_locks(self.state, str(self.p), {}):
+                acquired.set()
+        with ThreadPoolExecutor() as pool:
+            with care.target_locks(self.state,str(self.home/"copy"),{"keeper":self.item}):
+                pending = pool.submit(remove_keeper)
+                self.assertFalse(acquired.wait(0.05))
+            pending.result(timeout=3)
+            self.assertTrue(acquired.is_set())
 
     def test_quarantine_restore_without_overwrite(self):
         care.execute(self.state,self.ref,"quarantine",str(self.p),[])

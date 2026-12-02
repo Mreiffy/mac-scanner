@@ -41,7 +41,13 @@ if __name__ == "__main__":
         (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
         sys.exit(0)
     assert sys.argv[1:] == ["--window-session"]
-    assert json.loads(sys.stdin.readline()) == {"scope":"full","paths":[]}
+    request = json.loads(sys.stdin.readline())
+    if request == {"scope":"quick","paths":[]}:
+        (Path.home()/"ran-queued-scan").touch()
+        emit(event="result", report=dict(id=str(uuid.uuid4()),scope="quick",state="finished",checked=1,skipped=0,detections=0,
+             links=0,roots=["/fixture"],findings=[],issues=[],coverage={},finished="2026-01-01T00:01:00Z"))
+        sys.exit(0)
+    assert request == {"scope":"full","paths":[]}
     assert (Path.home() / "brew-started").exists()
     lock = (state / "scan.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

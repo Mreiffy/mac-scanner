@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import uuid
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -618,17 +619,65 @@ def action_plan(state, ref, action):
     return item, str(p), note
 
 
+def merge_record(path, key, value):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            entries = read(path)
+        except FileNotFoundError:
+            entries = {}
+        entries[key] = value
+        atomic(path, entries)
+
+
 def record_disposition(state, ref, status):
     path = state / "finding-actions" / (valid_id(ref["id"]) + ".json")
-    try:
-        entries = read(path)
-    except FileNotFoundError:
-        entries = {}
-    entries[str(ref["index"])] = status
-    atomic(path, entries)
+    merge_record(path, str(ref["index"]), status)
+
+
+@contextmanager
+def target_locks(state, target, item):
+    # Shared ancestor locks also protect a file when another action removes
+    # its containing directory. Inode keys cover alternate hard-link names.
+    modes = {}
+    def include(key, exclusive):
+        bucket = hashlib.sha256(os.fsencode(key)).hexdigest()[:3]
+        modes[bucket] = modes.get(bucket, False) or exclusive
+
+    def include_path(name, exclusive):
+        path = Path(name).resolve()
+        for part in (path, *path.parents):
+            write = exclusive and part == path
+            include("path:" + unicodedata.normalize("NFD", str(part)).casefold(), write)
+            try:
+                st = part.stat()
+            except FileNotFoundError:
+                continue
+            include(f"inode:{st.st_dev}:{st.st_ino}", write)
+
+    include_path(target, True)
+    if item.get("keeper"):
+        include_path(item["keeper"]["path"], False)
+    directory = state / "item-locks"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    with ExitStack() as opened:
+        for bucket, exclusive in sorted(modes.items()):
+            lock = opened.enter_context((directory / bucket).open("a"))
+            fcntl.flock(lock, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
 
 
 def execute(state, ref, action, target, expected):
+    item = find_item(state, ref)
+    with ExitStack() as locks:
+        if action != "upgrade":
+            locks.enter_context(target_locks(state, target, item))
+        # Re-read the saved reference and check identity after any wait.
+        execute_checked(state, ref, action, target, expected)
+
+
+def execute_checked(state, ref, action, target, expected):
     item, actual, _ = action_plan(state, ref, action)
     if actual != target:
         raise ValueError("The action target changed. Review it again.")
@@ -675,17 +724,14 @@ def execute(state, ref, action, target, expected):
             args.extend(["--app-data", item["bundle"]])
         command(args, 60)
         if action == "uninstall" and bid:
-            known_path = state / "removed-apps.json"
-            known = read(known_path) if known_path.exists() else {}
-            known[bid] = str(p)
-            atomic(known_path, known)
+            merge_record(state / "removed-apps.json", bid, str(p))
     if finding:
         status = {"quarantine":"quarantined", "restore":"restored", "erase":"deleted",
                   "trash":"trashed", "uninstall":"uninstalled"}[action]
         record_disposition(state, finding, status)
 
 
-def dispatch(req, state, progress=lambda message: None):
+def dispatch(req, state, progress=lambda message: None, reseal=True):
     op = req["op"]
     if op == "inventory": return inventory(state, progress)
     if op == "combined":
@@ -702,7 +748,7 @@ def dispatch(req, state, progress=lambda message: None):
             apps, update_issue = None, str(exc)
         return {"review":review, "performance":activity, "updates":apps, "update_issue":update_issue}
     if op == "overview":
-        value = {"vault":vault_list(state, reseal=True), "review":None, "updates":None, "notices":[]}
+        value = {"vault":vault_list(state, reseal=reseal), "review":None, "updates":None, "notices":[]}
         for key, filename in (("review", "care-review.json"), ("updates", "updates.json")):
             try:
                 cached = read(state / filename)
@@ -769,29 +815,47 @@ def dispatch(req, state, progress=lambda message: None):
 
 
 @contextmanager
-def operation_locks(req, state):
-    op = req["op"]
-    names = []
-    writes_files = op in ("apply", "applyBatch")
-    if writes_files:
-        names.append("scan")
-    if op in ("inventory", "combined") or writes_files:
-        names.append("catalog")
-    if op == "overview" or writes_files:
-        names.append("vault")
-    if op == "updates" or (op == "combined" and not req.get("separateUpdates")) or req.get("action") == "upgrade":
-        names.append("homebrew")
+def operation_locks(req, state, progress=lambda message: None):
+    op, action = req["op"], req.get("action")
     with ExitStack() as files:
-        # Independent jobs share the installation gate. The installer takes it exclusively.
         gate = files.enter_context((state / "care.lock").open("a"))
         try:
             fcntl.flock(gate, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            for name in names:
-                lock = files.enter_context((state / (name + ".lock")).open("a"))
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError("Another operation is using these files. Try again when it finishes.") from None
-        yield
+            raise ValueError("Mac Scanner is being replaced. Reopen it and try again.") from None
+
+        def acquire(name, mode):
+            lock = files.enter_context((state / (name + ".lock")).open("a"))
+            try:
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            except BlockingIOError:
+                progress("Waiting for the operation using the same resource…")
+                fcntl.flock(lock, mode)
+
+        if op in ("inventory", "combined"):
+            acquire("catalog", fcntl.LOCK_EX)
+        if op == "updates" or (op == "combined" and not req.get("separateUpdates")) or (op == "apply" and action == "upgrade"):
+            acquire("homebrew", fcntl.LOCK_EX)
+        if op == "apply" and action in ("upgrade", "uninstall", "trash", "restore", "quarantine", "evict"):
+            target = Path(req["target"])
+            app_related = action == "uninstall" or any(p.suffix.lower() == ".app" for p in (target, *target.parents))
+            if not app_related and action == "trash" and req["ref"]["source"] == "catalog":
+                app_related = find_item(state, req["ref"])["kind"] in ("app-cache", "app-data")
+            if action == "upgrade" or app_related:
+                acquire("packages", fcntl.LOCK_EX if action == "upgrade" else fcntl.LOCK_SH)
+        reseal = False
+        if op == "apply" and action in ("restore", "erase", "quarantine"):
+            acquire("vault", fcntl.LOCK_SH)
+        elif op == "overview":
+            # Read a snapshot immediately. Repair interrupted permissions only
+            # when no live vault operation could be using that payload.
+            vault = files.enter_context((state / "vault.lock").open("a"))
+            try:
+                fcntl.flock(vault, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                reseal = True
+            except BlockingIOError:
+                pass
+        yield reseal
 
 
 def main():
@@ -802,13 +866,11 @@ def main():
     try:
         req = json.load(sys.stdin)
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with operation_locks(req, APP_DATA):
-            if req.get("streamProgress") and req["op"] in ("inventory", "combined"):
-                def progress(message):
-                    print(json.dumps({"progress": message}), flush=True)
-                result = dispatch(req, APP_DATA, progress)
-            else:
-                result = dispatch(req, APP_DATA)
+        def progress(message):
+            if req.get("streamProgress"):
+                print(json.dumps({"progress": message}), flush=True)
+        with operation_locks(req, APP_DATA, progress) as reseal:
+            result = dispatch(req, APP_DATA, progress, reseal=reseal)
         print(json.dumps({"ok":True, "value":result}, ensure_ascii=True))
     except KeyboardInterrupt:
         print(json.dumps({"ok":False, "message":"Review cancelled."}))

@@ -47,7 +47,7 @@ h1:focus { outline: none; }
 #activity summary { list-style: none; padding: 5px; }
 #activity summary::-webkit-details-marker { display: none; }
 #activity summary::after { content: "⌄"; color: var(--muted); margin-left: 5px; }
-#activity-list { position: absolute; right: 0; top: 100%; z-index: 3; width: min(285px,75vw); padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 18px #18392d25; }
+#activity-list { max-height: min(360px,65vh); overflow: auto; overflow-wrap: anywhere; position: absolute; right: 0; top: 100%; z-index: 3; width: min(285px,75vw); padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 18px #18392d25; }
 #activity-list button { display: block; width: 100%; padding: 9px 10px; text-align: left; border: 0; border-radius: 6px; background: transparent; }
 #activity-list button:hover { background: var(--pale); }
 #activity-list p { margin: 5px; }
@@ -245,3 +245,6 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   70% { transform: translate(var(--x2),var(--y2)); }
 }
 @keyframes result-settle { from { box-shadow: 0 0 0 0 #a6c1a6; } to { box-shadow: 0 0 0 7px transparent; } }
+
+.queued-scan { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; }
+#activity-list .queued-scan button { width: auto; flex: none; }

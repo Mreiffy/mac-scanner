@@ -23,6 +23,17 @@ def command(args, timeout=120):
     return json.dumps({"casks":[{"name":"fixture-app","installed_versions":["1"],"current_version":"2"}]})
 
 
+real_quarantine = care.quarantine
+def quarantine(item, state):
+    (care.HOME / "quarantine-started").touch()
+    for _ in range(450):
+        if (care.HOME / "finish-quarantine").exists():
+            return real_quarantine(item,state)
+        time.sleep(0.1)
+    raise ValueError("Timed out waiting for parallel navigation.")
+
+
+care.quarantine = quarantine
 care.brew_path = lambda: "fixture-brew"
 care.command = command
 sys.exit(care.main())

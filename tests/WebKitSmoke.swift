@@ -58,6 +58,8 @@ func verifyScannerWindow() {
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
+        let quarantining = FileManager.default.fileExists(atPath:home.appendingPathComponent("quarantine-started").path)
+        let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
         testing = true
         let check = """
         (() => {
@@ -105,7 +107,24 @@ func verifyScannerWindow() {
           }
           if (!window.finishedBrowsing) {
             if (document.querySelector('#results').hidden || document.querySelector('#result-title').textContent !== 'One detection') return false;
-            if (!document.querySelector('#details .remedy')?.disabled) return false;
+            const action = document.querySelector('#details .remedy');
+            if (!action) return false;
+            if (!window.sentQuarantine) { if (action.disabled) return false; window.sentQuarantine = true; action.click(); return false; }
+            if (!\(quarantining)) return false;
+            document.querySelector('[data-destination="performance"]').click();
+            window.checkedParallelAction = true;
+            window.finishedBrowsing = true;
+            return false;
+          }
+          if (window.checkedParallelAction && !window.releasedAction) {
+            if (!document.querySelector('#care-content').textContent.includes('Highest CPU use')) return false;
+            if (document.querySelector('#show-history').disabled) return false;
+            window.releasedAction = true;
+            return 'finish-quarantine';
+          }
+          if (!window.releasedBrew) {
+            if (careJobs.size !== 1 || !careJobs.has('updates')) return false;
+            window.releasedBrew = true;
             document.querySelector('[data-destination="apps"]').click();
             window.finishedBrowsing = true;
             return 'finish-brew';
@@ -114,6 +133,19 @@ func verifyScannerWindow() {
             if (document.querySelector('#care').hidden || !document.querySelector('#app-updates')?.textContent.includes('fixture-app')) return false;
             document.querySelector('[data-destination="scan"]').click();
             window.reopenedScan = true;
+            return false;
+          }
+          if (!window.addedScan) {
+            document.querySelector('#another-scan').click();
+            document.querySelector('[data-scope="quick"]').click();
+            document.querySelector('#start').click();
+            window.addedScan = true;
+            return false;
+          }
+          if (!window.returnedToScan) {
+            if (!document.querySelector('.queued-scan')?.textContent.includes('Quick scan')) return false;
+            window.returnedToScan = true;
+            document.querySelector('[data-destination="scan"]').click();
             return false;
           }
           if (!window.cancelledScan) {
@@ -132,7 +164,7 @@ func verifyScannerWindow() {
             return false;
           }
           if (!window.closedReport) {
-            if (document.querySelector('#result-title').textContent !== 'Scan cancelled') return false;
+            if (!\(ranQueued) || document.querySelector('#result-title').textContent !== 'Scan cancelled') return false;
             if (document.querySelector('#outcome-mark').dataset.outcome === 'clear') return false;
             const group = document.querySelector('.coverage-group');
             if (!group?.textContent.includes('Changed during the scan · 1')) return false;
@@ -214,8 +246,8 @@ func verifyScannerWindow() {
         """
         web.evaluateJavaScript(check) { result, _ in
             testing = false
-            if result as? String == "finish-brew" {
-                FileManager.default.createFile(atPath:home.appendingPathComponent("finish-brew").path, contents:Data())
+            if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
+                FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
                 if !finderTest {
@@ -228,7 +260,7 @@ func verifyScannerWindow() {
                     board.releaseGlobally()
                     web.evaluateJavaScript("!document.querySelector('#home').hidden && document.querySelector('#selected-paths').textContent.includes('safe-finding.txt')") { ok, _ in
                         guard issue == nil, ok as? Bool == true else { exit(1) }
-                        print("Concurrent Homebrew check, live scan, history browsing, Finder selection and quarantine/restore verified.")
+                        print("Concurrent scan, approved quarantine, performance, Homebrew check, scan queue, Finder selection and restore verified.")
                         exit(0)
                     }
                     return
