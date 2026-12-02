@@ -33,8 +33,8 @@ final class CareController {
         guard task == nil else { failure("A review is already running."); return }
         let proc = Process()
         let input = Pipe(), output = Pipe()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        proc.arguments = ["-I", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
+        proc.executableURL = WorkerRuntime.python
+        proc.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
         proc.standardInput = input; proc.standardOutput = output
         do {
             let data = try JSONSerialization.data(withJSONObject: request)

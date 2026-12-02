@@ -22,6 +22,7 @@ import uuid
 
 APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 FILE_LIMIT = 400 * 1024 * 1024
+BUNDLED_ENGINE = Path(__file__).resolve().parent / "runtime" / "clamav"
 DATABASES = ("daily", "main", "bytecode")
 MAX_DETAIL = 250
 MAX_COVERAGE_EXAMPLES = 25
@@ -132,7 +133,21 @@ class UpdateFailure(RuntimeError):
         self.retry_after = retry_after
 
 
+def bundled_cert_config():
+    if not BUNDLED_ENGINE.parent.is_dir():
+        return ""
+    certs = BUNDLED_ENGINE / "certs"
+    if not (certs / "clamav.crt").is_file() or any(c in str(certs) for c in '\r\n"'):
+        raise RuntimeError("The bundled ClamAV certificates are unavailable. Reinstall Mac Scanner.")
+    return f'CVDCertsDirectory "{certs}"\n'
+
+
 def executable(name):
+    if BUNDLED_ENGINE.parent.is_dir():
+        binary = BUNDLED_ENGINE / "bin" / name
+        if not os.access(binary, os.X_OK):
+            raise RuntimeError("The bundled scanner is incomplete. Reinstall Mac Scanner.")
+        return str(binary)
     for prefix in ("/opt/homebrew", "/usr/local"):
         path = Path(prefix) / "opt/clamav" / ("sbin" if name == "clamd" else "bin") / name
         if os.access(path, os.X_OK):
@@ -155,7 +170,7 @@ def stop(proc):
 
 def update_definitions(database, temp):
     config = temp / "freshclam.conf"
-    config.write_text("DatabaseMirror database.clamav.net\nMaxAttempts 2\nConnectTimeout 20\nReceiveTimeout 90\n")
+    config.write_text(bundled_cert_config() + "DatabaseMirror database.clamav.net\nMaxAttempts 2\nConnectTimeout 20\nReceiveTimeout 90\n")
     args = [executable("freshclam"), "--stdout", "--config-file=" + str(config), "--datadir=" + str(database)]
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
                             env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
@@ -198,7 +213,7 @@ def private_engine(database, temp):
     config = temp / "clamd.conf"
     if any(c in str(database) for c in '\r\n"'):
         raise RuntimeError("The definitions directory contains unsupported characters.")
-    config.write_text(f'LocalSocket {endpoint}\nLocalSocketMode 600\nDatabaseDirectory "{database}"\n'
+    config.write_text(bundled_cert_config() + f'LocalSocket {endpoint}\nLocalSocketMode 600\nDatabaseDirectory "{database}"\n'
                       f'TemporaryDirectory {temp}\nForeground yes\nOfficialDatabaseOnly yes\n'
                       'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize 400M\nMaxScanSize 1000M\n'
                       'MaxScanTime 120000\nMaxThreads 2\n')

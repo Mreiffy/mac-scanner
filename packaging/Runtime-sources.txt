@@ -1,0 +1,8 @@
+Mac Scanner uses the official ClamAV 1.5.5 macOS binaries and certificates.
+ClamAV license and corresponding source:
+https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.tar.gz
+The bundled engine uses a relative library search path. See packaging/standalone.sh.
+
+CPython 3.13.18 is provided by the 20261201 python-build-standalone builds.
+https://github.com/astral-sh/python-build-standalone/releases/tag/20261201
+https://www.python.org/downloads/source/

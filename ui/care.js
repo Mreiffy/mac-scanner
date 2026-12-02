@@ -2,6 +2,26 @@
 const careTabs = {"review":"Overview","cleanup":"Cleanup","storage":"Storage","apps":"Apps","performance":"Performance","vault":"Quarantine"};
 let combinedScanPending = false, latestUpdateIssue = "";
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null, careBusy = false;
+let schedule = {};
+function updateSchedule(value) {
+  schedule = value;
+  if (!el("care").hidden && careTab === "review") renderCare();
+}
+function scheduleControls(box) {
+  const section = node("div", "", "detail");
+  section.append(node("strong", "Daily Quick Scan"));
+  const message = schedule.approval ? "Approve Mac Scanner in Login Items to start daily scans."
+    : schedule.enabled ? "Next scan " + stamp(schedule.next) : "Off. Scan at 9:00 AM local time while you’re signed in.";
+  section.append(node("p", message, "meta"));
+  if (schedule.approval) section.append(control("Open Login Items", () => requestCare("open",{destination:"login"}),"text-button"));
+  const on = schedule.enabled || schedule.approval;
+  section.append(control(on ? "Turn off daily scans" : "Turn on daily scans", event => {
+    event.currentTarget.disabled = true;
+    send("schedule",{enabled:!on});
+  }, "text-button"));
+  box.append(section);
+}
+window.addEventListener("focus", () => { if (!el("care").hidden && careTab === "review") send("scheduleStatus"); });
 const completedActions = new Map();
 const storageSections = {large:"Large files", old:"Older files", duplicates:"Verified duplicates", similar:"Similar photos", cloud:"Large cloud files"};
 function sizeText(bytes) {
@@ -102,6 +122,7 @@ function renderCare() {
       }
       box.append(metrics);
     }
+    scheduleControls(box);
     if (latestUpdateIssue) box.append(node("p","App update check unavailable: "+latestUpdateIssue,"meta"));
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
     box.append(control("Uninstall Mac Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
@@ -186,6 +207,9 @@ function receiveCare(e) {
     const label={trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated",evict:"Local download removed"}[e.operation];
     completedActions.set(k,label);
     for(const b of [...document.querySelectorAll("[data-ref]")].filter(b=>b.dataset.ref===k)) b.replaceWith(node("span",label,"meta"));
+    if (e.ref.source === "finding" && !el("results").hidden && visibleReport?.id === e.ref.id) {
+      send("report",{id:e.ref.id});
+    }
     renderCare(); el("announce").textContent=label; el("care-status").textContent=label;
     return;
   }

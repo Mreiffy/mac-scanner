@@ -4,7 +4,7 @@ const scopes = {
   quick: ["Quick scan", "Recommended for routine checks. Scan Downloads and common startup locations."],
   full: ["Full scan", "Check accessible files on your Mac’s startup disk. Large disks can take hours. Connected drives are excluded."],
   home: ["Home folder", "Check the files in your home folder, including documents, downloads, and apps."],
-  custom: ["Files & folders", "Choose files, folders, or a connected drive to scan."]
+  custom: ["Files & folders", "Choose files or folders, or drag them here from Finder."]
 };
 const phases = {
   starting: ["Starting scan", "Opening the local scan worker."],
@@ -13,7 +13,7 @@ const phases = {
   scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
-let elapsedTimer;
+let elapsedTimer, retryTimer;
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -34,6 +34,7 @@ function error(message) {
   el("alert").hidden = !message;
 }
 function showScreen(id) {
+  window.clearTimeout(retryTimer);
   for (const section of ["home", "working", "results", "history", "care"]) el(section).hidden = section !== id;
   el("show-history").hidden = !reports.length || id !== "home";
   el("show-care").hidden = id === "working" || id === "care";
@@ -169,19 +170,42 @@ function showHistory() {
   }
   el("history-title").focus();
 }
+let visibleReport;
+const dispositions = {quarantined:"Quarantined", restored:"Restored", deleted:"Deleted from quarantine",
+  trashed:"Moved to Trash", uninstalled:"App moved to Trash", review:"Check action in Quarantine"};
+
 function details(container, title, entries, total, reportID, reveal) {
   if (!total) return;
   container.append(node("h2", title));
   for (const [index, item] of entries.entries()) {
     const row = node("div", "", "detail");
-    row.append(node("strong", item.reason), node("div", item.path));
+    const status = reveal && visibleReport?.actions?.[index];
+    if (reveal) {
+      row.append(node("strong", item.path.split("/").pop()), node("p", dispositions[status] ||
+        (visibleReport.actionHistoryUnavailable ? "Action history unavailable" : "Needs review"), "finding-status"));
+      const inApp = /\.app\//i.test(item.path);
+      let advice = inApp ? "This match is inside an app. Review the whole app before removing it."
+        : "Keep the file closed. Quarantine isolates it and lets you restore it later.";
+      if (/eicar/i.test(item.reason)) advice = "ClamAV recognized the harmless antivirus test signature.";
+      if (status === "restored") advice = "This file was returned to its original location. Scan it again before opening it.";
+      if (status === "quarantined") advice = "The file was isolated. You can review or restore it in Quarantine.";
+      row.append(node("p", (status && !["quarantined","restored"].includes(status)) ? "This report records the original detection." : advice),
+        node("div", item.reason, "meta"), node("div", item.path));
+    } else { row.append(node("strong", item.reason), node("div", item.path)); }
     if (reveal) {
       const b = node("button", "Show in Finder", "text-button");
       b.onclick = () => send("reveal", {id: reportID, index});
       const actions = node("div", "", "row-actions");
       actions.append(b);
       const ref = {source:"finding", id:reportID, index};
-      if (item.identity && item.parent) {
+      if (status === "quarantined" || status === "review") {
+        actions.replaceChildren(control("Open Quarantine", () => goCare("vault"), "text-button"));
+        if (status === "review") actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button"));
+      } else if (status === "restored") {
+        actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button"));
+      } else if (status) {
+        actions.replaceChildren();
+      } else if (item.identity && item.parent) {
         if (/\.app\//i.test(item.path)) {
           actions.append(careAction("Review app removal", ref, "uninstall"));
         } else {
@@ -218,7 +242,9 @@ function coverageDetails(box, r) {
   for (const [key, total] of Object.entries(r.coverage).sort((a, b) => b[1] - a[1])) {
     const [title, advice, retryable] = coverageGroups[key] || ["Other items", "Review the details below."];
     const group = node("details", "", "coverage-group");
+    group.dataset.category = key;
     group.append(node("summary", title + " · " + total.toLocaleString()), node("p", advice, "meta"));
+    if (key === "folder_access") group.append(control("Open privacy settings", () => requestCare("open",{destination:"privacy"}), "text-button"));
     let shown = 0;
     r.issues.forEach((item, index) => {
       if (item.category !== key) return;
@@ -236,7 +262,39 @@ function coverageDetails(box, r) {
     box.append(group);
   }
 }
+function addRetryControls(box, report) {
+  const failure = report.definition_failure;
+  const due = Date.parse(failure.retry_after);
+  box.append(node("p", retryAdvice(failure), "meta"));
+  if (report.saved === false) return;
+  const restart = () => {
+    if (!el("results").hidden && !active && !careBusy && visibleReport?.id === report.id) {
+      if (send("retryReport", {id:report.id})) showPhase("starting", report.scope);
+    }
+  };
+  if (!Number.isFinite(due) || due <= Date.now()) {
+    box.append(control("Retry this scan", restart));
+    return;
+  }
+  const message = node("p", "", "meta");
+  message.setAttribute("role", "status");
+  let armed = false;
+  function waitForRetry() {
+    const remaining = due - Date.now();
+    if (remaining > 0) retryTimer = window.setTimeout(waitForRetry, Math.min(remaining, 60000));
+    else restart();
+  }
+  const button = control("Retry automatically", () => {
+    armed = !armed;
+    window.clearTimeout(retryTimer);
+    button.textContent = armed ? "Cancel automatic retry" : "Retry automatically";
+    message.textContent = armed ? "Keep this result open. The same scan will retry at " + stamp(due) + "." : "";
+    if (armed) waitForRetry();
+  });
+  box.append(button, message);
+}
 function showResult(r) {
+  visibleReport = r;
   window.clearInterval(elapsedTimer);
   active = false;
   showScreen("results");
@@ -254,7 +312,13 @@ function showResult(r) {
   box.replaceChildren();
   if (r.notice) box.append(node("p", r.notice, "meta"));
   if (r.health_notice) box.append(node("p", r.health_notice, "meta"));
-  if (r.definition_failure) box.append(node("p", retryAdvice(r.definition_failure), "meta"));
+  if (r.definition_failure) addRetryControls(box, r);
+  if (r.coverage?.folder_access) {
+    box.append(control("Review skipped folders", () => {
+      const group = box.querySelector('[data-category="folder_access"]');
+      if (group) { group.open = true; group.querySelector("summary").focus(); group.scrollIntoView({block:"center"}); }
+    }, "secondary"));
+  }
   details(box, "Detected files", r.findings, r.detections, r.id, r.saved !== false);
   coverageDetails(box, r);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
@@ -273,6 +337,7 @@ function showResult(r) {
 window.receiveScanner = function(event) {
   if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
+    case "schedule": updateSchedule(event); break;
     case "definitionHealth": renderHealth(event.value); break;
     case "history": setHistory(event.items); break;
     case "selection":

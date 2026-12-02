@@ -168,3 +168,5 @@ h2 { font-size: 19px; margin: 30px 0 9px; }
   70% { transform: translate(var(--x2),var(--y2)); }
 }
 @keyframes result-settle { from { box-shadow: 0 0 0 0 #a6c1a6; } to { box-shadow: 0 0 0 7px transparent; } }
+
+.finding-status { color: #395243; font-weight: 650; margin: .35em 0; }

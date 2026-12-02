@@ -7,6 +7,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private lazy var care = CareController(window: window, send: { [weak self] event in self?.send(event) })
     private var worker: Process?
     private var selected: [URL] = []
+    private var ready = false
     private var awaitingQuit = false
     private var cancelRequested = false
     private var readingHealth = false
@@ -34,7 +35,11 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(self, name: "scanner")
-        web = WKWebView(frame: .zero, configuration: config)
+        let scanView = ScanWebView(frame: .zero, configuration: config)
+        scanView.registerForDraggedTypes([.fileURL])
+        scanView.receiveFiles = { [weak self] urls in self?.acceptSelection(urls) ?? false }
+        web = scanView
+        NSApp.servicesProvider = self
         web.navigationDelegate = self
         web.allowsLinkPreview = false
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
@@ -71,6 +76,32 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @discardableResult
+    private func acceptSelection(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }) else { return false }
+        if ready && (worker != nil || care.busy || window.attachedSheet != nil) {
+            send(["event":"careNotice","message":"Finish the current operation, then select the Finder items again."])
+            return false
+        }
+        selected = ready ? urls : selected + urls
+        if ready {
+            send(["event":"selection", "items":selected.map { $0.path }])
+            window.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) { acceptSelection(urls) }
+
+    @objc func scanFromFinder(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        var urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly:true]) as? [URL] ?? []
+        if urls.isEmpty, let paths = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
+            urls = paths.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath:$0) }
+        }
+        if acceptSelection(urls) { NSApp.activate(ignoringOtherApps:true) }
+        else { error.pointee = "Finish the current operation, then select files or folders again." }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let local = action.request.url?.standardizedFileURL == index.standardizedFileURL
@@ -90,8 +121,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let script = assets.appendingPathComponent("scanner.py").path
         DispatchQueue.global(qos: .utility).async {
             let task = Process(), output = Pipe()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            task.arguments = ["-I", script, "health"]
+            task.executableURL = WorkerRuntime.python
+            task.arguments = ["-I", "-B", script, "health"]
             task.standardOutput = output
             var event: [String: Any] = ["event": "definitionHealth", "unavailable": true]
             do {
@@ -117,8 +148,16 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard UUID(uuidString: id) != nil, id.count == 36 else { return nil }
         let url = history.appendingPathComponent(id).appendingPathExtension("json")
         guard let data = try? Data(contentsOf: url),
-              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               value["id"] as? String == id else { return nil }
+        let ledger = history.deletingLastPathComponent().appendingPathComponent("finding-actions")
+            .appendingPathComponent(id).appendingPathExtension("json")
+        if FileManager.default.fileExists(atPath: ledger.path) {
+            if let data = try? Data(contentsOf: ledger),
+               let statuses = try? JSONDecoder().decode([String:String].self, from: data) {
+                value["actions"] = statuses
+            } else { value["actionHistoryUnavailable"] = true }
+        }
         return value
     }
 
@@ -140,7 +179,28 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
-        case "ready": sendHistory(); sendDefinitionHealth()
+        case "ready":
+            ready = true
+            sendHistory()
+            sendDefinitionHealth()
+            send(DailyScan.status())
+            if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
+        case "scheduleStatus": send(DailyScan.status())
+        case "schedule":
+            guard let enabled = body["enabled"] as? Bool else { return }
+            do {
+                if enabled { try DailyScan.service.register() } else { try DailyScan.service.unregister() }
+            } catch { self.error(error.localizedDescription) }
+            send(DailyScan.status())
+        case "retryReport":
+            guard worker == nil, !care.busy, let id = body["id"] as? String, let saved = report(id),
+                  saved["definition_failure"] is [String:Any], let scope = saved["scope"] as? String,
+                  ["quick","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
+                  scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
+                error("The scan could not restart. Select the items again."); return
+            }
+            if scope == "custom" { selected = roots.map { URL(fileURLWithPath:$0) } }
+            start(scope:scope)
         case "definitionHealth": sendDefinitionHealth()
         case "care":
             guard worker == nil else { send(["event":"careError","message":"Wait for the scan to finish."]); return }
@@ -175,9 +235,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "report":
             if let id = body["id"] as? String, let r = report(id) { send(["event": "result", "report": r]) }
             else { error("This report is no longer available.") }
-        case "selectIssue":
+        case "selectIssue", "selectFinding":
             guard worker == nil, !care.busy, let id = body["id"] as? String, let i = body["index"] as? Int,
-                  let issues = report(id)?["issues"] as? [[String: Any]], issues.indices.contains(i),
+                  let issues = report(id)?[action == "selectIssue" ? "issues" : "findings"] as? [[String: Any]], issues.indices.contains(i),
                   let path = issues[i]["path"] as? String, path.hasPrefix("/") else {
                 error("The saved item is unavailable. Choose its current location in Files & folders.")
                 return
@@ -197,13 +257,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     private func start(scope: String) {
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        task.executableURL = WorkerRuntime.python
         #if SCANNER_UI_TEST
         let script = "window_worker.py"
         #else
         let script = "scanner.py"
         #endif
-        task.arguments = ["-I", assets.appendingPathComponent(script).path, "--json", scope] +
+        task.arguments = ["-I", "-B", assets.appendingPathComponent(script).path, "--json", scope] +
             (scope == "custom" ? ["--"] + selected.map { $0.path } : [])
         let out = Pipe()
         task.standardOutput = out
@@ -267,6 +327,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         return .terminateLater
     }
 }
+
+if CommandLine.arguments == [CommandLine.arguments[0], "--scheduled-quick"] { exit(DailyScan.run()) }
 
 let app = NSApplication.shared
 let delegate = ScannerApp()

@@ -1,0 +1,94 @@
+#!/bin/bash
+# Assemble and exercise the runtime on the target Mac architecture.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mode=${1:---local}
+case "$mode" in
+  --local) identity=- ;;
+  --release)
+    : "${DEVELOPER_ID_APPLICATION:?Set the Developer ID Application signing identity}"
+    : "${NOTARY_PROFILE:?Set the notarytool keychain profile}"
+    identity=$DEVELOPER_ID_APPLICATION
+    [[ $identity == "Developer ID Application: "* ]] || { echo "A Developer ID Application identity is required." >&2; exit 1; }
+    ;;
+  *) echo "Usage: packaging/standalone.sh [--local|--release]" >&2; exit 2 ;;
+esac
+arch=$(uname -m)
+case "$arch" in
+  arm64) pyarch=aarch64; pyhash=268742d897c489ab565f7d6d00079ddf27cf5960abae4901dfb9abe51a774474 ;;
+  x86_64) pyarch=x86_64; pyhash=da5273ffab2c8ea9dcade58c3f9fbf9df8cc43c7838b7d1e65b0a00b8c2e4e06 ;;
+  *) echo "Unsupported architecture $arch" >&2; exit 1 ;;
+esac
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
+mkdir -p build
+work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+cache=${SCANNER_DOWNLOAD_CACHE:-"$PWD/build/downloads"}
+mkdir -p "$cache"
+download() {
+    local name=$1 url=$2 sha=$3
+    if ! (cd "$cache" && echo "$sha  $name" | shasum -a 256 --check --status) 2>/dev/null; then
+        curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' "$url" -o "$work/download"
+        (cd "$work" && echo "$sha  download" | shasum -a 256 --check --status)
+        mv "$work/download" "$cache/$name"
+    fi
+}
+download clamav.pkg 'https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.macos.universal.pkg' b69eecbfc4eba394d7ee44b07abe9d0215801c14819465876b6e5c739205fb51
+download "python-$arch.tar.gz" "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-$pyarch-apple-darwin-install_only_stripped.tar.gz" "$pyhash"
+SCANNER_BUILD_DIR="$work" ./build-mac.sh
+app="$work/Mac Scanner.app"
+runtime="$app/Contents/Resources/runtime"
+mkdir -p "$runtime/clamav/bin"
+# The vendor engine declares macOS 14.8 as its minimum OS. Source builds retain their existing target.
+/usr/libexec/PlistBuddy -c 'Set :LSMinimumSystemVersion 14.8' "$app/Contents/Info.plist"
+/usr/sbin/pkgutil --expand-full "$cache/clamav.pkg" "$work/pkg"
+program="$work/pkg/clamav-1.5.5.macos.universal-programs.pkg/Payload/usr/local/clamav"
+libs="$work/pkg/clamav-1.5.5.macos.universal-libraries.pkg/Payload/usr/local/clamav"
+cp "$program/bin/freshclam" "$program/sbin/clamd" "$runtime/clamav/bin/"
+cp -R "$program/etc/certs" "$libs/lib" "$runtime/clamav/"
+cp "$work/pkg/Resources/License.txt" "$runtime/clamav/LICENSE.txt"
+cp packaging/Runtime-sources.txt "$runtime/"
+tar -xzf "$cache/python-$arch.tar.gz" -C "$runtime" python/bin/python3.13 python/lib/libpython3.13.dylib python/lib/python3.13
+ln -s python3.13 "$runtime/python/bin/python3"
+rm -rf "$runtime/python/lib/python3.13/site-packages" "$runtime/python/lib/python3.13/ensurepip"
+find "$runtime/clamav" -type f \( -name '*.dylib' -o -name clamd -o -name freshclam \) -print0 |
+    while IFS= read -r -d '' binary; do
+        if otool -l "$binary" | grep 'path /usr/local/clamav/lib ' >/dev/null; then
+            install_name_tool -rpath /usr/local/clamav/lib '@loader_path/../lib' "$binary"
+        fi
+    done
+sign=(--force --sign "$identity" --options runtime)
+if [[ $mode == --release ]]; then sign+=(--timestamp); fi
+find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -name clamd -o -name freshclam -o -name python3.13 \) -print0 |
+    while IFS= read -r -d '' binary; do codesign "${sign[@]}" "$binary"; done
+codesign "${sign[@]}" "$app/Contents/MacOS/CareHelper"
+codesign "${sign[@]}" "$app"
+codesign --verify --deep --strict "$app"
+"$runtime/clamav/bin/clamd" --version
+"$runtime/clamav/bin/freshclam" --version
+mkdir "$work/test-home"
+env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/scanner.py" health
+echo '{"op":"overview"}' | env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/care.py" | grep '"ok": true'
+if [[ $mode == --release ]]; then
+    "$runtime/python/bin/python3" -B tests/live_scan.py "$app"
+    ditto -c -k --keepParent "$app" "$work/notary.zip"
+    xcrun notarytool submit "$work/notary.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$app"
+    spctl --assess --type execute "$app"
+    mkdir "$work/image"
+    mv "$app" "$work/image/"
+    ln -s /Applications "$work/image/Applications"
+    image="$work/Mac-Scanner-$version-$arch.dmg"
+    hdiutil create -quiet -srcfolder "$work/image" -volname 'Mac Scanner' -format UDZO "$image"
+    codesign "${sign[@]}" "$image"
+    xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$image"
+    xcrun stapler validate "$image"
+    mv "$image" build/
+else
+    dest="build/local-$arch"
+    mkdir -p "$dest"
+    [[ ! -e "$dest/Mac Scanner.app" ]] || { echo "Move the existing $dest/Mac Scanner.app before rebuilding." >&2; exit 1; }
+    mv "$app" "$dest/"
+    echo "Built $dest/Mac Scanner.app"
+fi

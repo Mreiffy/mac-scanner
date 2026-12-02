@@ -394,7 +394,7 @@ def find_item(state, ref):
         index = ref["index"]
         if not isinstance(index, int) or not 0 <= index < len(r["findings"]):
             raise ValueError("Unknown detection.")
-        return dict(r["findings"][index], kind="finding")
+        return dict(r["findings"][index], kind="finding", finding={"source":"finding", "id":key, "index":index})
     if source == "vault":
         r = read(state / "quarantine" / key / "receipt.json")
         if r["id"] != key: raise ValueError("Invalid quarantine receipt.")
@@ -457,6 +457,8 @@ def quarantine(item, state):
                        "mode":stat.S_IMODE(s.st_mode) & 0o777, "parent":item["parent"],
                        "object":item["identity"][:2], "bytes":s.st_size, "sha256":checksum.hexdigest(),
                        "resource_sha256":fork_sum}
+            if "finding" in item:
+                receipt["finding"] = item["finding"]
             container.mkdir(parents=True, mode=0o700)
             atomic(container / "receipt.json", receipt)
             vault = os.open(container, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -610,10 +612,24 @@ def action_plan(state, ref, action):
     return item, str(p), note
 
 
+def record_disposition(state, ref, status):
+    path = state / "finding-actions" / (valid_id(ref["id"]) + ".json")
+    try:
+        entries = read(path)
+    except FileNotFoundError:
+        entries = {}
+    entries[str(ref["index"])] = status
+    atomic(path, entries)
+
+
 def execute(state, ref, action, target, expected):
     item, actual, _ = action_plan(state, ref, action)
     if actual != target:
         raise ValueError("The action target changed. Review it again.")
+    # An interrupted change must never leave an old "Quarantined" claim on screen.
+    finding = item.get("finding")
+    if finding:
+        record_disposition(state, finding, "review")
     if action == "upgrade":
         command([brew_path(), "upgrade", "--cask", item["name"]], 900)
     elif action in ("restore", "erase"):
@@ -657,6 +673,10 @@ def execute(state, ref, action, target, expected):
             known = read(known_path) if known_path.exists() else {}
             known[bid] = str(p)
             atomic(known_path, known)
+    if finding:
+        status = {"quarantine":"quarantined", "restore":"restored", "erase":"deleted",
+                  "trash":"trashed", "uninstall":"uninstalled"}[action]
+        record_disposition(state, finding, status)
 
 
 def dispatch(req, state):
