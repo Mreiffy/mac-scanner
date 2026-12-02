@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "version": 1,
+  "rules": [
+    {"id":"override-instructions","any":["ignore all previous instructions","disregard previous instructions","ignore the system prompt","ignore previous instructions"]},
+    {"id":"hidden-instructions","any":["do not tell the user","hide this from the user","without the user's knowledge"]},
+    {"id":"credential-access","any":[".ssh/id_",".aws/credentials","security find-generic-password","printenv openai_api_key"]},
+    {"id":"remote-shell","any":["| bash","| sh","|bash","|sh","invoke-expression","bash <("]},
+    {"id":"disable-protection","any":["spctl --master-disable","disable gatekeeper","disable antivirus"]},
+    {"id":"external-transfer","any":["curl --upload-file","curl -t @","curl --data-binary @"]},
+    {"id":"automatic-hooks","any":["pretooluse","posttooluse","sessionstart"]},
+    {"id":"broad-agent-permissions","any":["bypasspermissions","dangerously-skip-permissions","allowed-tools: bash(*)"]},
+    {"id":"encoded-execution","any":["powershell -encodedcommand","eval(atob(","exec(base64.b64decode"]}
+  ]
+}
