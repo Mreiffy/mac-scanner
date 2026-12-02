@@ -108,7 +108,12 @@ function renderCare() {
     for(const v of careVault) {
       const r=node("div","","detail");r.append(node("strong",v.reason),node("div",v.path),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
       const actions=node("div","","row-actions"),ref={source:"vault",id:v.id};
-      actions.append(careAction("Restore…",ref,"restore"),careAction("Delete permanently…",ref,"erase"));r.append(actions);box.append(r);
+      if (v.notice) r.append(node("p",v.notice,"meta"));
+      if (!v.blocked) {
+        actions.append(careAction(v.interrupted?"Finish restore…":"Restore…",ref,"restore"));
+        if (!v.interrupted) actions.append(careAction("Delete permanently…",ref,"erase"));
+      }
+      r.append(actions);box.append(r);
     }
   } else if(careTab==="performance") {
     box.append(node("h2","Performance"),control("Refresh activity",()=>requestCare("performance",{},"Measuring current activity…")));

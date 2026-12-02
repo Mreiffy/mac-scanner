@@ -154,7 +154,12 @@ def new_report(scope, roots):
 
 
 def scan_paths(endpoint, roots, report, emit, excluded):
+    selected = set(roots)
+    visited = set()
+    excluded_paths = {p.resolve() for p in excluded}
+    excluded_dirs = {(s.st_dev, s.st_ino) for p in excluded if p.is_dir() for s in (p.stat(),)}
     last_progress = 0
+
     def issue(path, reason):
         report["skipped"] += 1
         if len(report["issues"]) < MAX_DETAIL:
@@ -162,6 +167,8 @@ def scan_paths(endpoint, roots, report, emit, excluded):
 
     def inspect(path, directory_fd=None):
         nonlocal last_progress
+        if path in selected:
+            visited.add(path)
         target = path if directory_fd is None else path.name
         try:
             meta = os.stat(target, dir_fd=directory_fd, follow_symlinks=False)
@@ -218,12 +225,16 @@ def scan_paths(endpoint, roots, report, emit, excluded):
                   "detections": report["detections"], "skipped": report["skipped"]})
             last_progress = time.monotonic()
 
-    for root in roots:
-        if any(root == p or p in root.parents for p in excluded):
-            issue(root, "Scanner data is excluded")
+    for root in sorted(selected, key=lambda path: (len(path.parts), str(path))):
+        if root in visited:
             continue
         try:
             mode = root.lstat().st_mode
+            if not stat.S_ISLNK(mode):
+                resolved = root.resolve()
+                if resolved in excluded_paths or excluded_paths.intersection(resolved.parents):
+                    issue(root, "Scanner data is excluded")
+                    continue
         except OSError as exc:
             issue(root, exc.strerror)
             continue
@@ -234,13 +245,18 @@ def scan_paths(endpoint, roots, report, emit, excluded):
             issue(exc.filename or root, exc.strerror)
         for base, dirs, files, dirfd in os.fwalk(root, follow_symlinks=False, onerror=walk_error):
             base = Path(base)
+            if base in selected:
+                visited.add(base)
             keep = []
             for name in dirs:
                 p = base / name
                 if p in excluded:
                     continue
                 try:
-                    if stat.S_ISLNK(os.stat(name, dir_fd=dirfd, follow_symlinks=False).st_mode):
+                    entry = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+                    if (entry.st_dev, entry.st_ino) in excluded_dirs:
+                        continue
+                    if stat.S_ISLNK(entry.st_mode):
                         report["links"] += 1
                     else:
                         keep.append(name)

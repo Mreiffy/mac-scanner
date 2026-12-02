@@ -182,7 +182,8 @@ def inventory(state):
     photo_candidates = []
     usage = {}
     sizes = {}
-    used = set()
+    seen_hardlinks = set()
+    files_seen = 0
     timestamp = time.time()
     # Bound hashing work. Range and truncation are shown in the review.
     hash_files = hash_bytes = 0
@@ -190,10 +191,12 @@ def inventory(state):
         for p, s in walk_files(HOME / name, warnings):
             if getattr(s, "st_flags", 0) & 0x40000000:  # SF_DATALESS: skip cloud placeholders
                 continue
-            token = (s.st_dev, s.st_ino)
-            if token in used:
-                continue
-            used.add(token)
+            if s.st_nlink > 1:
+                token = (s.st_dev, s.st_ino)
+                if token in seen_hardlinks:
+                    continue
+                seen_hardlinks.add(token)
+            files_seen += 1
             usage[name] = usage.get(name,0) + s.st_size
             try:
                 item = record(p, s, "file", "")
@@ -210,7 +213,7 @@ def inventory(state):
             if s.st_size >= MIB and timestamp - s.st_mtime > 180 * DAY:
                 keep(groups["old"], dict(item, reason="Last modified over 180 days ago"))
             if s.st_nlink == 1 and 4096 <= s.st_size <= 512 * MIB:
-                if len(used) <= 80000:
+                if files_seen <= 80000:
                     sizes.setdefault(s.st_size, []).append(item)
                 else:
                     warnings["comparison_limit"] = True
@@ -349,14 +352,36 @@ def performance():
             "memory":sorted(rows, key=lambda r: -r["rss"])[:6], "load":os.getloadavg()[0]}
 
 
-def vault_list(state):
+def vault_list(state, reseal=False):
     rows = []
     for p in sorted((state / "quarantine").glob("*/receipt.json")):
         try:
             r = read(p)
-            if (p.parent / "payload.disabled").is_file():
-                rows.append(r)
-        except (ValueError, OSError):
+            if not isinstance(r, dict) or r.get("id") != p.parent.name or not all(
+                    isinstance(r.get(k), str) for k in ("time","path","reason")):
+                continue
+            payload = p.parent / "payload.disabled"
+            try:
+                entry = payload.lstat()
+            except FileNotFoundError:
+                if r.get("phase") == "restoring":
+                    rows.append(dict(r, interrupted=True, notice="Restore was interrupted. Verify the original file and finish restoring its permissions."))
+                continue
+            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or identity(entry)[:2] != r["object"]:
+                rows.append(dict(r, blocked=True, notice="The vault entry changed. Automatic file actions are unavailable."))
+                continue
+            if reseal and stat.S_IMODE(entry.st_mode):
+                # Only the exclusive overview worker recovers an interrupted permission change.
+                try:
+                    with payload.open("rb") as f:
+                        if not os.path.samestat(entry, os.fstat(f.fileno())):
+                            raise ValueError("Vault entry changed")
+                        os.fchmod(f.fileno(), 0)
+                except (OSError, ValueError):
+                    rows.append(dict(r, notice="The file is in the private vault, but its permissions could not be disabled."))
+                    continue
+            rows.append(r)
+        except (KeyError, ValueError, OSError):
             continue
     return sorted(rows, key=lambda r:r["time"], reverse=True)
 
@@ -440,17 +465,15 @@ def quarantine(item, state):
             container.mkdir(parents=True, mode=0o700)
             atomic(container / "receipt.json", receipt)
             vault = os.open(container, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            moved = False
             try:
                 current(item)
                 no_replace(source, p.name, vault, "payload.disabled")
-                moved = True
                 at_vault = os.stat("payload.disabled", dir_fd=vault, follow_symlinks=False)
                 if identity(at_vault)[:4] != item["identity"][:4] or at_vault.st_nlink != 1:
                     raise ValueError("The file changed during the move.")
                 os.fchmod(fd, 0)
             except BaseException:
-                if moved:
+                if os.path.lexists(container / "payload.disabled"):
                     try:
                         no_replace(vault, "payload.disabled", source, p.name)
                     except (OSError, ValueError):
@@ -462,13 +485,45 @@ def quarantine(item, state):
                 os.close(vault)
 
 
+def verify_vault_content(item, path, f):
+    before = os.fstat(f.fileno())
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or identity(before)[:2] != item["object"]:
+        raise ValueError("The vault item changed.")
+    checksum = hashlib.sha256()
+    for chunk in iter(lambda: f.read(MIB), b""):
+        checksum.update(chunk)
+    if item.get("sha256") and checksum.hexdigest() != item["sha256"]:
+        raise ValueError("The isolated file contents changed. The operation was blocked.")
+    if "resource_sha256" in item and resource_checksum(path) != item["resource_sha256"]:
+        raise ValueError("The isolated resource fork changed. The operation was blocked.")
+    if identity(before) != identity(path.lstat()):
+        raise ValueError("The file changed during verification.")
+
+
 def vault_action(item, state, action):
     container = state / "quarantine" / valid_id(item["id"])
     payload = container / "payload.disabled"
     original = Path(item["path"])
     vault = os.open(container, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        st = os.stat(payload.name, dir_fd=vault, follow_symlinks=False)
+        try:
+            st = os.stat(payload.name, dir_fd=vault, follow_symlinks=False)
+        except FileNotFoundError:
+            if action != "restore" or item.get("phase") != "restoring":
+                raise ValueError("The isolated copy is no longer in the vault.") from None
+            # A previous approved rename completed. Only finish the permission change on
+            # the very same file, after verifying its contents at the original location.
+            with checked_parent(original, item["parent"]) as dest:
+                fd = os.open(original.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=dest)
+                with os.fdopen(fd, "rb") as f:
+                    verify_vault_content(item, original, f)
+                    mode = stat.S_IMODE(os.fstat(fd).st_mode)
+                    if mode not in (0o400, item["mode"] & 0o777):
+                        raise ValueError("Permissions changed after restore. Check the file in Finder.")
+                    os.fchmod(fd, item["mode"] & 0o777)
+            (container / "receipt.json").unlink()
+            container.rmdir()
+            return
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or identity(st)[:2] != item["object"]:
             raise ValueError("The vault item changed. No action was taken.")
         if action not in ("restore", "erase"):
@@ -477,23 +532,13 @@ def vault_action(item, state, action):
         moved = False
         try:
             with payload.open("rb") as f:
-                before = os.fstat(f.fileno())
-                if not os.path.samestat(st, before):
-                    raise ValueError("The vault item changed.")
-                checksum = hashlib.sha256()
-                for chunk in iter(lambda: f.read(MIB), b""):
-                    checksum.update(chunk)
-                if item.get("sha256") and checksum.hexdigest() != item["sha256"]:
-                    raise ValueError("The isolated file contents changed. The operation was blocked.")
-                if "resource_sha256" in item and resource_checksum(payload) != item["resource_sha256"]:
-                    raise ValueError("The isolated resource fork changed. The operation was blocked.")
-                if identity(before) != identity(os.stat(payload.name, dir_fd=vault, follow_symlinks=False)):
-                    raise ValueError("The vault item changed.")
+                verify_vault_content(item, payload, f)
                 if action == "erase":
                     os.unlink(payload.name, dir_fd=vault)
                 else:
                     with checked_parent(original, item["parent"]) as dest:
                         try:
+                            atomic(container / "receipt.json", dict(item, phase="restoring"))
                             no_replace(vault, payload.name, dest, original.name)
                         except FileExistsError:
                             raise ValueError("The original destination is occupied. Restore requires an empty location.") from None
@@ -502,7 +547,7 @@ def vault_action(item, state, action):
                             os.fchmod(f.fileno(), item["mode"] & 0o777)
                         except OSError:
                             # The restored file remains readable, with execute permissions disabled.
-                            raise ValueError("The file was restored at its original path with read-only permissions. Check its permissions in Finder.") from None
+                            raise ValueError("The file is back at its original path with read-only permissions. Open Quarantine and choose Finish restore.") from None
         finally:
             if not moved and os.path.lexists(payload) and os.path.samestat(st, payload.lstat()):
                 os.chmod(payload, 0, follow_symlinks=False)
@@ -619,7 +664,7 @@ def dispatch(req, state):
             apps, update_issue = None, str(exc)
         return {"review":review, "performance":activity, "updates":apps, "update_issue":update_issue}
     if op == "overview":
-        return {"vault":vault_list(state), "review":read(state/"care-review.json") if (state/"care-review.json").exists() else None,
+        return {"vault":vault_list(state, reseal=True), "review":read(state/"care-review.json") if (state/"care-review.json").exists() else None,
                 "updates":read(state/"updates.json") if (state/"updates.json").exists() else None}
     if op == "updates": return updates(state)
     if op == "performance": return performance()
@@ -675,7 +720,7 @@ def main():
         req = json.load(sys.stdin)
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (APP_DATA/"scan.lock").open("a") as lock:
-            if req["op"] in ("inventory","combined","updates","apply","applyBatch"):
+            if req["op"] in ("overview","inventory","combined","updates","apply","applyBatch"):
                 try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError: raise ValueError("A scan or review is running. Try again when it finishes.") from None
             result = dispatch(req, APP_DATA)

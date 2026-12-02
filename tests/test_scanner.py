@@ -98,6 +98,31 @@ class ScannerTests(unittest.TestCase):
             scanner.scan_paths("fixture", [path], r, lambda e: None, set())
         self.assertEqual((r["checked"], r["skipped"]), (0, 1))
 
+    def test_overlapping_selections_check_each_file_once(self):
+        folder = self.files/"nested"
+        folder.mkdir()
+        path = folder/"sample"
+        path.write_text("fixture")
+        targets = [path, folder, self.files]
+        r = scanner.new_report("custom", targets)
+        with patch.object(scanner, "inspect_file", return_value=("detected", "Test")) as inspect:
+            scanner.scan_paths("fixture", targets, r, lambda e: None, set())
+        inspect.assert_called_once()
+        self.assertEqual((r["checked"], r["detections"]), (1, 1))
+
+    def test_explicit_alias_to_private_scanner_data_is_excluded(self):
+        self.data.mkdir()
+        entry = self.data/"private-report"
+        entry.write_text("fixture")
+        alias = self.files/"alias"
+        alias.symlink_to(self.data, target_is_directory=True)
+        target = alias/entry.name
+        r = scanner.new_report("custom", [target])
+        with patch.object(scanner, "inspect_file") as inspect:
+            scanner.scan_paths("fixture", [target], r, lambda e: None, {self.data})
+        inspect.assert_not_called()
+        self.assertEqual(r["skipped"], 1)
+
     def test_reports_findings_when_history_write_fails(self):
         sample = self.files/"harmless"
         sample.write_text("fixture")

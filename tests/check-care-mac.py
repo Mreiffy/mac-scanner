@@ -55,6 +55,15 @@ with tempfile.TemporaryDirectory() as tmp:
     leftover=next(row for row in reviewed["leftovers"] if row["bundle"] == bundle_id)
     ref={"source":"catalog","id":leftover["id"]}
     plan=query("plan",ref=ref,action="trash")
+    nested = root/"Applications/Utilities/Relocated Fixture.app/Contents"
+    nested.mkdir(parents=True)
+    (nested/"Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":bundle_id,"CFBundlePackageType":"APPL"}))
+    try:
+        query("apply",ref=ref,action="trash",target=plan["target"],expected=plan["expected"])
+        raise AssertionError("The remaining app copy should protect its cache")
+    except subprocess.CalledProcessError as exc:
+        assert "still uses its data" in exc.stdout and cache.exists(), exc.stdout
+    shutil.rmtree(nested.parent)  # Disposable second app fixture, owned by this test.
     query("apply",ref=ref,action="trash",target=plan["target"],expected=plan["expected"])
     assert not cache.exists()
     assert subprocess.run([str(helper),"evict",str(source),*care.identity(source.lstat())],capture_output=True).returncode != 0

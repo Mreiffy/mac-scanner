@@ -67,6 +67,30 @@ class CareTests(unittest.TestCase):
         self.assertEqual(self.p.stat().st_mode & 0o777, 0o751)
         self.assertEqual(care.vault_list(self.state), [])
 
+    def test_can_finish_an_interrupted_restore(self):
+        care.quarantine(self.item, self.state)
+        entry, = care.vault_list(self.state)
+        with patch.object(care.os, "fchmod", side_effect=PermissionError("fixture")):
+            with self.assertRaisesRegex(ValueError, "Finish restore"):
+                care.vault_action(entry, self.state, "restore")
+        self.assertEqual(self.p.stat().st_mode & 0o777, 0o400)
+        interrupted, = care.vault_list(self.state)
+        self.assertTrue(interrupted["interrupted"])
+        with self.assertRaises(ValueError):
+            care.vault_action(interrupted, self.state, "erase")
+        care.vault_action(interrupted, self.state, "restore")
+        self.assertEqual(self.p.stat().st_mode & 0o777, 0o751)
+        self.assertEqual(care.vault_list(self.state), [])
+
+    def test_overview_reseals_a_partly_quarantined_file(self):
+        care.quarantine(self.item, self.state)
+        entry, = care.vault_list(self.state)
+        payload = self.state/"quarantine"/entry["id"]/"payload.disabled"
+        payload.chmod(0o751)
+        result = care.dispatch({"op":"overview"}, self.state)
+        self.assertEqual(payload.stat().st_mode & 0o777, 0)
+        self.assertEqual(result["vault"][0]["id"], entry["id"])
+
     def test_erase_refuses_changed_content(self):
         care.quarantine(self.item, self.state)
         entry, = care.vault_list(self.state)

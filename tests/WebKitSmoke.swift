@@ -6,12 +6,25 @@ import WebKit
 func verifyScannerWindow() {
     let deadline = Date().addingTimeInterval(30)
     var testing = false
+    var cancelledUninstall = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         if Date() > deadline {
             fputs("The native interface did not complete its bridge check.\n", stderr)
             exit(1)
         }
         guard !testing, let web = NSApp.windows.compactMap({ $0.contentView as? WKWebView }).first else { return }
+        if let sheet = web.window?.attachedSheet {
+            func cancelButton(_ root: NSView) -> NSButton? {
+                if let b = root as? NSButton, b.title == "Cancel" { return b }
+                for child in root.subviews { if let b = cancelButton(child) { return b } }
+                return nil
+            }
+            if let view = sheet.contentView, let cancel = cancelButton(view) {
+                cancel.performClick(nil)
+                cancelledUninstall = true
+            }
+            return
+        }
         testing = true
         let check = """
         (() => {
@@ -23,7 +36,14 @@ func verifyScannerWindow() {
               Array.from(document.querySelectorAll('#care-nav button')).find(b => b.textContent === 'Performance').click();
               return false;
             }
-            return document.querySelector('#care-content').textContent.includes('Highest CPU use');
+            if (!window.requestedUninstall) {
+              if (!document.querySelector('#care-content').textContent.includes('Highest CPU use')) return false;
+              document.querySelector('#care-nav button').click();
+              document.querySelector('.uninstall-self').click();
+              window.requestedUninstall = true;
+              return false;
+            }
+            return document.querySelector('.uninstall-self')?.disabled === false;
           }
           if (document.getElementById('alert').textContent === 'This report is no longer available.') {
             window.checkedBridge = true;
@@ -38,9 +58,9 @@ func verifyScannerWindow() {
         """
         web.evaluateJavaScript(check) { result, _ in
             testing = false
-            if result as? Bool == true {
+            if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
                 timer.invalidate()
-                print("Native WebKit loaded the artwork, completed the scanner bridge round trip and displayed live Mac performance.")
+                print("Native WebKit loaded the artwork, completed the scanner bridge round trip displayed live Mac performance, and cancelled the native uninstall confirmation with the app intact.")
                 exit(0)
             }
         }
