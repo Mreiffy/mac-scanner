@@ -133,6 +133,15 @@ class UpdateFailure(RuntimeError):
         self.retry_after = retry_after
 
 
+def engine_environment():
+    env = dict(os.environ, LC_ALL="C", TZ="UTC")
+    # The database self-test creates a separate libclamav engine and reads this
+    # environment setting independently of FreshClam's config file.
+    if BUNDLED_ENGINE.parent.is_dir():
+        env["CVD_CERTS_DIR"] = str(BUNDLED_ENGINE / "certs")
+    return env
+
+
 def bundled_cert_config():
     if not BUNDLED_ENGINE.parent.is_dir():
         return ""
@@ -173,7 +182,7 @@ def update_definitions(database, temp):
     config.write_text(bundled_cert_config() + "DatabaseMirror database.clamav.net\nMaxAttempts 2\nConnectTimeout 20\nReceiveTimeout 90\n")
     args = [executable("freshclam"), "--stdout", "--config-file=" + str(config), "--datadir=" + str(database)]
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-                            env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+                            env=engine_environment())
     try:
         raw, _ = proc.communicate(timeout=900)
     except subprocess.TimeoutExpired:
@@ -219,7 +228,7 @@ def private_engine(database, temp):
                       'MaxScanTime 120000\nMaxThreads 2\n')
     with (temp / "engine.log").open("wb") as log:
         proc = subprocess.Popen([executable("clamd"), "--config-file=" + str(config)],
-                                stdout=log, stderr=log, start_new_session=True)
+                                stdout=log, stderr=log, start_new_session=True, env=engine_environment())
         try:
             until = time.monotonic() + 240
             while time.monotonic() < until:
