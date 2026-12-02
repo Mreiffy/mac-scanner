@@ -140,11 +140,34 @@ class CareTests(unittest.TestCase):
         self.assertFalse(self.p.exists())
         self.assertTrue(payload.exists())
 
+    def test_vault_is_accessible_when_cached_review_is_corrupt(self):
+        care.quarantine(self.item,self.state)
+        (self.state/"care-review.json").write_text("incomplete")
+        overview = care.dispatch({"op":"overview"}, self.state)
+        self.assertEqual(len(overview["vault"]), 1)
+        self.assertIsNone(overview["review"])
+        self.assertTrue(overview["notices"])
+
+    def test_system_and_self_bundle_identifiers_are_case_insensitive(self):
+        self.assertTrue(care.protected_bundle("COM.Apple.Finder"))
+        self.assertTrue(care.protected_bundle("IO.GITHUB.MREIFFY.MAC-FILE-SCANNER"))
+        self.assertFalse(care.protected_bundle("org.example.Fixture"))
+
     def test_hardlinks_are_not_quarantined(self):
         os.link(self.p,self.home/"other")
         item = care.record(self.p,self.p.lstat(),"finding","Test")
         with self.assertRaisesRegex(ValueError,"regular files"): care.quarantine(item,self.state)
         self.assertTrue(self.p.exists())
+
+    def test_legacy_entry_can_be_restored_but_cannot_be_erased_without_checksum(self):
+        care.quarantine(self.item, self.state)
+        item, = care.vault_list(self.state)
+        item.pop("sha256")
+        care.atomic(self.state/"quarantine"/item["id"]/"receipt.json", item)
+        with self.assertRaisesRegex(ValueError, "no saved checksum"):
+            care.vault_action(item, self.state, "erase")
+        care.vault_action(item, self.state, "restore")
+        self.assertEqual(self.p.read_bytes(), b"A harmless test")
 
     def test_vault_erase_only_removes_isolated_item(self):
         care.quarantine(self.item,self.state)

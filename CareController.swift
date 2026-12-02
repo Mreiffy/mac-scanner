@@ -63,6 +63,17 @@ final class CareController {
         }
     }
 
+    private func displayPath(_ text: String) -> String {
+        text.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator:
+                return "\\u{" + String(scalar.value, radix:16, uppercase:true) + "}"
+            default:
+                return scalar == "\\" ? "\\\\" : String(scalar)
+            }
+        }.joined()
+    }
+
     private func confirm(title: String, body: String, button: String, paths: [String] = [], approved: @escaping () -> Void) {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -73,7 +84,7 @@ final class CareController {
             let text = NSTextView(frame:list.bounds)
             text.isEditable = false
             text.isVerticallyResizable = true
-            text.string = paths.joined(separator:"\n")
+            text.string = paths.map(displayPath).joined(separator:"\n")
             text.font = .systemFont(ofSize:12)
             list.hasVerticalScroller = true
             list.documentView = text
@@ -126,7 +137,7 @@ final class CareController {
                   let label = labels[action] else { return }
             self.query(["op":"plan","ref":ref,"action":action]) { plan in
                 guard let target = plan["target"] as? String, let note = plan["note"] as? String else { return }
-                self.confirm(title:label + "?", body:note + "\n\n" + target, button:label) {
+                self.confirm(title:label + "?", body:self.displayPath(note) + "\n\n" + self.displayPath(target), button:label) {
                     self.query(["op":"apply","ref":ref,"action":action,"target":target,"expected":plan["expected"] ?? []]) { value in
                         self.send(["event":"careApplied","ref":ref,"operation":action,"value":value])
                     }
@@ -164,7 +175,7 @@ final class CareController {
             guard let identity = launchedBundle, identity == Self.bundleIdentity() else {
                 failure("The installed scanner changed. Reopen the current copy before uninstalling."); return
             }
-            confirm(title:"Uninstall Mac File Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + app.path, button:"Move app to Trash") {
+            confirm(title:"Uninstall Mac File Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + displayPath(app.path), button:"Move app to Trash") {
                 var coordination: NSError?
                 var moved = false
                 NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in

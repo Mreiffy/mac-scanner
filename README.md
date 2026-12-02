@@ -33,7 +33,7 @@ Results include signature names, file paths, and skipped items. **Show in Finder
 - **Quarantine** moves an individual detected file into a private vault on the same volume and disables its permissions. The app records the original path, identity, permissions, and a SHA-256 checksum. If the file changed after the scan, the app asks for a rescan.
 - **Mac care → Quarantine** lets you restore an item to its original folder or permanently delete the isolated copy. Restore verifies the recorded checksums and requires the original destination to be unoccupied. New receipts cover both data and resource forks. If a prior restore was interrupted after moving the file, **Finish restore** verifies that same file before restoring permissions.
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
-- For older reports that lack file identity information, run a fresh scan before removal. Cross-volume quarantine and multiply linked files require separate review.
+- For older reports that lack file identity information, run a fresh scan before removal. An older quarantine entry without a content checksum can be restored and rescanned before permanent deletion. Cross-volume quarantine and multiply linked files require separate review.
 
 ## Mac care
 

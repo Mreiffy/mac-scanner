@@ -125,6 +125,11 @@ def eligible_app(path):
             and not path.is_symlink() and path.is_dir() and not protected(path))
 
 
+def protected_bundle(identifier):
+    return (not isinstance(identifier, str) or identifier.lower().startswith("com.apple.")
+            or identifier.lower() == "io.github.mreiffy.mac-file-scanner")
+
+
 def app_info(path):
     source = path / "Contents/Info.plist"
     fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK)
@@ -254,7 +259,7 @@ def inventory(state):
                     continue
                 info = app_info(p)
                 bid = info.get("CFBundleIdentifier", "")
-                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bid) or bid.startswith("com.apple.") or bid == "io.github.mreiffy.mac-file-scanner":
+                if protected_bundle(bid):
                     continue
                 app = record(p, p.lstat(), "app", str(info.get("CFBundleShortVersionString", "Installed")), bundle=bid)
                 groups["apps"].append(app)
@@ -262,7 +267,7 @@ def inventory(state):
             except (OSError, ValueError, plistlib.InvalidFileException):
                 warnings["inaccessible"] += 1
     for bid, app_path in known.items():
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bid) or bid.startswith("com.apple."):
+        if protected_bundle(bid) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bid):
             continue
         for group, suffix in (("Caches",""),("Logs",""),("Preferences",".plist"),("Saved Application State",".savedState"),("Application Support","")):
             associated = HOME / "Library" / group / (bid + suffix)
@@ -533,6 +538,8 @@ def vault_action(item, state, action):
             raise ValueError("The vault item changed. No action was taken.")
         if action not in ("restore", "erase"):
             raise ValueError("Unsupported vault action.")
+        if action == "erase" and not item.get("sha256"):
+            raise ValueError("This older entry has no saved checksum. Restore and rescan it before permanent deletion.")
         os.chmod(payload, 0o400, follow_symlinks=False)
         moved = False
         try:
@@ -567,7 +574,7 @@ def detected_app(item):
     for p in Path(item["path"]).parents:
         if eligible_app(p):
             bid = app_info(p).get("CFBundleIdentifier", "")
-            if bid and not bid.startswith("com.apple.") and bid != "io.github.mreiffy.mac-file-scanner":
+            if bid and not protected_bundle(bid):
                 return p
     return None
 
@@ -583,6 +590,10 @@ def action_plan(state, ref, action):
     if kind == "update":
         return item, item["name"], "Homebrew will upgrade this installed cask."
     if kind == "vault":
+        if not item.get("sha256"):
+            if action == "erase":
+                raise ValueError("This older entry has no saved checksum. Restore and rescan it before permanent deletion.")
+            return item, item["path"], "This older entry has no saved content checksum. Restore the recorded file to its original location?"
         return item, item["path"], ("Restore the isolated file to its original location, with its original permissions."
             if action == "restore" else "Permanently delete the isolated copy. This cannot be undone.")
     p = current(item)
@@ -600,6 +611,8 @@ def action_plan(state, ref, action):
     if action == "quarantine": note = "Move this file to the private quarantine folder and disable its permissions."
     if kind in ("app-data","app-cache"):
         receipts = state / "removed-apps.json"
+        if protected_bundle(item.get("bundle")):
+            raise ValueError("This application’s data is protected.")
         if not receipts.exists() or read(receipts).get(item["bundle"]) != item["app"]:
             raise ValueError("The scanner has no matching uninstall record for this app data.")
         note += " This app-specific item can contain preferences or user data. Review its contents in Finder first."
@@ -639,7 +652,7 @@ def execute(state, ref, action, target, expected):
                                 installed_id = app_info(app)["CFBundleIdentifier"]
                             except (OSError, ValueError, plistlib.InvalidFileException):
                                 continue  # Launch Services also checks registered and running copies.
-                            if installed_id == item["bundle"]:
+                            if installed_id.casefold() == item["bundle"].casefold():
                                 raise ValueError("An installed copy of this app still uses its data. Uninstall it first.")
                         elif name.startswith(".") or name.lower().endswith(PACKAGES):
                             dirs.remove(name)
@@ -669,8 +682,27 @@ def dispatch(req, state):
             apps, update_issue = None, str(exc)
         return {"review":review, "performance":activity, "updates":apps, "update_issue":update_issue}
     if op == "overview":
-        return {"vault":vault_list(state, reseal=True), "review":read(state/"care-review.json") if (state/"care-review.json").exists() else None,
-                "updates":read(state/"updates.json") if (state/"updates.json").exists() else None}
+        value = {"vault":vault_list(state, reseal=True), "review":None, "updates":None, "notices":[]}
+        for key, filename in (("review", "care-review.json"), ("updates", "updates.json")):
+            try:
+                cached = read(state / filename)
+                if not isinstance(cached, dict) or not isinstance(cached.get("time"), str):
+                    raise ValueError("Invalid cache")
+                if key == "review":
+                    if not isinstance(cached.get("groups"), dict) or not isinstance(cached.get("warnings"), dict):
+                        raise ValueError("Invalid review")
+                    if not all(isinstance(cached["groups"].get(k, []), list) for k in GROUPS):
+                        raise ValueError("Invalid review groups")
+                    for group in GROUPS:
+                        cached["groups"].setdefault(group, [])
+                elif not isinstance(cached.get("items"), list):
+                    raise ValueError("Invalid update list")
+                value[key] = cached
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                value["notices"].append("Could not read the saved " + key + ". Run a fresh check.")
+        return value
     if op == "updates": return updates(state)
     if op == "performance": return performance()
     if op == "locate":

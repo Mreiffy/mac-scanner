@@ -85,7 +85,7 @@ do {
             }
             if url.pathExtension.lowercased() == "app" {
                 let bundleID = Bundle(url: url)?.bundleIdentifier
-                guard let id = bundleID, !id.hasPrefix("com.apple."), id != "io.github.mreiffy.mac-file-scanner" else {
+                guard let id = bundleID, !id.lowercased().hasPrefix("com.apple."), id.lowercased() != "io.github.mreiffy.mac-file-scanner" else {
                     throw failure("This app is protected.")
                 }
                 if !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {

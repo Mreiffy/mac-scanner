@@ -187,7 +187,7 @@ function receiveCare(e) {
     return;
   }
   const v=e.value;
-  if(e.op==="overview"){ careVault=v.vault;careReview=v.review;careUpdates=v.updates; }
+  if(e.op==="overview"){ careVault=v.vault;careReview=v.review;careUpdates=v.updates; if(v.notices?.length) el("care-status").textContent=v.notices.join(" "); }
   if(e.op==="combined"){ careReview=v.review; careMetrics=v.performance; careUpdates=v.updates; latestUpdateIssue=v.update_issue; combinedScanPending=true; }
   if(e.op==="inventory") careReview=v;
   if(e.op==="performance") careMetrics=v;
