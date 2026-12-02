@@ -7,6 +7,7 @@ final class CareController {
     private var confirming = false
     private var canCancelReview = false
     private var cancelledReview = false
+    private var running: [String:NSRunningApplication] = [:]
     var busy: Bool { task != nil || confirming }
     init(window: NSWindow, send: @escaping ([String: Any]) -> Void) {
         self.window = window
@@ -73,19 +74,30 @@ final class CareController {
         if busy { failure("Please wait for the current operation to finish."); return }
         switch op {
         case "overview", "inventory", "performance", "updates", "combined":
-            query(["op":op == "combined" ? "inventory" : op]) { value in
-                self.send(["event":"careData", "op":op == "combined" ? "inventory" : op, "value":value])
+            query(["op":op]) { result in
+                var value = result
+                if op == "performance" {
+                    self.running = [:]
+                    var apps: [[String:String]] = []
+                    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app != NSRunningApplication.current && app.bundleIdentifier != "com.apple.finder" {
+                        let id = UUID().uuidString
+                        self.running[id] = app
+                        apps.append(["id":id,"name":app.localizedName ?? "Application"])
+                    }
+                    value["running"] = apps
+                }
+                self.send(["event":"careData", "op":op, "value":value])
                 if op == "combined" { reviewCompleted() }
             }
         case "locate":
             guard let ref = body["ref"] as? [String: Any] else { return }
             query(["op":"locate","ref":ref]) { value in
-                if let p = value["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:p)]) }
+                if let paths = value["paths"] as? [String] { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath:$0) }) }
                 self.send(["event":"careIdle"])
             }
         case "act":
             let labels = ["trash":"Move to Trash","uninstall":"Uninstall app","quarantine":"Quarantine file",
-                          "restore":"Restore file","erase":"Delete permanently","upgrade":"Update app"]
+                          "restore":"Restore file","erase":"Delete permanently","upgrade":"Update app","evict":"Remove local download"]
             guard let ref = body["ref"] as? [String: Any], let action = body["operation"] as? String,
                   let label = labels[action] else { return }
             self.query(["op":"plan","ref":ref,"action":action]) { plan in
@@ -95,6 +107,12 @@ final class CareController {
                         self.send(["event":"careApplied","ref":ref,"operation":action,"value":value])
                     }
                 }
+            }
+        case "quitApp":
+            guard let id=body["id"] as? String, let app=running[id], !app.isTerminated else { failure("Refresh activity to see current apps."); return }
+            confirm(title:"Quit " + (app.localizedName ?? "app") + "?", body:"The app will receive a normal quit request and can ask you to save your work.", button:"Request quit") {
+                if app.terminate() { self.send(["event":"careIdle","message":"Quit requested. Refresh activity to check the result."]) }
+                else { self.failure("The app declined the quit request.") }
             }
         case "open":
             let destinations = ["activity":"file:///System/Applications/Utilities/Activity%20Monitor.app",

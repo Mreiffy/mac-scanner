@@ -1,6 +1,7 @@
 // Native Trash implementation. Recheck the reviewed inode inside file coordination.
 import AppKit
 import Darwin
+import ImageIO
 
 func fingerprint(_ path: String) throws -> [String] {
     var s = stat()
@@ -15,15 +16,54 @@ func failure(_ message: String) -> NSError {
     NSError(domain: "MacFileScanner", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
 }
 
+func photoHashes() throws {
+    let paths = try JSONDecoder().decode([String].self, from: FileHandle.standardInput.readDataToEndOfFile())
+    var results: [String: [String]] = [:]
+    for path in paths.prefix(800) {
+        autoreleasepool {
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true, kCGImageSourceThumbnailMaxPixelSize:64]
+            guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath:path) as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(src,0,options as CFDictionary),
+                  let buffer = CGContext(data:nil,width:9,height:8,bitsPerComponent:8,bytesPerRow:9,
+                      space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue),
+                  let pixels = buffer.data?.assumingMemoryBound(to:UInt8.self) else { return }
+            buffer.draw(image,in:CGRect(x:0,y:0,width:9,height:8))
+            var hash: UInt64 = 0, sum = 0
+            for y in 0..<8 {
+                for x in 0..<8 {
+                    let i = y*9+x
+                    hash = (hash << 1) | (pixels[i] > pixels[i+1] ? 1 : 0)
+                    sum += Int(pixels[i])
+                }
+            }
+            results[path] = [String(hash,radix:16),String(sum/64)]
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(results))
+}
+
 do {
     let args = Array(CommandLine.arguments.dropFirst())
-    guard args.count == 8, args[0] == "trash" else { throw failure("Expected a confirmed item and its file identity.") }
+    if args == ["photos"] { try photoHashes(); exit(0) }
+    guard args.count == 8, ["trash","evict"].contains(args[0]) else { throw failure("Expected a confirmed item and its file identity.") }
     let target = URL(fileURLWithPath: args[1])
     let address = target.resolvingSymlinksInPath().standardizedFileURL.path
     guard !["/System", "/bin", "/sbin", "/usr", "/private/etc", "/Library/Apple"].contains(where: { address == $0 || address.hasPrefix($0 + "/") }) else {
         throw failure("This macOS location is protected.")
     }
     let expected = Array(args.dropFirst(2))
+    if args[0] == "evict" {
+        guard try fingerprint(target.path) == expected else { throw failure("The file changed during review.") }
+        let flags = try target.resourceValues(forKeys: [.isUbiquitousItemKey,.ubiquitousItemIsUploadedKey,
+            .ubiquitousItemIsUploadingKey,.ubiquitousItemHasUnresolvedConflictsKey])
+        guard flags.isUbiquitousItem == true, flags.ubiquitousItemIsUploaded == true,
+              flags.ubiquitousItemIsUploading == false, flags.ubiquitousItemHasUnresolvedConflicts == false else {
+            throw failure("iCloud has not confirmed a fully uploaded, conflict-free copy.")
+        }
+        try FileManager.default.evictUbiquitousItem(at:target)
+        exit(0)
+    }
     var coordination: NSError?
     var operation: Error?
     NSFileCoordinator().coordinate(writingItemAt: target, options: .forDeleting, error: &coordination) { url in

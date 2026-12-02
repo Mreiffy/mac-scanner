@@ -1,5 +1,4 @@
 """Local inventory and guarded file actions used by the Mac care window."""
-import contextlib
 import ctypes
 import errno
 import fcntl
@@ -27,7 +26,7 @@ DAY = 86400
 PACKAGES = (".app", ".bundle", ".framework", ".photoslibrary", ".photolibrary", ".musiclibrary", ".library",
             ".pages", ".numbers", ".key", ".rtfd", ".pkg", ".sparsebundle")
 TOOLS = Path(__file__).resolve().parent.parent / "MacOS" / "CareHelper"
-GROUPS = ("cleanup", "large", "old", "duplicates", "apps", "cloud", "leftovers")
+GROUPS = ("cleanup", "large", "old", "duplicates", "apps", "cloud", "leftovers", "similar")
 
 
 def atomic(path, value):
@@ -105,8 +104,17 @@ def walk_files(base, warnings):
         warnings["inaccessible"] += 1
     for parent, dirs, names in os.walk(base, followlinks=False, onerror=error):
         here = Path(parent)
-        dirs[:] = [d for d in dirs if not d.startswith(".") and not d.lower().endswith(PACKAGES)
-                   and not (here / d).is_symlink()]
+        keep_dirs = []
+        for name in dirs:
+            if name.startswith(".") or name.lower().endswith(PACKAGES):
+                continue
+            try:
+                entry = (here / name).lstat()
+                if stat.S_ISDIR(entry.st_mode) and not getattr(entry, "st_flags", 0) & 0x40000000:
+                    keep_dirs.append(name)
+            except OSError:
+                warnings["inaccessible"] += 1
+        dirs[:] = keep_dirs
         for name in names:
             if name.startswith("."):
                 continue
@@ -129,6 +137,7 @@ def keep(items, item):
 def inventory(state):
     groups = {g: [] for g in GROUPS}
     warnings = {"inaccessible": 0, "comparison_limit": False}
+    photo_candidates = []
     sizes = {}
     used = set()
     timestamp = time.time()
@@ -142,7 +151,16 @@ def inventory(state):
             if token in used:
                 continue
             used.add(token)
-            item = record(p, s, "file", "")
+            try:
+                item = record(p, s, "file", "")
+            except OSError:
+                warnings["inaccessible"] += 1
+                continue
+            if p.suffix.lower() in (".jpg",".jpeg",".heic",".png",".tiff",".webp") and s.st_size <= 25 * MIB:
+                if len(photo_candidates) < 800:
+                    photo_candidates.append(item)
+                else:
+                    warnings["photo_limit"] = True
             if s.st_size >= 100 * MIB:
                 keep(groups["large"], dict(item, reason="100 MiB or larger"))
             if s.st_size >= MIB and timestamp - s.st_mtime > 180 * DAY:
@@ -178,6 +196,10 @@ def inventory(state):
             if timestamp - s.st_mtime > 30 * DAY and s.st_size and s.st_nlink == 1:
                 keep(groups["cleanup"], record(p, s, "junk", "User " + name.lower() + " · older than 30 days"))
 
+    if photo_candidates and TOOLS.is_file():
+        groups["similar"] = similar_photos(photo_candidates)
+    known_path = state / "removed-apps.json"
+    known = read(known_path) if known_path.exists() else {}
     for parent in (Path("/Applications"), HOME / "Applications"):
         for p in sorted(parent.glob("*.app")):
             try:
@@ -189,24 +211,54 @@ def inventory(state):
                     continue
                 app = record(p, p.lstat(), "app", str(info.get("CFBundleShortVersionString", "Installed")), bundle=bid)
                 groups["apps"].append(app)
-                for dirname in ("Caches", "Logs"):
-                    associated = HOME / "Library" / dirname / bid
-                    if associated.is_dir() and not associated.is_symlink():
-                        groups["leftovers"].append(record(associated, associated.lstat(), "app-cache",
-                            "Associated with " + p.name + " · " + dirname, bundle=bid, app=str(p)))
+                known[bid] = str(p)
             except (OSError, ValueError, plistlib.InvalidFileException):
                 warnings["inaccessible"] += 1
+    for bid, app_path in known.items():
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bid) or bid.startswith("com.apple."):
+            continue
+        for group, suffix in (("Caches",""),("Logs",""),("Preferences",".plist"),("Saved Application State",".savedState"),("Application Support","")):
+            associated = HOME / "Library" / group / (bid + suffix)
+            try:
+                if associated.exists() and not associated.is_symlink():
+                    groups["leftovers"].append(record(associated, associated.lstat(), "app-data",
+                        "Associated with " + Path(app_path).name + " · " + group, bundle=bid, app=app_path))
+            except OSError:
+                warnings["inaccessible"] += 1
 
-    cloud = HOME / "Library/CloudStorage"
-    for p, s in walk_files(cloud, warnings):
-        if s.st_size >= 100 * MIB:
-            keep(groups["cloud"], record(p, s, "cloud", "Cloud provider file · review in Finder"))
+    for cloud, kind in ((HOME / "Library/CloudStorage","cloud"),
+                        (HOME / "Library/Mobile Documents/com~apple~CloudDocs","icloud")):
+        for p, s in walk_files(cloud, warnings):
+            if s.st_size >= 100 * MIB:
+                keep(groups["cloud"], record(p, s, kind, "Cloud storage · review local copy"))
     for name, rows in groups.items():
         rows.sort(key=(lambda r: r["name"].lower()) if name in ("apps", "leftovers") else (lambda r: -r["bytes"]))
         del rows[LIMIT:]
     result = {"time": now(), "groups": groups, "warnings": warnings}
     atomic(state / "care-review.json", result)
     return result
+
+
+def similar_photos(candidates):
+    paths = [r["path"] for r in candidates]
+    proc = subprocess.run([str(TOOLS),"photos"], input=json.dumps(paths), text=True,
+                          capture_output=True, timeout=120, check=True)
+    fingerprints = json.loads(proc.stdout)
+    seen, rows = [], []
+    for item in candidates:
+        value = fingerprints.get(item["path"])
+        if value is None:
+            continue
+        h, brightness = int(value[0],16), int(value[1])
+        for prev, previous_hash, previous_brightness in seen:
+            if abs(brightness - previous_brightness) <= 15 and bin(h ^ previous_hash).count("1") <= 4:
+                rows.append(dict(item, id=str(uuid.uuid4()), kind="similar", keeper=prev,
+                                 reason="Visually similar to " + prev["path"]))
+                break
+        else:
+            seen.append((item,h,brightness))
+        if len(rows) >= LIMIT: break
+    return rows
 
 
 def brew_path():
@@ -370,7 +422,7 @@ def action_plan(state, ref, action):
     item = find_item(state, ref)
     kind = item["kind"]
     allowed = {"finding":("quarantine","trash","uninstall"), "file":("trash",), "junk":("trash",),
-               "duplicate":("trash",), "app":("uninstall",), "app-cache":("trash",), "vault":("restore","erase"),
+               "duplicate":("trash",), "app":("uninstall",), "app-cache":("trash",), "app-data":("trash",), "icloud":("evict",), "vault":("restore","erase"),
                "update":("upgrade",)}
     if action not in allowed.get(kind, ()):
         raise ValueError("This action is unavailable for the selected item.")
@@ -381,6 +433,8 @@ def action_plan(state, ref, action):
             if action == "restore" else "Permanently delete the isolated copy. This cannot be undone.")
     p = current(item)
     if protected(p): raise ValueError("This location is protected.")
+    if action == "evict":
+        return item, str(p), "Remove only the local download. macOS must confirm the file is fully uploaded to iCloud."
     if action == "uninstall":
         target = detected_app(item) if kind == "finding" else p
         if not target or not eligible_app(target):
@@ -390,6 +444,8 @@ def action_plan(state, ref, action):
         raise ValueError("This file is inside an app bundle. Use Review app removal to preserve the bundle as a unit.")
     note = "Move this item to the macOS Trash. You can recover it from Trash until it is emptied."
     if action == "quarantine": note = "Move this file to the private quarantine folder and disable its permissions."
+    if kind in ("app-data","app-cache"):
+        note += " This app-specific item can contain preferences or user data. Review its contents in Finder first."
     if kind == "duplicate": note += " The matching copy will be checked again and kept at " + item["keeper"]["path"]
     return item, str(p), note
 
@@ -411,14 +467,30 @@ def execute(state, ref, action, target, expected):
         p = Path(actual)
         if identity(p.lstat()) != expected:
             raise ValueError("The selected item changed while the confirmation was open.")
-        if item["kind"] == "app-cache" and Path(item["app"]).exists():
-            raise ValueError("Uninstall the associated app before removing its cache or logs.")
-        command([str(TOOLS), "trash", str(p), *expected], 60)
+        if item["kind"] in ("app-cache","app-data") and Path(item["app"]).exists():
+            raise ValueError("Uninstall the associated app before removing its data.")
+        if action == "uninstall":
+            bid = app_info(p).get("CFBundleIdentifier")
+        command([str(TOOLS), "evict" if action == "evict" else "trash", str(p), *expected], 60)
+        if action == "uninstall" and bid:
+            known_path = state / "removed-apps.json"
+            known = read(known_path) if known_path.exists() else {}
+            known[bid] = str(p)
+            atomic(known_path, known)
 
 
 def dispatch(req, state):
     op = req["op"]
     if op == "inventory": return inventory(state)
+    if op == "combined":
+        review = inventory(state)
+        activity = performance()
+        try:
+            apps = updates(state)
+            update_issue = ""
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            apps, update_issue = None, str(exc)
+        return {"review":review, "performance":activity, "updates":apps, "update_issue":update_issue}
     if op == "overview":
         return {"vault":vault_list(state), "review":read(state/"care-review.json") if (state/"care-review.json").exists() else None,
                 "updates":read(state/"updates.json") if (state/"updates.json").exists() else None}
@@ -426,10 +498,13 @@ def dispatch(req, state):
     if op == "performance": return performance()
     if op == "locate":
         item = find_item(state, req["ref"])
-        return {"path":str(current(item)) if item.get("identity") else item["path"]}
+        paths = [str(current(item)) if item.get("identity") else item["path"]]
+        if item.get("kind") in ("similar","duplicate"):
+            paths.append(str(current(item["keeper"])))
+        return {"paths":paths}
     if op == "plan":
         _, target, note = action_plan(state, req["ref"], req["action"])
-        snapshot = identity(Path(target).lstat()) if req["action"] in ("trash","uninstall") else []
+        snapshot = identity(Path(target).lstat()) if req["action"] in ("trash","uninstall","evict") else []
         return {"target":target, "note":note, "expected":snapshot}
     if op == "apply":
         execute(state, req["ref"], req["action"], req["target"], req["expected"])
@@ -443,7 +518,7 @@ def main():
         req = json.load(sys.stdin)
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (APP_DATA/"scan.lock").open("a") as lock:
-            if req["op"] in ("inventory","updates","apply"):
+            if req["op"] in ("inventory","combined","updates","apply"):
                 try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError: raise ValueError("A scan or review is running. Try again when it finishes.") from None
             result = dispatch(req, APP_DATA)

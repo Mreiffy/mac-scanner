@@ -123,6 +123,10 @@ function showResult(r) {
   for (const path of r.roots) box.append(node("div", path, "path-detail detail"));
   if (r.definitions) box.append(node("p", "Definitions checked " + stamp(r.definitions.checked) +
     " · Daily database " + r.definitions.versions.daily, "meta"));
+  if (combinedScanPending) {
+    box.append(control("View Mac care review",()=>goCare(),"secondary"));
+    combinedScanPending = false;
+  }
   el("result-title").focus();
 }
 window.receiveScanner = function(event) {

@@ -14,3 +14,5 @@ jobs:
         run: ./build-mac.sh
       - name: Exercise the native window and bridge
         run: ./tests/check-window.sh
+      - name: Exercise native Mac care tools
+        run: /usr/bin/python3 tests/check-care-mac.py

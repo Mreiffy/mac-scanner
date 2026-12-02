@@ -8,6 +8,7 @@ import zipfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import scanner
+import care
 
 
 def main():
@@ -26,6 +27,18 @@ def main():
         assert r["state"] == "finished" and r["definitions"] and r["skipped"] == 0, r
         assert r["checked"] == 3 and r["detections"] == 2, r
         assert {Path(f["path"]).name for f in r["findings"]} == {"av-test.txt", "archive.zip"}, r
+
+        for index, finding in enumerate(r["findings"]):
+            ref = {"source":"finding","id":r["id"],"index":index}
+            care.execute(root/"state", ref, "quarantine", finding["path"], [])
+            assert not Path(finding["path"]).exists()
+        for item in care.vault_list(root/"state"):
+            ref = {"source":"vault","id":item["id"]}
+            action = "restore" if item["path"].endswith(".zip") else "erase"
+            care.execute(root/"state", ref, action, item["path"], [])
+        assert (samples/"archive.zip").is_file() and not (samples/"av-test.txt").exists()
+        assert not care.vault_list(root/"state")
+        print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")
 
 
 if __name__ == "__main__":

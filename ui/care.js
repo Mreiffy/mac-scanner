@@ -1,8 +1,9 @@
 "use strict";
 const careTabs = {"review":"Overview","cleanup":"Cleanup","storage":"Storage","apps":"Apps","performance":"Performance","vault":"Quarantine"};
+let combinedScanPending = false, latestUpdateIssue = "";
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null, careBusy = false;
 const completedActions = new Map();
-const storageSections = {large:"Large files", old:"Older files", duplicates:"Verified duplicates", cloud:"Large cloud files"};
+const storageSections = {large:"Large files", old:"Older files", duplicates:"Verified duplicates", similar:"Similar photos", cloud:"Large cloud files"};
 function sizeText(bytes) {
   if (bytes < 1024) return bytes + " B";
   const units = ["KiB","MiB","GiB","TiB"];
@@ -23,7 +24,7 @@ function lockCare(value, message="", cancellable=false) {
 function requestCare(op, extra={}, message="Working…") {
   if (careBusy) return;
   error("");
-  if (send("care",{op,...extra})) lockCare(true,message,["inventory","combined"].includes(op));
+  if (send("care",{op,...extra})) lockCare(true,message,op==="inventory");
 }
 function careAction(label, ref, operation) {
   const key=[ref.source,ref.id,ref.index].join("/");
@@ -47,13 +48,14 @@ function listRows(box, title, rows, countLabel=true) {
     const row=node("div","","detail");
     row.append(node("strong",item.name || item.path),node("div",item.reason,"meta"));
     if (item.path && item.name) row.append(node("div",item.path,"detail-path"));
-    if (item.bytes !== undefined && !["app","app-cache"].includes(item.kind)) row.append(node("span",sizeText(item.bytes),"meta"));
+    if (item.bytes !== undefined && !["app","app-cache","app-data"].includes(item.kind)) row.append(node("span",sizeText(item.bytes),"meta"));
     const actions=node("div","","row-actions");
     const ref={source:item.kind==="update"?"updates":"catalog",id:item.id};
-    if (item.kind!=="update") actions.append(control("Show in Finder",()=>requestCare("locate",{ref},"Locating item…"),"text-button"));
+    if (item.kind!=="update") actions.append(control(["similar","duplicate"].includes(item.kind)?"Show both in Finder":"Show in Finder",()=>requestCare("locate",{ref},"Locating item…"),"text-button"));
     if (item.kind==="app") actions.append(careAction("Uninstall…",ref,"uninstall"));
     else if (item.kind==="update") actions.append(careAction("Update…",ref,"upgrade"));
-    else if (item.kind!=="cloud") actions.append(careAction("Move to Trash…",ref,"trash"));
+    else if (item.kind==="icloud") actions.append(careAction("Remove local download…",ref,"evict"));
+    else if (!["cloud","similar"].includes(item.kind)) actions.append(careAction("Move to Trash…",ref,"trash"));
     row.append(actions); section.append(row);
   }
   box.append(section);
@@ -71,8 +73,8 @@ function renderCare() {
     b.setAttribute("aria-pressed",String(tab===careTab));nav.append(b);
   }
   if(careTab==="review") {
-    box.append(node("h2","Review your Mac"),node("p","Find reclaimable storage and installed apps, then run a quick malware scan with freshly checked definitions.","intro"),
-      control("Review my Mac",()=>requestCare("combined",{},"Reviewing local files and apps. A quick malware scan follows…"),"care-primary"));
+    box.append(node("h2","Review your Mac"),node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
+      control("Review my Mac",()=>requestCare("combined",{},"Reviewing files, apps, activity, and updates. A quick malware scan follows…"),"care-primary"));
     if(careReview) {
       box.append(node("p","Latest storage review · "+stamp(careReview.time),"meta"));
       const metrics=node("div","","metrics");
@@ -80,6 +82,7 @@ function renderCare() {
         metrics.append(control(careReview.groups[k].length+" "+label,()=>{careTab=tab;renderCare();},"text-button"));
       box.append(metrics);
     }
+    if (latestUpdateIssue) box.append(node("p","App update check unavailable: "+latestUpdateIssue,"meta"));
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
     box.append(control("Uninstall Mac File Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
   } else if(careTab==="vault") {
@@ -104,19 +107,25 @@ function renderCare() {
         }
       }
     }
+    if (careMetrics?.running?.length) {
+      box.append(node("h2","Running apps"));
+      for (const app of careMetrics.running) {
+        const row=node("div","","compact-row"); row.append(node("span",app.name),control("Request quit…",()=>requestCare("quitApp",{id:app.id},"Preparing your confirmation…"),"text-button")); box.append(row);
+      }
+    }
     links(box,[["Open Activity Monitor","activity"],["Manage login items","login"]]);
   } else {
-    const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching cache and logs, or check for updates."};
+    const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching data, or check for updates."};
     box.append(node("h2",careTabs[careTab]),node("p",descriptions[careTab],"meta"),
       control(careReview?"Refresh file review":"Review files and apps",()=>requestCare("inventory",{},"Reviewing local files and apps…")));
     if(careReview) {
       box.append(node("p","Reviewed "+stamp(careReview.time)+" · Up to 120 items per group","meta"));
       const w=careReview.warnings;
-      if(w.inaccessible || w.comparison_limit) box.append(node("p",[w.inaccessible? w.inaccessible+" inaccessible or changed items":"",w.comparison_limit?"Duplicate comparison reached its work limit":""].filter(Boolean).join(" · "),"meta"));
+      if(w.inaccessible || w.comparison_limit || w.photo_limit) box.append(node("p",[w.inaccessible? w.inaccessible+" inaccessible or changed items":"",w.comparison_limit?"Duplicate comparison reached its work limit":"",w.photo_limit?"Photo comparison limited to 800 images":""].filter(Boolean).join(" · "),"meta"));
       const g=careReview.groups;
       if(careTab==="cleanup") listRows(box,"Cache and log files",g.cleanup);
-      if(careTab==="storage") for(const [k,label] of Object.entries(storageSections)) listRows(box,label,g[k]);
-      if(careTab==="apps"){ listRows(box,"Installed apps",g.apps);listRows(box,"Associated caches and logs",g.leftovers); }
+      if(careTab==="storage") for(const [k,label] of Object.entries(storageSections)) listRows(box,label,g[k] || []);
+      if(careTab==="apps"){ listRows(box,"Installed apps",g.apps);listRows(box,"Associated app data",g.leftovers); }
     }
     if(careTab==="apps") {
       box.append(node("h2","App updates"),control("Check Homebrew updates",()=>requestCare("updates",{},"Refreshing Homebrew and checking installed casks…")));
@@ -130,11 +139,11 @@ function receiveCare(e) {
   if(e.event==="careNotice"){error(e.message);return;}
   lockCare(false);
   if(e.event==="careError") { error(e.message); return; }
-  if(e.event==="careIdle") return;
+  if(e.event==="careIdle") { if(e.message) el("care-status").textContent=e.message; return; }
   if(e.event==="careApplied") {
     careVault=e.value.vault;
     const k=[e.ref.source,e.ref.id,e.ref.index].join("/");
-    const label={trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated"}[e.operation];
+    const label={trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated",evict:"Local download removed"}[e.operation];
     completedActions.set(k,label);
     for(const b of [...document.querySelectorAll("[data-ref]")].filter(b=>b.dataset.ref===k)) b.replaceWith(node("span",label,"meta"));
     renderCare(); el("announce").textContent=label; el("care-status").textContent=label;
@@ -142,9 +151,10 @@ function receiveCare(e) {
   }
   const v=e.value;
   if(e.op==="overview"){ careVault=v.vault;careReview=v.review;careUpdates=v.updates; }
+  if(e.op==="combined"){ careReview=v.review; careMetrics=v.performance; careUpdates=v.updates; latestUpdateIssue=v.update_issue; combinedScanPending=true; }
   if(e.op==="inventory") careReview=v;
   if(e.op==="performance") careMetrics=v;
-  if(e.op==="updates") careUpdates=v;
+  if(e.op==="updates"){careUpdates=v;latestUpdateIssue="";}
   renderCare();
 }
 el("show-care").onclick=()=>goCare();
