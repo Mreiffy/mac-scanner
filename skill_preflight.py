@@ -91,6 +91,11 @@ def fetch(url, limit, *, feed=False):
                 if not location: raise Incomplete("invalid_redirect")
                 url = urljoin(url,location)
                 continue
+            if response.status == 429 or (response.status == 403 and
+                    (response.getheader("X-RateLimit-Remaining") == "0" or response.getheader("Retry-After"))):
+                raise Incomplete("source_rate_limited")
+            if response.status == 404: raise Incomplete("source_not_found")
+            if response.status == 403: raise Incomplete("public_access_denied")
             if response.status != 200: raise Incomplete("download_unavailable")
             if response.getheader("Content-Encoding","identity").lower() != "identity":
                 raise Incomplete("unsupported_transfer_encoding")

@@ -323,6 +323,7 @@ function renderPreflightResults() {
     if (value.scope) card.append(node("p",value.scope === "document" ? "Checked this Markdown file only." :
       "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.")));
     if (value.reasons.length) card.append(node("p",value.reasons.map(reason=>reason.replace(/[-_]/g," ")).join(" · ")));
+    if (value.reasons.includes("source_rate_limited")) card.append(node("p","Try again later or check a direct public ZIP of the skill.","meta"));
     if (value.rule_version) card.append(node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions.daily || "unavailable"),"meta"));
     results.append(card);
   }

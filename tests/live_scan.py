@@ -93,9 +93,8 @@ def main():
             kept.unlink()
             kept.parent.rmdir()
         print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
-        revision = os.environ.get("GITHUB_SHA") or subprocess.check_output(
-            ["git","rev-parse","HEAD"],cwd=Path(__file__).parent,text=True).strip()
-        folder_url = f"https://github.com/Mreiffy/mac-scanner/tree/{revision}/tests/fixtures/review-skill"
+        # A published fixture also works from forks, release tarballs and local worktrees.
+        folder_url = "https://github.com/Mreiffy/mac-scanner/tree/e0fecade562480afc8bc841441f6347cff0d9818/tests/fixtures/review-skill"
         flagged = subprocess.run([str(resources/"mac-scanner-preflight"),"--skill","--keep","--",folder_url],
                                  env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
         decision = json.loads(flagged.stdout)
