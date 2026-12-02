@@ -5,7 +5,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var window: NSWindow!
     private var web: WKWebView!
     private lazy var care = CareController(window: window, send: { [weak self] event in self?.send(event) })
-    private var worker: Process?
+    private var worker: Process? // Non-nil only during a scan.
+    private var session: (process: Process, input: FileHandle)?
+    private let workerInput = DispatchQueue(label:"MacScanner.workerInput")
+    private let historyQueue = DispatchQueue(label:"MacScanner.history", qos:.utility)
+    private var historyGeneration = 0
+    private let memoryPressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning, .critical], queue:.main)
+    private var retireAfterScan = false
     private var selected: [URL] = []
     private var ready = false
     private var awaitingQuit = false
@@ -18,6 +24,11 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var index: URL { assets.appendingPathComponent("ui/index.html") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        memoryPressure.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            if self.worker == nil { self.closeSession() } else { self.retireAfterScan = true }
+        }
+        memoryPressure.resume()
         let appMenu = NSMenu()
         let appItem = NSMenuItem()
         appMenu.addItem(appItem)
@@ -209,16 +220,25 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     private func sendHistory() {
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey]
-        let files = (try? FileManager.default.contentsOfDirectory(at: history, includingPropertiesForKeys: Array(keys))) ?? []
-        let dated = files.filter { $0.pathExtension == "json" }.map { url in
-            (url, (try? url.resourceValues(forKeys: keys).contentModificationDate) ?? Date.distantPast)
+        historyGeneration += 1
+        let generation = historyGeneration
+        let directory = history
+        historyQueue.async {
+            let keys: Set<URLResourceKey> = [.contentModificationDateKey]
+            let files = (try? FileManager.default.contentsOfDirectory(at:directory, includingPropertiesForKeys:Array(keys))) ?? []
+            let dated = files.filter { $0.pathExtension == "json" }.map { url in
+                (url, (try? url.resourceValues(forKeys:keys).contentModificationDate) ?? Date.distantPast)
+            }
+            let rows = dated.sorted { $0.1 > $1.1 }.prefix(30).compactMap { pair -> [String:Any]? in
+                let id = pair.0.deletingPathExtension().lastPathComponent
+                guard UUID(uuidString:id) != nil, let data = try? Data(contentsOf:pair.0),
+                      let r = try? JSONSerialization.jsonObject(with:data) as? [String:Any], r["id"] as? String == id else { return nil }
+                return r.filter { ["id","scope","state","checked","detections","skipped","finished"].contains($0.key) }
+            }
+            DispatchQueue.main.async {
+                if self.historyGeneration == generation { self.send(["event":"history", "items":rows]) }
+            }
         }
-        let rows = dated.sorted { $0.1 > $1.1 }.prefix(30).compactMap { pair -> [String: Any]? in
-            guard let r = report(pair.0.deletingPathExtension().lastPathComponent) else { return nil }
-            return r.filter { ["id", "scope", "state", "checked", "detections", "skipped", "finished"].contains($0.key) }
-        }
-        send(["event": "history", "items": rows])
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -301,7 +321,15 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
-    private func start(scope: String, paths: [URL]? = nil) {
+    private func closeSession() {
+        if let input = session?.input {
+            // EOF releases the private engine and exits the window worker.
+            workerInput.async { try? input.close() }
+        }
+        session = nil
+    }
+
+    private func makeSession() throws -> (process: Process, input: FileHandle) {
         let task = Process()
         task.executableURL = WorkerRuntime.python
         #if SCANNER_UI_TEST
@@ -309,44 +337,73 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         #else
         let script = "scanner.py"
         #endif
-        task.arguments = ["-I", "-B", assets.appendingPathComponent(script).path, "--json", scope] +
-            (scope == "custom" ? ["--"] + (paths ?? selected).map { $0.path } : [])
-        let out = Pipe()
+        task.arguments = ["-I", "-B", assets.appendingPathComponent(script).path, "--window-session"]
+        let out = Pipe(), input = Pipe()
         task.standardOutput = out
+        task.standardInput = input
         task.standardError = FileHandle.standardError
-        do { try task.run() }
-        catch { self.error("Could not start the scan worker. Reinstall the app or check the runtime used by your source build."); return }
-        worker = task
-        cancelRequested = false
-        DispatchQueue.global(qos: .userInitiated).async {
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try task.run()
+        DispatchQueue.global(qos:.userInitiated).async {
             var buffer = Data()
-            var finalEvent: [String: Any]?
             let reader = out.fileHandleForReading
             while true {
                 let chunk = reader.availableData
                 if chunk.isEmpty { break }
                 buffer.append(chunk)
-                while let newline = buffer.firstIndex(of: 10) {
+                while let newline = buffer.firstIndex(of:10) {
                     let line = Data(buffer[..<newline])
                     buffer.removeSubrange(...newline)
-                    guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if event["event"] as? String == "result" { finalEvent = event }
-                    else { DispatchQueue.main.async { self.send(event) } }
+                    guard let event = try? JSONSerialization.jsonObject(with:line) as? [String:Any] else { continue }
+                    DispatchQueue.main.async {
+                        guard self.worker === task else { return }
+                        self.send(event)
+                        if event["event"] as? String == "result" {
+                            self.worker = nil
+                            if self.cancelRequested || self.retireAfterScan || self.awaitingQuit { self.closeSession() }
+                            self.sendHistory()
+                            self.sendDefinitionHealth()
+                            if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate:true) }
+                        }
+                    }
                 }
             }
             task.waitUntilExit()
-            let result = finalEvent
             DispatchQueue.main.async {
-                self.worker = nil
-                if let event = result { self.send(event) }
-                else {
-                    self.error(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before it could save a report.")
+                if self.session?.process === task { self.closeSession() }
+                if self.worker === task {
+                    self.worker = nil
+                    self.error(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before saving a result. Start the scan again.")
+                    if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate:true) }
                 }
-                self.sendHistory()
-                self.sendDefinitionHealth()
-                if self.awaitingQuit { NSApp.reply(toApplicationShouldTerminate: true) }
             }
         }
+        return (task, input.fileHandleForWriting)
+    }
+
+    private func start(scope: String, paths: [URL]? = nil) {
+        do {
+            let selection = scope == "custom" ? (paths ?? selected).map { $0.path } : []
+            var request = try JSONSerialization.data(withJSONObject:["scope":scope, "paths":selection])
+            request.append(10)
+            if session?.process.isRunning != true {
+                closeSession()
+                session = try makeSession()
+            }
+            guard let current = session else { return }
+            worker = current.process
+            cancelRequested = false
+            retireAfterScan = false
+            let message = request
+            workerInput.async {
+                do { try current.input.write(contentsOf:message) }
+                catch {
+                    DispatchQueue.main.async {
+                        if self.worker === current.process && current.process.isRunning { current.process.terminate() }
+                    }
+                }
+            }
+        } catch { error("Could not start the scan worker. Check the app installation and try again.") }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -359,7 +416,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             send(["event":"careNotice", "message":"Wait for the current operation to finish before quitting."])
             return .terminateCancel
         }
-        guard let task = worker, task.isRunning else { return .terminateNow }
+        guard let task = worker, task.isRunning else { closeSession(); return .terminateNow }
         if awaitingQuit { return .terminateLater }
         let alert = NSAlert()
         alert.messageText = "Cancel this scan and quit?"

@@ -282,6 +282,44 @@ class ScannerTests(unittest.TestCase):
             update.assert_not_called()
             self.assertIn("already running", r["message"])
 
+    def test_window_engine_reuses_only_the_verified_unchanged_database(self):
+        database = self.data / "definitions"
+        database.mkdir(parents=True)
+        for name in scanner.DATABASES:
+            (database / (name + ".cvd")).write_bytes(b"database fixture")
+        (self.files / "one").touch()
+        definitions = {"versions": dict.fromkeys(scanner.DATABASES, "1")}
+        loads, releases = [], []
+        @contextlib.contextmanager
+        def engine(_, scratch):
+            loads.append(scratch)
+            try:
+                yield str(scratch / "engine.sock")
+            finally:
+                releases.append(scratch)
+        pool = scanner.WindowEngine()
+        self.addCleanup(pool.close)
+        with patch.object(scanner, "private_engine", side_effect=engine), patch.object(scanner, "reply", return_value="PONG"), \
+             patch.object(scanner.socket, "socket"), patch.object(scanner, "executable", return_value=__file__), \
+             patch.object(scanner, "inspect_file", return_value=("clear", "")) as inspect, \
+             patch.object(scanner, "update_definitions", return_value=definitions) as update:
+            def run():
+                return scanner.run_scan("custom", [self.files], lambda _:None, self.data, pool)
+            self.assertFalse(run()["engine_reused"])
+            self.assertTrue(run()["engine_reused"])
+            (database / "daily.cvd").write_bytes(b"replacement with the same version")
+            self.assertFalse(run()["engine_reused"])
+            pool.deadline = 0
+            self.assertFalse(run()["engine_reused"])
+            self.assertEqual(inspect.call_count, 4)
+            self.assertEqual(len(loads), 3)
+            update.side_effect = RuntimeError("offline")
+            self.assertEqual(run()["state"], "failed")
+            self.assertEqual(update.call_count, 5)
+            self.assertEqual(inspect.call_count, 4)
+            self.assertEqual(releases, loads)
+            self.assertIsNone(pool.endpoint)
+
     def test_truncated_engine_reply_is_an_error(self):
         one, two = socket.socketpair()
         with one, two:

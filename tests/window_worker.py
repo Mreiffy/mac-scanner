@@ -39,7 +39,8 @@ if __name__ == "__main__":
                                      parent=[str(parent.st_dev),str(parent.st_ino)])],finished="2026-01-01T00:00:00Z")
         (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
         sys.exit(0)
-    assert sys.argv[1:] == ["--json", "full"]
+    assert sys.argv[1:] == ["--window-session"]
+    assert json.loads(sys.stdin.readline()) == {"scope":"full","paths":[]}
     signal.signal(signal.SIGTERM, cancel)
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")

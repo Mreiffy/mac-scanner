@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -254,6 +255,58 @@ def private_engine(database, temp):
             yield endpoint
         finally:
             stop(proc)
+
+
+def engine_key(database, definitions):
+    """Only reuse an engine for the same verified databases and executable."""
+    versions = definitions.get("versions", {})
+    if set(versions) != set(DATABASES):
+        return None
+    files = []
+    try:
+        paths = [Path(executable("clamd")).resolve()]
+        paths.extend(sorted(p for p in database.iterdir() if p.name != "freshclam.dat"))
+        for path in paths:
+            st = path.lstat()
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            files.append((str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    except OSError:
+        return None
+    return tuple(sorted(versions.items())), tuple(files)
+
+
+class WindowEngine:
+    idle_seconds = 30
+
+    def __init__(self):
+        self.resources = contextlib.ExitStack()
+        self.endpoint = None
+        self.key = None
+        self.deadline = 0
+
+    def close(self):
+        self.endpoint = self.key = None
+        self.resources.close()
+
+    def acquire(self, database, definitions):
+        key = engine_key(database, definitions)
+        if self.endpoint and key is not None and key == self.key and time.monotonic() < self.deadline:
+            try:
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(1)
+                    client.connect(self.endpoint)
+                    client.sendall(b"zPING\0")
+                    if reply(client) == "PONG":
+                        return self.endpoint, True
+            except (OSError, RuntimeError):
+                pass
+        self.close()
+        scratch = self.resources.enter_context(tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp"))
+        self.endpoint = self.resources.enter_context(private_engine(database, Path(scratch)))
+        if key is not None and engine_key(database, definitions) == key:
+            self.key = key
+        return self.endpoint, False
 
 
 def reply(client):
@@ -547,7 +600,7 @@ def check_for_scan(report, database, temp, state):
     return success
 
 
-def run_scan(scope, roots, emit, state_dir=APP_DATA):
+def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None):
     report = new_report(scope, roots)
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
@@ -563,14 +616,28 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA):
                 emit({"event": "phase", "phase": "updating", "scope": scope})
                 report["definitions"] = check_for_scan(report, database, temp, state_dir)
                 emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
-                with private_engine(database, temp) as endpoint:
+                with contextlib.ExitStack() as scan:
+                    if window_engine is None:
+                        endpoint = scan.enter_context(private_engine(database, temp))
+                    else:
+                        endpoint, report["engine_reused"] = window_engine.acquire(database, report["definitions"])
                     emit({"event": "phase", "phase": "scanning"})
-                    scan_paths(endpoint, roots, report, emit, {state_dir, temp, temp.resolve()})
+                    excluded = {state_dir, temp, temp.resolve()}
+                    if window_engine is not None:
+                        engine_dir = Path(endpoint).parent
+                        excluded.update((engine_dir, engine_dir.resolve()))
+                    scan_paths(endpoint, roots, report, emit, excluded)
                     report["state"] = "finished"
     except KeyboardInterrupt:
         report.update(state="cancelled", message="Scan cancelled.")
     except (RuntimeError, OSError, RecursionError) as exc:
         report.update(state="failed", message=str(exc))
+    finally:
+        if window_engine is not None:
+            if report["state"] == "finished" and window_engine.key is not None:
+                window_engine.deadline = time.monotonic() + window_engine.idle_seconds
+            else:
+                window_engine.close()
     report["finished"] = now()
     try:
         save(report, state_dir / "history")
@@ -606,7 +673,43 @@ def scan_roots(scope, paths, home, startup=Path("/")):
     return roots
 
 
+def window_session(stream, emit):
+    # The window sends one request at a time and closes stdin on quit. Read one
+    # complete request before accepting another from the window.
+    engine = WindowEngine()
+    try:
+        while True:
+            if engine.endpoint is not None:
+                timeout = max(0, engine.deadline - time.monotonic())
+                if not select.select([stream], [], [], timeout)[0]:
+                    engine.close()
+                    continue
+            line = stream.readline()
+            if not line:
+                return 0
+            request = json.loads(line)
+            scope, paths = request["scope"], request["paths"]
+            if scope not in ("quick", "full", "home", "custom") or not isinstance(paths, list):
+                raise ValueError("Invalid scan request")
+            if (scope == "custom") != bool(paths) or any(not isinstance(p, str) or not os.path.isabs(p) for p in paths):
+                raise ValueError("Invalid file selection")
+            roots = scan_roots(scope, paths, Path.home())
+            # A received cancel is terminal for this session, even if it races
+            # with result delivery. The window starts a fresh worker next time.
+            result = run_scan(scope, roots, emit, window_engine=engine)
+            if result["state"] == "cancelled":
+                return 2
+    finally:
+        engine.close()
+
+
 def main():
+    def cancel(_signum, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, cancel)
+    os.umask(0o077)
+    if sys.argv[1:] == ["--window-session"]:
+        return window_session(sys.stdin.buffer, lambda event: print(json.dumps(event, ensure_ascii=True), flush=True))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=("quick", "full", "home", "custom", "health"))
     parser.add_argument("paths", nargs="*")
@@ -623,10 +726,6 @@ def main():
             print(json.dumps(event, ensure_ascii=True), flush=True)
         elif event["event"] == "phase":
             print(event["phase"].capitalize() + "…", file=sys.stderr, flush=True)
-    def cancel(_signum, _frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, cancel)
-    os.umask(0o077)
     result = run_scan(args.scope, roots, emit)
     if result["state"] != "finished" or result["skipped"] or result.get("saved") is False:
         return 2

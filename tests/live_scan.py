@@ -76,7 +76,44 @@ def main():
         assert (samples/"archive.zip").is_file() and not selected_file.exists()
         assert not care.vault_list(state)
         benchmark(root, state)
+        check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")
+
+
+def check_window_rescan(root, marker):
+    sample = root / "repeat-scan.txt"
+    sample.write_text("Ordinary local file")
+    request = json.dumps({"scope":"custom", "paths":[str(sample)]}) + "\n"
+    with subprocess.Popen([sys.executable, "-I", "-B", scanner.__file__, "--window-session"],
+                          env=dict(os.environ, HOME=str(root)), text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        def scan():
+            phases = []
+            worker.stdin.write(request)
+            worker.stdin.flush()
+            for line in worker.stdout:
+                event = json.loads(line)
+                if event["event"] == "phase":
+                    phases.append(event["phase"])
+                if event["event"] == "result":
+                    assert phases == ["updating","loading","scanning"], phases
+                    r = event["report"]
+                    assert r["state"] == "finished" and r["checked"] == 1 and r["skipped"] == 0, r
+                    return r
+            raise AssertionError("Window worker exited before the result")
+        try:
+            first = scan()
+            assert not first["engine_reused"] and not first["detections"]
+            sample.write_bytes(marker)
+            second = scan()
+            assert second["detections"] == 1 and second["definitions"]
+            if first["definitions"]["versions"] == second["definitions"]["versions"]:
+                assert second["engine_reused"], second
+        finally:
+            worker.stdin.close()
+            worker.wait(timeout=15)
+    assert worker.returncode == 0
+    print("Window rescan checked definitions again and detected the changed EICAR fixture.")
 
 
 def benchmark(root, state):

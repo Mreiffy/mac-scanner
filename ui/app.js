@@ -9,7 +9,7 @@ const scopes = {
 const phases = {
   starting: ["Starting scan", "Opening the local scan worker."],
   updating: ["Updating definitions", "Checking ClamAV’s official databases. The first download can take a few minutes."],
-  loading: ["Preparing the scanner", "The definition check passed. ClamAV is loading its detection engine."],
+  loading: ["Preparing the scanner", "The definition check passed. Getting the detection engine ready."],
   scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
@@ -41,6 +41,26 @@ function showScreen(id) {
   error("");
   window.scrollTo(0, 0);
 }
+function showPaths(container, paths, makeRow) {
+  container.replaceChildren();
+  let shown = 0;
+  const more = node("button", "", "text-button");
+  const appendPage = () => {
+    const page = document.createDocumentFragment();
+    const end = Math.min(shown + 50, paths.length);
+    for (; shown < end; shown++) page.append(makeRow(paths[shown]));
+    container.append(page);
+    more.hidden = shown === paths.length;
+    more.textContent = "Show " + Math.min(50, paths.length - shown) + " more";
+  };
+  appendPage();
+  if (shown < paths.length) {
+    more.onclick = appendPage;
+    container.after(more);
+  }
+  return more;
+}
+let moreSelectedPaths;
 function chooseScope(value) {
   scope = value;
   el("scope").dataset.selected = value;
@@ -324,7 +344,9 @@ function showResult(r) {
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", scopes[r.scope][0] + " · " + stamp(r.finished), "meta"));
   if (r.scope === "full") box.append(node("p", "Coverage includes accessible files on the startup System and Data volumes. Other mounts and scanner working directories are excluded.", "meta"));
-  for (const path of r.roots) box.append(node("div", path, "path-detail detail"));
+  const roots = node("div", "");
+  box.append(roots);
+  showPaths(roots, r.roots, path => node("div", path, "path-detail detail"));
   if (r.definitions) box.append(node("p", "Definitions checked " + stamp(r.definitions.checked) +
     " · Daily database " + r.definitions.versions.daily +
     (r.definitions.published ? " · Published " + stamp(r.definitions.published) : ""), "meta"));
@@ -343,7 +365,8 @@ window.receiveScanner = function(event) {
     case "selection":
       if (el("home").hidden) { returnToHistory = false; showScreen("home"); }
       selection = event.items;
-      el("selected-paths").replaceChildren(...selection.map(path => node("li", path)));
+      moreSelectedPaths?.remove();
+      moreSelectedPaths = showPaths(el("selected-paths"), selection, path => node("li", path));
       el("selection-count").textContent = selection.length === 1 ? "1 item selected" : selection.length + " items selected";
       el("selection-details").open = selection.length === 1;
       chooseScope("custom");
