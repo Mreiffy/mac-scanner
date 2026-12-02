@@ -137,7 +137,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private func start(scope: String) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        task.arguments = ["-I", assets.appendingPathComponent("scanner.py").path, "--json", scope] +
+        #if SCANNER_UI_TEST
+        let script = "window_worker.py"
+        #else
+        let script = "scanner.py"
+        #endif
+        task.arguments = ["-I", assets.appendingPathComponent(script).path, "--json", scope] +
             (scope == "custom" ? ["--"] + selected.map { $0.path } : [])
         let out = Pipe()
         task.standardOutput = out
