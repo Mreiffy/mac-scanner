@@ -16,6 +16,11 @@ func verifyScannerWindow() {
         let views = NSApp.windows.compactMap(\.contentView).flatMap(\.subviews)
         guard !testing, let web = views.compactMap({ $0 as? WKWebView }).first,
               let content = web.superview else { return }
+        guard Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Mac Scanner",
+              web.window?.title == "Mac Scanner" else {
+            fputs("The app or window has the wrong display name.\n", stderr)
+            exit(1)
+        }
         content.layoutSubtreeIfNeeded()
         guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               let label = content.subviews.compactMap({ $0 as? NSTextField }).first,
@@ -51,6 +56,7 @@ func verifyScannerWindow() {
         let check = """
         (() => {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
+          if (document.title !== 'Mac Scanner') return false;
           if (!window.requestedPicker) {
             if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
             if (!document.querySelector('#health-detail').textContent.includes('12345') ||

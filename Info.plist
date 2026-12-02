@@ -4,15 +4,16 @@
 <dict>
   <key>CFBundleIdentifier</key><string>io.github.mreiffy.mac-file-scanner</string>
   <key>CFBundleIconFile</key><string>Folder.icns</string>
-  <key>CFBundleName</key><string>Mac File Scanner</string>
-  <key>CFBundleExecutable</key><string>MacFileScanner</string>
+  <key>CFBundleDisplayName</key><string>Mac Scanner</string>
+  <key>CFBundleName</key><string>Mac Scanner</string>
+  <key>CFBundleExecutable</key><string>MacScanner</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.3</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.3.1</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSDownloadsFolderUsageDescription</key><string>Mac File Scanner reads downloaded files when you choose to scan them.</string>
-  <key>NSDesktopFolderUsageDescription</key><string>Mac File Scanner reads Desktop files included in your scan.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Mac File Scanner reads documents included in your scan.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Mac Scanner reads downloaded files when you choose to scan them.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Mac Scanner reads Desktop files included in your scan.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Mac Scanner reads documents included in your scan.</string>
 </dict>
 </plist>

@@ -175,7 +175,7 @@ final class CareController {
             guard let identity = launchedBundle, identity == Self.bundleIdentity() else {
                 failure("The installed scanner changed. Reopen the current copy before uninstalling."); return
             }
-            confirm(title:"Uninstall Mac File Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + displayPath(app.path), button:"Move app to Trash") {
+            confirm(title:"Uninstall Mac Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + displayPath(app.path), button:"Move app to Trash") {
                 var coordination: NSError?
                 var moved = false
                 NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in

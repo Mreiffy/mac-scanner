@@ -21,11 +21,11 @@ if [[ -z "$brew_bin" ]]; then
 fi
 if ! "$brew_bin" list --versions clamav >/dev/null; then "$brew_bin" install clamav; fi
 ./build-mac.sh
-target="$HOME/Applications/Mac File Scanner.app"
+target="$HOME/Applications/Mac Scanner.app"
 mkdir -p "$HOME/Applications"
 if [[ -e "$target" ]]; then
     echo "An app already exists at $target. Quit it and move it aside before installing this build." >&2
     exit 1
 fi
-ditto "build/Mac File Scanner.app" "$target"
+ditto "build/Mac Scanner.app" "$target"
 open "$target"

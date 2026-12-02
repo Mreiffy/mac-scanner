@@ -21,7 +21,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let appItem = NSMenuItem()
         appMenu.addItem(appItem)
         let menu = NSMenu()
-        menu.addItem(withTitle: "Quit Mac File Scanner", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Mac Scanner", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = menu
         let editItem = NSMenuItem()
         appMenu.addItem(editItem)
@@ -40,7 +40,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         _ = care  // Capture the launched bundle before presenting any removal actions.
-        window.title = "Mac File Scanner"
+        window.title = "Mac Scanner"
         window.minSize = NSSize(width: 610, height: 450)
         window.setFrameAutosaveName("MacFileScanner")
         window.delegate = self

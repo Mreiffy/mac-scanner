@@ -104,7 +104,7 @@ function renderCare() {
     }
     if (latestUpdateIssue) box.append(node("p","App update check unavailable: "+latestUpdateIssue,"meta"));
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
-    box.append(control("Uninstall Mac File Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
+    box.append(control("Uninstall Mac Scanner…",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
   } else if(careTab==="vault") {
     box.append(node("h2","Quarantined files"),node("p","Isolated files stay here until you restore or permanently delete them.","meta"));
     if(!careVault.length) box.append(node("p","Quarantine is empty."));

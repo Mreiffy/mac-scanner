@@ -23,7 +23,7 @@ function node(tag, text, cls) {
 function send(action, extra = {}) {
   const bridge = window.webkit?.messageHandlers?.scanner;
   if (!bridge) {
-    error("Open Mac File Scanner from Applications to run a scan.");
+    error("Open Mac Scanner from Applications to run a scan.");
     return false;
   }
   bridge.postMessage({action, ...extra});

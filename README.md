@@ -1,8 +1,8 @@
-# Mac File Scanner
+# Mac Scanner
 
 A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a Quick scan, a Full scan, or individual files and folders. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
-![Quick scan in the botanical Mac File Scanner interface](docs/scanner.webp)
+![Quick scan in the botanical Mac Scanner interface](docs/scanner.webp)
 
 ## Install on your Mac
 
@@ -16,7 +16,7 @@ cd mac-scanner
 ./Install.command
 ```
 
-The installer installs ClamAV through Homebrew if needed, compiles the native app, signs it locally, and opens it from **~/Applications/Mac File Scanner.app**. To build a copy without installing or opening it, run `./build-mac.sh`. To install a newer version, quit the app, move the old app bundle aside, run `git pull --ff-only` in the checkout, and rerun the installer. The scan history stays in your Library.
+The installer installs ClamAV through Homebrew if needed, compiles the native app, signs it locally, and opens it from **~/Applications/Mac Scanner.app**. To build a copy without installing or opening it, run `./build-mac.sh`. To install a newer version, quit the app, move the old app bundle aside, run `git pull --ff-only` in the checkout, and rerun the installer. The scan history stays in your Library.
 
 ## Run a scan
 
@@ -53,7 +53,7 @@ Open **Mac care** in the scan window. **Review my Mac** inventories cleanup and 
 
 The personal-file review covers Downloads, Desktop, Documents, Movies, Music, and Pictures. It skips symlinks, application packages, Photos libraries, and dataless placeholders during content comparisons. Duplicate comparison covers regular files from 4 KiB to 512 MiB and limits hashing to 5,000 candidate files or 8 GiB. Similar-photo review uses local Image I/O thumbnails for up to 800 images of at most 25 MiB each. Each group shows up to 120 results. Reported sizes are logical file sizes. APFS clones, compression, and Trash retention can affect actual space recovered.
 
-To uninstall the scanner, choose **Mac care → Overview → Uninstall Mac File Scanner**. This moves the app to Trash and quits it. Quarantined files, reports, definitions, and Homebrew stay on your Mac. Review quarantine before manually removing its data directory.
+To uninstall the scanner, choose **Mac care → Overview → Uninstall Mac Scanner**. This moves the app to Trash and quits it. Quarantined files, reports, definitions, and Homebrew stay on your Mac. Review quarantine before manually removing its data directory.
 
 ## Coverage and privacy
 

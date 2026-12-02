@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import care
 
-bundle = Path("build/Mac File Scanner.app/Contents").resolve()
+bundle = Path("build/Mac Scanner.app/Contents").resolve()
 worker = bundle / "Resources/care.py"
 helper = bundle / "MacOS/CareHelper"
 with tempfile.TemporaryDirectory() as tmp:
