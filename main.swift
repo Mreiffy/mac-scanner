@@ -24,6 +24,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var ready = false
     private var awaitingQuit = false
     private var cancelRequested = false
+    private var pauseRequested = false
     private var readingHealth = false
     private var refreshHealthAgain = false
     private let assets = Bundle.main.resourceURL!
@@ -49,7 +50,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let editItem = NSMenuItem()
         appMenu.addItem(editItem)
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         NSApp.mainMenu = appMenu
@@ -228,6 +235,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         return value
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard ready else { return }
+        sendHistory()
+        sendDefinitionHealth()
+    }
+
     private func sendHistory() {
         historyGeneration += 1
         let generation = historyGeneration
@@ -238,14 +251,21 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             let dated = files.filter { $0.pathExtension == "json" }.map { url in
                 (url, (try? url.resourceValues(forKeys:keys).contentModificationDate) ?? Date.distantPast)
             }
-            let rows = dated.sorted { $0.1 > $1.1 }.prefix(30).compactMap { pair -> [String:Any]? in
+            var rows = [[String:Any]]()
+            for pair in dated.sorted(by: { $0.1 > $1.1 }) {
                 let id = pair.0.deletingPathExtension().lastPathComponent
-                guard UUID(uuidString:id) != nil, let data = try? Data(contentsOf:pair.0),
-                      let r = try? JSONSerialization.jsonObject(with:data) as? [String:Any], r["id"] as? String == id else { return nil }
-                return r.filter { ["id","scope","state","checked","detections","skipped","finished"].contains($0.key) }
+                guard let r = self.report(id) else { continue }
+                var row = r.filter { ["id","scope","state","checked","detections","skipped","finished","actions","actionHistoryUnavailable"].contains($0.key) }
+                if r["scope"] as? String == "custom", let roots = r["roots"] as? [String], let first = roots.first {
+                    row["first"] = (first as NSString).lastPathComponent
+                    row["count"] = roots.count
+                }
+                rows.append(row)
+                if rows.count == 30 { break }
             }
+            let items = rows
             DispatchQueue.main.async {
-                if self.historyGeneration == generation { self.send(["event":"history", "items":rows]) }
+                if self.historyGeneration == generation { self.send(["event":"history", "items":items]) }
             }
         }
     }
@@ -273,14 +293,15 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 if enabled { try DailyScan.service.register() } else { try DailyScan.service.unregister() }
             } catch { self.error(error.localizedDescription) }
             send(DailyScan.status())
+        case "history": sendHistory()
         case "retryReport":
             guard let id = body["id"] as? String, let saved = report(id),
-                  saved["definition_failure"] is [String:Any], let scope = saved["scope"] as? String,
+                  let scope = saved["scope"] as? String,
                   ["quick","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
                 error("The scan could not restart. Select the items again."); return
             }
-            enqueueScan(scope:scope, paths:roots)
+            enqueueScan(scope:scope, paths:scope == "custom" ? roots : [])
         case "definitionHealth": sendDefinitionHealth()
         case "care":
             care.handle(body, scanning:worker != nil || !scanQueue.isEmpty) { self.enqueueScan(scope:"quick", fromReview:true) }
@@ -311,9 +332,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 sendQueue()
             }
         case "cancel":
-            guard body["id"] as? String == currentScanID else { return }
+            guard body["id"] as? String == currentScanID, worker != nil else { return }
             cancelRequested = true
             if worker?.isRunning == true { worker?.terminate() }
+        case "pause":
+            guard !awaitingQuit, body["id"] as? String == currentScanID, let paused = body["paused"] as? Bool else { return }
+            setPaused(paused)
         case "report":
             if let id = body["id"] as? String, let r = report(id) { send(["event": "savedReport", "report": r]) }
             else { error("This report is no longer available.") }
@@ -431,11 +455,34 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
+    private func setPaused(_ paused: Bool) {
+        guard !cancelRequested, let current = session, worker === current.process,
+              var data = try? JSONSerialization.data(withJSONObject:["id":currentScanID, "paused":paused]) else { return }
+        pauseRequested = paused
+        data.append(10)
+        writeWorker(data, to:current)
+    }
+
+    private func writeWorker(_ data: Data, to current: (process: Process, input: FileHandle)) {
+        let id = currentScanID
+        workerInput.async {
+            do { try current.input.write(contentsOf:data) }
+            catch {
+                DispatchQueue.main.async {
+                    if self.currentScanID == id && self.worker === current.process && current.process.isRunning {
+                        current.process.terminate()
+                    }
+                }
+            }
+        }
+    }
+
     private func launch(_ scan: ScanRequest, queued: Bool) {
         currentScanID = scan.id
+        pauseRequested = false
         send(["event":"scanStarted", "id":scan.id, "scope":scan.scope, "queued":queued, "fromReview":scan.fromReview])
         do {
-            var request = try JSONSerialization.data(withJSONObject:["scope":scan.scope, "paths":scan.paths])
+            var request = try JSONSerialization.data(withJSONObject:["id":scan.id, "scope":scan.scope, "paths":scan.paths])
             request.append(10)
             if session?.process.isRunning != true {
                 closeSession()
@@ -445,15 +492,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             worker = current.process
             cancelRequested = false
             retireAfterScan = false
-            let message = request
-            workerInput.async {
-                do { try current.input.write(contentsOf:message) }
-                catch {
-                    DispatchQueue.main.async {
-                        if self.worker === current.process && current.process.isRunning { current.process.terminate() }
-                    }
-                }
-            }
+            writeWorker(request, to:current)
         } catch {
             scanError("Could not start the scan worker. Check the app installation and try again.")
             DispatchQueue.main.async { self.advanceQueue() }
@@ -477,6 +516,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         if !care.busy && worker == nil && scanQueue.isEmpty { closeSession(); return .terminateNow }
         awaitingQuit = true
+        if drain && pauseRequested { setPaused(false) }
         if !drain, let process = worker, process.isRunning {
             cancelRequested = true
             process.terminate()

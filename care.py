@@ -737,6 +737,9 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         from skill_preflight import current_rules
         rules = current_rules(state)
         return {"version":rules["version"], "checked":now()}
+    if op == "integrations":
+        from skill_preflight import HOSTS, integration_status
+        return {host:integration_status(host) for host in HOSTS}
     if op == "skillCheck":
         from skill_preflight import preflight
         return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress)

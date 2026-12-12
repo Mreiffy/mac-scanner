@@ -69,6 +69,7 @@ func verifyScannerWindow() {
             if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
             if (!document.querySelector('#health-detail').textContent.includes('12345') ||
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
+            if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             window.requestedPicker = true;
             document.querySelector('[data-scope="custom"]').click();
             document.querySelector('#start').click();
@@ -92,7 +93,14 @@ func verifyScannerWindow() {
             document.querySelector('[data-destination="skills"]').click();
             const form = document.querySelector('#care-content form');
             if (!form) return false;
-            form.querySelector('input[type=url]').value = 'https://127.0.0.1/example.md';
+            const input = form.querySelector('input[type=url]');
+            const pkg = form.querySelector('input[type=checkbox]');
+            input.value = 'https://raw.githubusercontent.com/example/skills/main/review/SKILL.md';
+            input.dispatchEvent(new Event('input'));
+            if (!pkg.checked) return false;
+            input.value = 'https://127.0.0.1/example.md';
+            input.dispatchEvent(new Event('input'));
+            if (pkg.checked) return false;
             form.requestSubmit();
             window.checkedSkillForm = true;
             return false;
@@ -117,6 +125,8 @@ func verifyScannerWindow() {
             if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
                 document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
             document.querySelector('#show-history').click();
+            document.querySelector('[data-filter=review]').click();
+            if (!document.querySelector('.history-row')?.textContent.includes('safe-finding.txt')) return false;
             document.querySelector('.history-row').click();
             window.visitedHistory = true;
             return false;
@@ -139,7 +149,7 @@ func verifyScannerWindow() {
             return 'finish-quarantine';
           }
           if (!window.releasedBrew) {
-            if (careJobs.size !== 1 || !careJobs.has('updates')) return false;
+            if (careJobs.size !== 1 || !careJobs.has('updates') || !document.querySelector('#review-badge').hidden) return false;
             window.releasedBrew = true;
             document.querySelector('[data-destination="apps"]').click();
             window.finishedBrowsing = true;
@@ -164,6 +174,20 @@ func verifyScannerWindow() {
             document.querySelector('[data-destination="scan"]').click();
             return false;
           }
+          if (!window.sentPause) {
+            if (document.querySelector('#pause').hidden) return false;
+            window.sentPause = true;
+            document.querySelector('#pause').click();
+            return false;
+          }
+          if (!window.sentResume) {
+            if (document.querySelector('#work-title').textContent !== 'Scan paused' ||
+                document.querySelector('#activity-state').textContent !== 'Scan paused' ||
+                document.querySelector('#pause').textContent !== 'Resume scan') return false;
+            window.sentResume = true;
+            document.querySelector('#pause').click();
+            return false;
+          }
           if (!window.cancelledScan) {
             const loupe = getComputedStyle(document.querySelector('.loupe'));
             const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -180,7 +204,8 @@ func verifyScannerWindow() {
             return false;
           }
           if (!window.closedReport) {
-            if (!\(ranQueued) || document.querySelector('#result-title').textContent !== 'Scan cancelled') return false;
+            if (!\(ranQueued) || document.querySelector('#result-title').textContent !== 'Scan cancelled' ||
+                !document.querySelector('#activity-list').textContent.includes('Quick scan ·')) return false;
             if (document.querySelector('#outcome-mark').dataset.outcome === 'clear') return false;
             const group = document.querySelector('.coverage-group');
             if (!group?.textContent.includes('Changed during the scan · 1')) return false;
@@ -212,7 +237,7 @@ func verifyScannerWindow() {
               window.webkit.messageHandlers.scanner.postMessage({action:"report", id:"11111111-1111-4111-8111-111111111111"});
               return false;
             }
-            return status === "Restored";
+            return status === "Restored" && !document.querySelector('#review-badge').hidden;
           }
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
@@ -231,12 +256,19 @@ func verifyScannerWindow() {
             }
             if (!window.checkedCare) {
               if (!window.sawReviewProgress || !document.querySelector('.care-group')) return false;
+              const check = document.querySelector('.care-group input[type=checkbox]');
+              if (!check) return false;
+              document.querySelector('.care-group summary').click();
+              check.click();
               window.checkedCare = true;
               document.querySelector('[data-destination="performance"]').click();
               return false;
             }
             if (!window.requestedUninstall) {
               if (!document.querySelector('#care-content').textContent.includes('Highest CPU use')) return false;
+              document.querySelector('[data-destination="cleanup"]').click();
+              if (!document.querySelector('.care-group input[type=checkbox]').checked ||
+                  !document.querySelector('.care-group').textContent.includes('Review 1 file')) return false;
               document.querySelector('#show-care').click();
               document.querySelector('.uninstall-self').click();
               window.requestedUninstall = true;

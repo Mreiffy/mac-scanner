@@ -85,6 +85,10 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(sp.inspect(data,path,media,self.rules,True),("archive",2,{"override-instructions"}))
             manifest = folder.replace("/tree/","/blob/") + "/SKILL.md"
             self.assertEqual(sp.fetch_candidate(manifest,True)[0],data)
+            raw = "https://raw.githubusercontent.com/example/repo/main/tools/recipe/SKILL.md"
+            for link in (raw,raw.replace("/main/","/refs/heads/main/"),raw.replace("/main/","/refs/tags/main/")):
+                self.assertEqual(sp.fetch_candidate(link,True)[0],data)
+            self.assertEqual(sp.fetch_candidate(raw,False)[0],b"Ordinary recipe")
             contents["tools/recipe/helper.md"] = b"Changed after listing"
             with self.assertRaisesRegex(sp.Incomplete,"github_content_changed"): sp.fetch_candidate(folder,True)
             entries[0]["mode"] = "120000"
@@ -111,8 +115,15 @@ class PreflightTests(unittest.TestCase):
 
     def test_install_respects_existing_skill(self):
         with patch.object(Path,"home",return_value=self.state):
+            self.assertEqual(sp.integration_status("codex"), "available")
+            self.assertFalse((self.state/".agents").exists())
             dest = Path(sp.install_integration("codex")["path"])
+            self.assertEqual(sp.integration_status("codex"), "installed")
             self.assertEqual(sp.install_integration("codex")["path"],str(dest))
             dest.write_text("existing customized content")
+            self.assertEqual(sp.integration_status("codex"), "different")
             with self.assertRaises(ValueError): sp.install_integration("codex")
             self.assertEqual(dest.read_text(),"existing customized content")
+            (self.state/".claude").symlink_to(self.state/".agents")
+            self.assertEqual(sp.integration_status("claude"), "unavailable")
+            with self.assertRaises(ValueError): sp.install_integration("claude")

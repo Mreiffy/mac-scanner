@@ -15,7 +15,10 @@ const phases = {
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
 let scanID, scanQueue = [], scanSubmitting = false, scanFromReview = false;
-let elapsedTimer, retryTimer, lastProgressTime, backgroundReport, combinedReportID;
+let elapsedTimer, retryTimer, lastProgressTime, combinedReportID;
+const backgroundReports = new Map();
+const unsavedReports = new Map();
+let historyFilter = "all";
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -59,30 +62,49 @@ function setNavigation(destination, title) {
     if (selected) {
       button.setAttribute("aria-current", "page");
       el("nav-group").textContent = button.parentElement.querySelector("h2").textContent;
-      el("nav-page").textContent = title || button.textContent;
+      el("nav-page").textContent = title || button.querySelector("span").textContent;
     } else button.removeAttribute("aria-current");
 
   }
 }
 function refreshActivity() {
   const entries = [];
-  if (active) entries.push([el("working").dataset.cancelling ? "Cancelling scan" : "Scan running", openScanner]);
+  if (active) {
+    const state = el("working").dataset;
+    const title = state.cancelling ? "Cancelling scan" : state.paused ? "Scan paused" : "Scan running";
+    entries.push([title, openScanner, el("work-scope").textContent + " · " + el("work-title").textContent]);
+  }
   for (const [op, job] of careJobs) {
-    const label = job.cancelling ? "Cancelling review" : job.label || jobLabels[op];
+    if (op === "integrations") continue;
+    const label = job.cancelling ? "Cancelling…" : job.label || jobLabels[op];
     entries.push([label, () => {
       if (job.reportID) { focusedJob = op; returnToHistory = true; send("report", {id:job.reportID}); }
       else goCare(job.tab, op);
-    }]);
+    }, job.message]);
   }
 
   const status = el("activity-state");
-  status.textContent = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0] || "Idle";
-  status.dataset.state = entries.length ? "busy" : "idle";
+  const pending = historyItems().filter(needsReview).length;
+  const review = pending === 1 ? "1 scan needs review" : pending + " scans need review";
+  const unread = backgroundReports.size;
+  const completed = unread === 1 ? "1 new report" : unread + " new reports";
+  const taskLabel = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0];
+  status.textContent = taskLabel || (pending ? review : unread ? completed : "Idle");
+  status.dataset.state = entries.length ? "busy" : pending ? "attention" : unread ? "new" : "idle";
+  const badge = el("review-badge");
+  badge.hidden = !pending;
+  badge.textContent = pending || "";
+  badge.setAttribute("aria-label", review);
+  el("review-prompt").hidden = !pending;
+  el("review-count").textContent = review;
   const list = el("activity-list");
   list.replaceChildren();
-  if (!entries.length) list.append(node("p", "No tasks running."));
-  for (const [label, open] of entries) {
-    list.append(control(label, open));
+  if (pending) list.append(control(review, () => showHistory("review"), "attention-link"));
+  if (!entries.length && !pending && !unread) list.append(node("p", "No tasks running."));
+  for (const [label, open, detail] of entries) {
+    const button = control(label, open);
+    if (detail && label !== detail) button.append(node("small",detail));
+    list.append(button);
   }
   for (const scan of scanQueue) {
     const title = scopes[scan.scope][0];
@@ -91,13 +113,16 @@ function refreshActivity() {
     row.append(node("span", title + path + " · Queued"), control("Remove", () => send("removeQueued",{id:scan.id}), "text-button"));
     list.append(row);
   }
-  if (backgroundReport) list.append(control(headline(backgroundReport) + " · View report", () => {
-    const report = backgroundReport;
-    backgroundReport = null;
-    returnToHistory = true;
-    showResult(report);
-  }));
-  for (const message of recentActions) list.append(node("p", message, "meta"));
+  if (unread) list.append(node("h2","New reports"));
+  for (const report of [...backgroundReports.values()].reverse()) {
+    const row = control(headline(report), () => openReport(report));
+    row.append(node("small", scopeLabel(report) + " · " + stamp(report.finished)));
+    list.append(row);
+  }
+  for (const action of recentActions) {
+    if (action.preflight) list.append(control(action.label,() => goCare(action.tab)));
+    else list.append(node("p", action.label, "meta"));
+  }
 }
 document.addEventListener("pointerdown", event => {
   if (!el("activity").contains(event.target)) el("activity").open = false;
@@ -108,12 +133,6 @@ function elapsedText(seconds) {
 function openScanner() {
   returnToHistory = false;
   if (active) { showScreen("working"); el("work-title").focus(); return; }
-  if (backgroundReport) {
-    const report = backgroundReport;
-    backgroundReport = null;
-    showResult(report);
-    return;
-  }
   showScreen("home");
   el("start").focus();
 }
@@ -172,6 +191,9 @@ function showPhase(phase, scanScope, reveal=true) {
     el("current-path").textContent = "";
     el("recent-item").hidden = true;
     delete el("working").dataset.cancelling;
+    delete el("working").dataset.paused;
+    el("pause").disabled = false;
+    el("pause").textContent = "Pause scan";
     if (reveal) {
       returnToHistory = false;
       showScreen("working");
@@ -180,7 +202,7 @@ function showPhase(phase, scanScope, reveal=true) {
     const tick = () => {
       const seconds = Math.floor((performance.now() - start) / 1000);
       el("elapsed").textContent = elapsedText(seconds);
-      if (lastProgressTime !== null && !el("working").dataset.cancelling) {
+      if (lastProgressTime !== null && !el("working").dataset.cancelling && !el("working").dataset.paused) {
         const since = Math.floor((performance.now() - lastProgressTime) / 1000);
         if (since >= 10) {
           el("stage-note").hidden = false;
@@ -193,6 +215,7 @@ function showPhase(phase, scanScope, reveal=true) {
   }
   if (el("working").dataset.cancelling) return;
   el("working").dataset.phase = phase;
+  el("pause").hidden = phase !== "scanning";
   if (scanScope) el("work-scope").textContent = scopes[scanScope][0];
   const [title, message] = phases[phase];
   el("work-title").textContent = title;
@@ -218,7 +241,8 @@ function showPhase(phase, scanScope, reveal=true) {
   if (phase === "scanning" && !el("counts").children.length) stats(el("counts"), {});
 }
 function stamp(value) {
-  return new Date(value).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Time unavailable" : date.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 }
 function retryAdvice(failure) {
   const retry = Date.parse(failure.retry_after);
@@ -237,7 +261,7 @@ function renderHealth(health) {
     return;
   }
   const checked = health.success?.checked;
-  el("health-status").textContent = health.failure ? "Last update failed" : checked
+  el("health-status").textContent = health.failure ? "Last update failed" : health.missing?.length && checked ? "Missing definitions" : checked
     ? "Last verified " + stamp(checked) : "Checked before your first scan";
   const facts = node("dl", "");
   for (const [label, value] of [
@@ -253,11 +277,38 @@ function renderHealth(health) {
     detail.append(node("strong", title), node("p", health.failure.message), node("p", retryAdvice(health.failure)));
   }
 }
+const completedDispositions = new Set(["quarantined","trashed","uninstalled","deleted"]);
+function pendingFindings(r) {
+  if (!r.detections) return 0;
+  if (r.actionHistoryUnavailable) return r.detections;
+  const handled = Object.entries(r.actions || {}).filter(([index, action]) =>
+    /^(0|[1-9]\d*)$/.test(index) && Number(index) < r.detections && completedDispositions.has(action));
+  return r.detections - handled.length;
+}
+function needsReview(r) { return pendingFindings(r) > 0; }
+function partial(r) { return r.state !== "finished" || Boolean(r.skipped) || !r.checked; }
+function outcome(r) {
+  if (needsReview(r)) return "detected";
+  if (partial(r)) return r.state === "cancelled" ? "neutral" : "partial";
+  return r.detections ? "handled" : "clear";
+}
+function scopeLabel(r) {
+  const label = scopes[r.scope]?.[0] || "Scan";
+  if (r.scope !== "custom") return label;
+  const first = r.first || r.roots?.[0]?.split("/").pop();
+  const count = r.count || r.roots?.length;
+  return first ? first + (count > 1 ? " + " + (count-1) + " more" : "") : label;
+}
 function headline(r) {
   const hits = r.detections === 1 ? "1 detection" : r.detections + " detections";
   if (r.state === "failed" || r.state === "cancelled") {
     const state = r.state === "failed" ? "Scan stopped" : "Scan cancelled";
     return r.detections ? state + " · " + hits : state;
+  }
+  if (r.detections && !needsReview(r)) {
+    const isolated = Object.values(r.actions).filter(v => v === "quarantined").length;
+    if (isolated === r.detections) return isolated === 1 ? "File quarantined" : isolated + " files quarantined";
+    return r.detections === 1 ? "Detection handled" : "Detections handled";
   }
   if (r.detections) return r.detections === 1 ? "One detection" : hits;
   if (!r.checked) return "No files inspected";
@@ -265,10 +316,20 @@ function headline(r) {
   return "No threats detected";
 }
 function setHistory(list) {
-  reports = list;
-  const recent = reports[0];
+  reports = list.filter(r => r && r.id && Object.hasOwn(scopes,r.scope));
+  for (const r of reports) {
+    if (backgroundReports.has(r.id)) backgroundReports.set(r.id,r);
+  }
+  const recent = historyItems()[0];
   el("last").textContent = recent ? headline(recent) + " · " + stamp(recent.finished) : "No scans yet";
   if (!el("history").hidden) renderHistory();
+  refreshActivity();
+}
+function historyItems() {
+  const items = new Map(unsavedReports);
+  for (const r of backgroundReports.values()) items.set(r.id, r);
+  for (const r of reports) items.set(r.id, r);
+  return [...items.values()].sort((a,b) => Date.parse(b.finished) - Date.parse(a.finished));
 }
 function stats(container, r) {
   for (const [key, one, many] of [["checked","file checked","files checked"],["detections","detection","detections"],["skipped","skipped item","skipped items"]]) {
@@ -286,23 +347,63 @@ function stats(container, r) {
     metric.classList.toggle("attention", count > 0 && key !== "checked");
   }
 }
-function showHistory() {
+function openReport(r) {
+  returnToHistory = true;
+  if (r.saved === false) showResult(r);
+  else send("report", {id:r.id});
+}
+function showHistory(filter = "all") {
+  historyFilter = typeof filter === "string" ? filter : "all";
   showScreen("history");
   renderHistory();
   el("history-title").focus();
+  send("history");
+}
+el("review-prompt").onclick = () => showHistory("review");
+for (const button of el("history-filters").children) {
+  button.onclick = () => { historyFilter = button.dataset.filter; renderHistory(); };
 }
 function renderHistory() {
   const list = el("history-list");
+  const all = historyItems();
+  const filters = {all, review:all.filter(needsReview), partial:all.filter(partial)};
+  const labels = {all:"All scans",review:"Needs review",partial:"Incomplete"};
+  el("history-filters").hidden = !all.length;
+  for (const button of el("history-filters").children) {
+    const key = button.dataset.filter;
+    button.setAttribute("aria-pressed", String(key === historyFilter));
+    button.textContent = labels[key] + " · " + filters[key].length;
+  }
+  el("history-caption").hidden = !all.length;
+  el("history-caption").textContent = "Shows up to 30 recent saved scans. A restored file needs review again.";
+  const selected = filters[historyFilter];
+  const focused = document.activeElement?.dataset.reportId;
   list.replaceChildren();
-  if (!reports.length) {
+  if (!all.length) {
     list.append(node("strong", "No scans yet"), node("p", "Completed, stopped, and cancelled scans appear here.", "meta"),
       control("Choose a scan", openScanner));
+  } else if (!selected.length) {
+    list.append(node("strong",historyFilter === "review" ? "No recent detections need review." : "No incomplete scans here."));
   }
-  for (const r of reports) {
+  for (const r of selected) {
     const b = node("button", "", "history-row");
-    b.append(node("strong", headline(r)), node("span", scopes[r.scope]?.[0] + " · " + stamp(r.finished)));
-    b.onclick = () => { returnToHistory = true; send("report", {id:r.id}); };
+    b.dataset.reportId = r.id;
+    const state = outcome(r);
+    const mark = node("span", {neutral:"–",partial:"!",detected:"!",handled:"✓",clear:""}[state], "mark");
+    mark.dataset.outcome = state;
+    mark.setAttribute("aria-hidden","true");
+    const name = node("span","","history-description");
+    name.append(node("strong",scopeLabel(r)),node("small",stamp(r.finished) + (r.saved === false ? " · Unsaved" : "")));
+    const result = node("span","","history-outcome");
+    result.dataset.outcome = state;
+    const counts = [(r.checked || 0).toLocaleString() + " checked"];
+    if (r.skipped) counts.push(r.skipped.toLocaleString() + " skipped");
+    if (needsReview(r)) counts.push(pendingFindings(r) + " to review");
+    result.append(node("strong",headline(r)),node("small",counts.join(" · ")));
+    b.append(mark,name,result,node("span","›","chevron"));
+    b.onclick = () => openReport(r);
     list.append(b);
+    if (focused === r.id) b.focus({preventScroll:true});
   }
 }
 let visibleReport;
@@ -404,7 +505,7 @@ function addRetryControls(box, report) {
   if (report.saved === false) return;
   const restart = () => {
     if (!el("results").hidden && visibleReport?.id === report.id) {
-      send("retryReport", {id:report.id});
+      repeatScan(report);
     }
   };
   if (!Number.isFinite(due) || due <= Date.now()) {
@@ -429,23 +530,34 @@ function addRetryControls(box, report) {
   button.classList.add("scan-selection");
   box.append(button, message);
 }
+function repeatScan(report) {
+  if (scanSubmitting || !send("retryReport", {id:report.id})) return;
+  scanSubmitting = true;
+  refreshControls();
+}
 function showResult(r) {
+  backgroundReports.delete(r.id);
   visibleReport = r;
   showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
   el("result-title").textContent = headline(r);
-  const outcome = r.detections ? "detected" : r.state === "failed" || r.skipped ? "partial" : r.state === "finished" && r.checked ? "clear" : "neutral";
-  el("outcome-mark").dataset.outcome = outcome;
-  el("outcome-mark").textContent = {detected: "!", partial: "!", neutral: "–", clear: ""}[outcome];
-  el("result-summary").textContent = r.message || (r.detections
-    ? "Review the matches below. Leave flagged items closed while you investigate."
-    : r.skipped ? "Review the items ClamAV could not fully inspect." : r.checked
-      ? "ClamAV found no matches in the files it inspected." : "This selection contained no scannable files.");
+  const state = outcome(r);
+  el("outcome-mark").dataset.outcome = state;
+  el("outcome-mark").textContent = {detected: "!", partial: "!", neutral: "–", clear: "", handled: "✓"}[state];
+  const summary = [];
+  if (r.message) summary.push(r.message);
+  if (needsReview(r)) summary.push("Keep flagged items closed while you review the matches below.");
+  else if (r.detections) summary.push("All recorded detections were quarantined or removed. The counts reflect the original scan.");
+  if (r.skipped) summary.push("Review the items ClamAV could not fully inspect.");
+  if (!summary.length) summary.push(r.checked ? "ClamAV found no matches in the files it inspected." : "This selection contained no scannable files.");
+  el("result-summary").textContent = summary.join(" ");
   stats(el("result-counts"), r);
   const box = el("details");
   box.replaceChildren();
   if (r.notice) box.append(node("p", r.notice, "meta"));
   if (r.health_notice) box.append(node("p", r.health_notice, "meta"));
+  el("repeat").hidden = Boolean(r.definition_failure) || r.saved === false;
+  el("repeat").onclick = () => repeatScan(r);
   if (r.definition_failure) addRetryControls(box, r);
   if (r.coverage?.folder_access) {
     box.append(control("Review skipped folders", () => {
@@ -503,6 +615,19 @@ window.receiveScanner = function(event) {
     case "phase":
       showPhase(event.phase, event.scope);
       break;
+    case "scanPaused":
+      if (!active || event.id !== scanID || el("working").dataset.cancelling) break;
+      if (event.paused) el("working").dataset.paused = "true";
+      else delete el("working").dataset.paused;
+      el("pause").disabled = false;
+      el("pause").textContent = event.paused ? "Resume scan" : "Pause scan";
+      el("work-title").textContent = event.paused ? "Scan paused" : phases.scanning[0];
+      el("work-message").textContent = event.paused ? "Resume to continue from this point. Queued scans will wait." : phases.scanning[1];
+      el("stage-note").hidden = true;
+      lastProgressTime = performance.now();
+      el("announce").textContent = el("work-title").textContent;
+      refreshActivity();
+      break;
     case "progress":
       if (!active || el("working").dataset.cancelling) break;
       lastProgressTime = performance.now();
@@ -516,11 +641,13 @@ window.receiveScanner = function(event) {
       const viewing = !el("working").hidden || !active;
       window.clearInterval(elapsedTimer);
       active = false;
+      if (event.report.saved === false) unsavedReports.set(event.report.id,event.report);
       if (scanFromReview) combinedReportID = event.report.id;
       scanFromReview = false;
       if (viewing) { returnToHistory = false; showResult(event.report); }
       else {
-        backgroundReport = event.report;
+        backgroundReports.set(event.report.id,event.report);
+        if (backgroundReports.size > 30) backgroundReports.delete(backgroundReports.keys().next().value);
         el("announce").textContent = headline(event.report);
         refreshControls();
       }
@@ -557,10 +684,18 @@ el("another-scan").onclick = () => {
   chooseScope(scope);
   el("start").focus();
 };
+el("pause").onclick = () => {
+  const paused = !el("working").dataset.paused;
+  if (!active || !send("pause", {id:scanID, paused})) return;
+  el("pause").disabled = true;
+  el("pause").textContent = paused ? "Pausing…" : "Resuming…";
+  el("work-message").textContent = paused ? "Finishing the current item before pausing." : "Continuing from the last item.";
+};
 el("cancel").onclick = () => {
   if (send("cancel", {id:scanID})) {
     el("working").dataset.cancelling = "true";
     el("cancel").disabled = true;
+    el("pause").hidden = true;
     el("cancel").textContent = "Cancelling…";
     refreshActivity();
     el("stage-note").hidden = true;
@@ -570,11 +705,11 @@ el("cancel").onclick = () => {
   }
 };
 el("recent-scan").onclick = () => {
-  if (!reports.length) { showHistory(); return; }
-  returnToHistory = true;
-  send("report", {id:reports[0].id});
+  const recent = historyItems()[0];
+  if (recent) openReport(recent);
+  else showHistory();
 };
 el("back-results").onclick = () => {
-  if (returnToHistory) showHistory(); else openScanner();
+  if (returnToHistory) showHistory(historyFilter); else openScanner();
 };
 el("back-history").onclick = openScanner;

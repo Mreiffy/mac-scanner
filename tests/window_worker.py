@@ -1,6 +1,7 @@
 """Disposable worker for the native window test bundle."""
 import fcntl
 import json
+import os
 from pathlib import Path
 import signal
 import sys
@@ -27,10 +28,16 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
         (state/"history").mkdir(parents=True)
         (state/"definitions").mkdir()
+        (state/"definitions/main.cvd").touch()
+        (state/"definitions/bytecode.cvd").touch()
         (state/"definitions/daily.cld").write_bytes(b"ClamAV-VDB:date:12345:1:90:x:x:fixture:1700000000".ljust(512))
         (state/"definition-check.json").write_text(json.dumps({"success":{"checked":"2026-01-01T00:00:00Z"}}))
         sample = Path.home() / "safe-finding.txt"
         sample.write_text("A disposable recovery test.")
+        log = Path.home() / "Library/Logs/review-test.log"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("A disposable cleanup example.")
+        os.utime(log,(1,1))
         stat = sample.stat()
         signature = [str(n) for n in (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_mode)]
         parent = sample.parent.stat()
@@ -42,10 +49,14 @@ if __name__ == "__main__":
         sys.exit(0)
     assert sys.argv[1:] == ["--window-session"]
     request = json.loads(sys.stdin.readline())
+    scan_id = request.pop("id")
+    uuid.UUID(scan_id)
     if request == {"scope":"quick","paths":[]}:
         (Path.home()/"ran-queued-scan").touch()
-        emit(event="result", report=dict(id=str(uuid.uuid4()),scope="quick",state="finished",checked=1,skipped=0,detections=0,
-             links=0,roots=["/fixture"],findings=[],issues=[],coverage={},finished="2026-01-01T00:01:00Z"))
+        report = dict(id=str(uuid.uuid4()),scope="quick",state="finished",checked=1,skipped=0,detections=0,
+             links=0,roots=["/fixture"],findings=[],issues=[],coverage={},finished="2026-01-01T00:01:00Z")
+        (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
+        emit(event="result", report=report)
         sys.exit(0)
     assert request == {"scope":"full","paths":[]}
     assert (Path.home() / "brew-started").exists()
@@ -55,4 +66,7 @@ if __name__ == "__main__":
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")
     emit(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0)
-    signal.pause()
+    for line in sys.stdin:
+        control = json.loads(line)
+        assert control["id"] == scan_id
+        emit(event="scanPaused",paused=control["paused"],id=scan_id)

@@ -4,6 +4,8 @@ let latestUpdateIssue = "";
 const recentActions = [];
 const preflightResults = [];
 let skillURL = "", skillPackage = false, ruleStatus = "The app checks for new rules every six hours and before each URL check.";
+let integrations = {};
+let manualPackage = false;
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null;
 let careLoaded = false;
 let schedule = {}, careTimer;
@@ -11,7 +13,7 @@ const careJobs = new Map();
 const jobIssues = new Map();
 let focusedJob = null;
 const revisions = {review:0, updates:0, vault:0};
-const jobLabels = {ruleRefresh:"Refreshing AI rules",inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
+const jobLabels = {ruleRefresh:"Refreshing AI rules",integrations:"Checking integrations",inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
 const reviewTabs = ["review","cleanup","storage","apps"];
 function updateSchedule(value) {
   schedule = value;
@@ -33,6 +35,8 @@ function scheduleControls(box) {
 }
 window.addEventListener("focus", () => { if (!el("care").hidden && careTab === "review") send("scheduleStatus"); });
 const completedActions = new Map();
+const selectedItems = new Set();
+const expandedGroups = new Set();
 const storageSections = {large:"Large files", old:"Older files", duplicates:"Verified duplicates", similar:"Similar photos", cloud:"Large cloud files"};
 function sizeText(bytes) {
   if (bytes < 1024) return bytes + " B";
@@ -69,12 +73,13 @@ function operationButton(label, op, run, cls) {
 function refreshControls() {
   for (const b of document.querySelectorAll("[data-operation], .scan-selection, #start")) {
     const reason = reserved(b.dataset.ref) ? "An action on this item is already pending." :
-      conflict(b.dataset.operation || (b.id === "start" ? "scan" : ""));
+      conflict(b.dataset.operation || (b.id === "start" || b.classList.contains("scan-selection") ? "scan" : ""));
 
     b.disabled = Boolean(reason);
     b.title = reason;
   }
   chooseScope(scope);
+  el("repeat").textContent = active ? "Queue another scan" : "Scan again";
   refreshActivity();
 }
 function paintFeedback() {
@@ -93,10 +98,10 @@ function paintFeedback() {
   feedback.classList.toggle("busy", busy);
   if (el("care-status").textContent !== (message || "")) el("care-status").textContent = message || "";
   el("care-content").setAttribute("aria-busy",String(busy));
-  el("stop-review").hidden = !job || !["inventory","combined"].includes(job.op);
-  el("stop-review").dataset.job = job?.op || "";
+  el("stop-review").hidden = !job || !["inventory","combined","skillCheck"].includes(job.op);
+  el("stop-review").dataset.job = job?.requestID || job?.op || "";
   el("stop-review").disabled = Boolean(job?.cancelling);
-  el("stop-review").textContent = job?.cancelling ? "Cancelling…" : "Cancel review";
+  el("stop-review").textContent = job?.cancelling ? "Cancelling…" : job?.op === "skillCheck" ? "Cancel check" : "Cancel review";
   el("care-elapsed").hidden = !busy;
   window.clearInterval(careTimer);
   if (busy) {
@@ -114,11 +119,13 @@ function requestCare(op, extra={}, message="Working…", label=message) {
   const requestID = check ? null : crypto.randomUUID();
   const tab = {ruleRefresh:"skills", updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
   const location = check ? tab : owner();
-  if (op !== "ruleRefresh") error("");
+  if (!["ruleRefresh","integrations"].includes(op)) error("");
   if (!send("care",{op,...extra,requestID})) return;
   careJobs.set(requestID || op, {op, tab, owner:location, reportID:!check && !el("results").hidden ? visibleReport?.id : null,
-    requestID, label:check ? jobLabels[op] : label, refs:op === "locate" ? [] : refs, message, started:performance.now(), revisions:{...revisions}});
-  if (!["overview","ruleRefresh"].includes(op)) jobIssues.delete(location);
+    requestID, label:check ? jobLabels[op] : label, refs:op === "locate" ? [] : refs, message, started:performance.now(), revisions:{...revisions},
+    host:extra.host, url:extra.url, package:extra.package});
+  if (!["overview","ruleRefresh","integrations"].includes(op)) jobIssues.delete(location);
+  if (op === "skillCheck") focusedJob = requestID;
   paintFeedback();
   refreshControls();
   if (op === "combined" && !careJobs.has("updates")) startUpdateCheck();
@@ -141,26 +148,46 @@ function goCare(tab="review", jobID=null) {
   renderCare();
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
+  else if (tab === "skills") requestCare("integrations");
   else if (tab !== "skills" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
   const section=node("details","","care-group");
+  section.open = expandedGroups.has(title);
+  section.ontoggle = () => {
+    if (!section.isConnected) return;
+    if (section.open) expandedGroups.add(title);
+    else expandedGroups.delete(title);
+  };
   const header=node("summary",title + (countLabel ? " · " + rows.length : ""));
   section.append(header);
   if (!rows.length) section.append(node("p","No items in this review.","meta"));
-  const selected = new Set();
+  // IDs belong to one review. Never carry a selection over to a fresh inventory.
+  const selected = () => rows.filter(item => selectedItems.has(item.id));
   const bulk = rows.length && rows.every(item=>["junk","duplicate"].includes(item.kind));
   let apply;
+  function updateSelection() {
+    const items = selected();
+    const total = items.reduce((sum,item) => sum + item.bytes, 0);
+    apply.hidden = !items.length;
+    apply.textContent = "Review " + items.length + (items.length === 1 ? " file" : " files") + " · " + sizeText(total) + "…";
+  }
   if (bulk) {
-    apply=operationButton("Review selected files…","file",()=>requestCare("batch",{refs:[...selected].map(id=>({source:"catalog",id}))},"Checking selected files…"));
-    apply.hidden=true; section.append(apply);
+    apply=operationButton("Review selected files…","file",()=>requestCare("batch",{refs:selected().map(({id})=>({source:"catalog",id}))},"Checking selected files…"));
+    updateSelection();
+    section.append(apply);
   }
   for (const item of rows) {
     const row=node("div","","detail");
     if (bulk && !completedActions.has(["catalog",item.id,undefined].join("/"))) {
       const label=node("label","","select-row"), check=document.createElement("input");
       check.type="checkbox";
-      check.onchange=()=>{if(check.checked) selected.add(item.id);else selected.delete(item.id);apply.hidden=!selected.size;apply.textContent="Review "+selected.size+" selected…";};
+      check.checked = selectedItems.has(item.id);
+      check.onchange=()=>{
+        if(check.checked) selectedItems.add(item.id);
+        else selectedItems.delete(item.id);
+        updateSelection();
+      };
       label.append(check,node("strong",item.name));row.append(label);
     } else row.append(node("strong",item.name || item.path));
     row.append(node("div",item.reason,"meta"));
@@ -281,50 +308,148 @@ function renderCare() {
   refreshControls();
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
+const checkReasons = {
+  "override-instructions":"The text asks an assistant to ignore earlier instructions.",
+  "hidden-instructions":"The text asks an assistant to hide actions from the user.",
+  "credential-access":"The text refers to reading credentials or private keys.",
+  "remote-shell":"The text contains a command that could run downloaded code.",
+  "disable-protection":"The text suggests turning off a system protection.",
+  "external-transfer":"The text includes instructions for uploading local data.",
+  "automatic-hooks":"The package references actions that run automatically.",
+  "broad-agent-permissions":"The instructions request broad permission to run tools.",
+  "encoded-execution":"The text includes a pattern for running encoded commands.",
+  "additional-code-or-binary":"The package includes code or files that need manual review.",
+  "executable-content":"A document contains executable content.",
+  "opaque-content":"Some content could not be read as plain text.",
+  "hidden-formatting":"Invisible formatting characters could conceal part of the text.",
+  "hidden-package-content":"The package contains hidden files or folders.",
+  "external-file-reference":"The package references an external file. Check that file separately.",
+  "malware-signature":"ClamAV found a malware signature. Keep the file closed.",
+  rule_refresh_failed:"Couldn’t verify the latest AI rules. Check your connection and try again.",
+  malware_check_incomplete:"ClamAV could not finish. Check Threat definitions on the Scanner page and try again.",
+  complete_skill_zip_required:"Provide the whole ZIP or a public GitHub skill folder to check the package.",
+  skill_manifest_missing:"The package needs a nonempty SKILL.md. Choose the folder that contains it.",
+  nonpublic_destination:"This is a nonpublic destination. Use a public HTTPS link.",
+  source_not_found:"The file or folder was not found. Check the URL and public access.",
+  public_access_denied:"The source denied access. Choose a public file or folder.",
+  source_rate_limited:"The source is limiting requests. Try again later or check a direct public ZIP.",
+  expected_markdown_or_zip:"Use a direct Markdown or ZIP link, or a public GitHub skill folder.",
+  github_folder_limit:"Choose a smaller skill folder. GitHub checks cover up to 64 files and 4 MiB.",
+  github_content_changed:"The folder changed while it was being checked. Try again with a link to a specific commit.",
+  download_limit:"The download exceeds the 4 MiB limit.",
+  download_unavailable:"The download failed. Check the source link and try again."
+};
 function renderSkillChecks(box) {
-  box.append(node("p","Paste a public Markdown link, GitHub skill folder, or skill ZIP. Mac Scanner checks a private copy and discards it afterward.","intro"));
-  const form = node("form","","review-card");
-  const label = node("label","Public HTTPS URL");
+  box.append(node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","intro"));
+  const form = node("form","","review-card skill-form");
   const url = document.createElement("input");
-  url.type = "url"; url.required = true; url.placeholder = "https://…"; url.value = skillURL;
-  url.oninput = () => { skillURL = url.value; };
-  label.append(url);
-  const pkgLabel = node("label","","select-row"), pkg = document.createElement("input");
-  pkg.type = "checkbox"; pkg.checked = skillPackage;
-  pkg.onchange = () => { skillPackage = pkg.checked; };
-  pkgLabel.append(pkg,document.createTextNode("Check the entire skill package (requires SKILL.md)"));
+  url.type = "url";
+  url.autocomplete = "off";
+  url.required = true;
+  url.spellcheck = false;
+  url.placeholder = "https://github.com/…";
+  url.value = skillURL;
+  url.setAttribute("aria-label","Public HTTPS URL");
   const submit = node("button","Check URL","care-primary");
+  const pkgLabel = node("label","","select-row"), pkg = document.createElement("input");
+  pkg.type = "checkbox";
+  pkg.checked = skillPackage;
+  pkg.onchange = () => { manualPackage = skillPackage = pkg.checked; updateSkillSubmit(); };
+  pkgLabel.append(pkg,document.createTextNode("Check the entire skill package (requires SKILL.md)"));
+  url.oninput = () => {
+    skillURL = url.value;
+    let whole = false;
+    try {
+      const parsed = new URL(url.value);
+      whole = ["github.com","raw.githubusercontent.com"].includes(parsed.hostname) &&
+        (decodeURIComponent(parsed.pathname).endsWith("/SKILL.md") || parsed.pathname.includes("/tree/"));
+    } catch { /* Wait for a complete URL. */ }
+    pkg.checked = skillPackage = whole || manualPackage;
+    updateSkillSubmit();
+  };
   form.onsubmit = event => {
     event.preventDefault();
     let source;
     try { source = new URL(url.value); } catch { error("Enter a public HTTPS URL."); return; }
     if (source.protocol !== "https:" || source.username || source.password) { error("Enter a public HTTPS URL without credentials."); return; }
-    const label = source.hostname + " / " + (source.pathname.split("/").pop() || "skill");
-    requestCare("skillCheck",{url:url.value,package:pkg.checked},"Fetching rules and checking the candidate…",label);
+    const label = source.hostname + " / " + (source.pathname.split("/").filter(Boolean).pop() || "skill");
+    requestCare("skillCheck",{url:url.value,package:pkg.checked},"Refreshing rules for " + label + "…",label);
+    updateSkillSubmit();
   };
-  form.append(label,pkgLabel,submit); box.append(form);
-  const source = node("p",ruleStatus,"meta"); source.id = "skill-rule-status"; box.append(source);
-  const results = node("div",""); results.id = "preflight-results"; box.append(results);
-  renderPreflightResults();
-  box.append(node("h2","Connect your AI"),node("p","Install the preflight skill for a local agent that can run commands on this Mac. Start a new agent session to load it.","meta"));
+  const entry = node("div","","skill-entry");
+  entry.append(url,submit);
+  form.append(entry,pkgLabel);
+  const source = node("p",ruleStatus,"meta");
+  source.id = "skill-rule-status";
+  form.append(source);
+  const results = node("div","");
+  results.id = "preflight-results";
   const actions = node("div","","row-actions");
+  actions.id = "integrations";
+  box.append(form,results,node("h2","Connect your AI"),node("p","Start a new agent session after installing. The skill checks a private copy on this Mac and discards it unless you request a checked copy.","meta"),actions);
+  renderIntegrations();
+  updateSkillSubmit();
+  renderPreflightResults();
+}
+function updateSkillSubmit() {
+  const button = document.querySelector(".skill-form button");
+  if (!button) return;
+  const url = document.querySelector(".skill-form input[type=url]").value;
+  const pkg = document.querySelector(".skill-form input[type=checkbox]").checked;
+  const duplicate = [...careJobs.values()].some(j => j.op === "skillCheck" && j.url === url && j.package === pkg);
+  button.disabled = duplicate;
+  button.textContent = duplicate ? "Checking…" : "Check URL";
+}
+function renderIntegrations() {
+  const actions = el("integrations");
+  if (!actions) return;
+  actions.replaceChildren();
   for (const [host,name] of [["claude","Claude Code"],["codex","Codex"]]) {
-    actions.append(control("Install for "+name,()=>requestCare("installIntegration",{host},"Installing the integration…","Install for "+name)));
+    const status = integrations[host];
+    if (status === "installed") actions.append(node("span",name + " · Installed","integration-ready"));
+    else if (status === "different") actions.append(node("span",name + " · Existing custom skill","meta"));
+    else {
+      const button = control("Install for "+name,()=>{
+        requestCare("installIntegration",{host},"Installing the integration…","Install for "+name);
+        renderIntegrations();
+      });
+      button.disabled = [...careJobs.values()].some(job => job.host === host);
+      actions.append(button);
+    }
   }
-  box.append(actions);
 }
 function renderPreflightResults() {
   const results = el("preflight-results");
   if (!results) return;
   results.replaceChildren();
   for (const {label,value} of preflightResults) {
-    const card = node("div","","review-card");
-    card.append(node("strong",verdicts[value.verdict]),node("p",label,"meta"));
-    if (value.scope) card.append(node("p",value.scope === "document" ? "Checked this Markdown file only." :
-      "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.")));
-    if (value.reasons.length) card.append(node("p",value.reasons.map(reason=>reason.replace(/[-_]/g," ")).join(" · ")));
-    if (value.reasons.includes("source_rate_limited")) card.append(node("p","Try again later or check a direct public ZIP of the skill.","meta"));
-    if (value.rule_version) card.append(node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions.daily || "unavailable"),"meta"));
+    const card = node("div","","review-card skill-result");
+    const verdict = value.verdict;
+    card.dataset.verdict = verdict;
+    const heading = node("div","","skill-verdict");
+    const mark = node("span",verdict === "no_known_matches" ? "" : "!","mark");
+    mark.dataset.outcome = verdict === "no_known_matches" ? "clear" : verdict === "blocked" ? "detected" : "partial";
+    mark.setAttribute("aria-hidden","true");
+    heading.append(mark,node("strong",verdicts[verdict]),node("span",label,"meta"));
+    card.append(heading);
+    if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
+    if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
+    if (value.reasons.length) {
+      const list = node("ul","");
+      for (const reason of value.reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
+      card.append(list);
+    }
+    if (value.scope) {
+      const scope = value.scope === "document" ? "Checked this document only. Linked files need a separate check." :
+        "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.");
+      card.append(node("p",scope,"meta"));
+    }
+    if (value.sha256) {
+      const details = node("details","");
+      details.append(node("summary","Verification details"),node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions?.daily || "unavailable"),"meta"),
+        node("p","SHA-256 · "+value.sha256,"path-detail"));
+      card.append(details);
+    }
     results.append(card);
   }
 }
@@ -347,6 +472,12 @@ function receiveJob(e) {
     return;
   }
   careJobs.delete(e.op);
+  if (e.op === "integrations") {
+    if (e.event === "careData") integrations = e.value;
+    renderIntegrations();
+    refreshControls();
+    return;
+  }
   if (e.op === "ruleRefresh") {
     ruleStatus = e.event === "careError" ? "AI rule refresh unavailable. The next URL check will retry." :
       "AI rules v" + e.value.version + " · Checked " + stamp(e.value.checked);
@@ -370,6 +501,7 @@ function receiveJob(e) {
     }
     if (e.op === "combined" || e.op === "inventory") {
       ++revisions.review;
+      selectedItems.clear();
       careReview = e.op === "combined" ? v.review : v;
       if (e.op === "combined") careMetrics = v.performance;
     }
@@ -382,7 +514,7 @@ function receiveJob(e) {
       const count = v.items.length;
       el("announce").textContent = count ? count + " Homebrew updates available." : "Homebrew apps are up to date.";
     }
-    if (!el("care").hidden && (e.op === "overview" ||
+    if (!el("care").hidden && (e.op === "overview" && careTab !== "skills" ||
         e.op === "performance" && careTab === "performance" ||
         ["combined","inventory"].includes(e.op) && reviewTabs.includes(careTab))) renderCare();
   }
@@ -398,12 +530,18 @@ function receiveCare(e) {
   const job = careJobs.get(e.requestID);
   if (!job) return;
   if (e.event === "careProgress") {
-    job.message = e.message;
+    if (job.cancelling) return;
+    job.message = job.op === "skillCheck" ? job.label + " · " + e.message : e.message;
     paintFeedback();
     return;
   }
   careJobs.delete(e.requestID);
   let message = e.message || "";
+  if (job.op === "skillCheck") updateSkillSubmit();
+  if (job.op === "installIntegration") {
+    if (e.event === "careIdle") integrations[job.host] = "installed";
+    renderIntegrations();
+  }
   if (e.event === "carePreflight") {
     message = verdicts[e.value.verdict];
     preflightResults.unshift({label:job.label,value:e.value});
@@ -411,7 +549,10 @@ function receiveCare(e) {
     renderPreflightResults();
   }
   if (e.event === "careBatch") {
-    for (const id of e.value.moved) completedActions.set(refKey({source:"catalog",id}),"Moved to Trash");
+    for (const id of e.value.moved) {
+      completedActions.set(refKey({source:"catalog",id}),"Moved to Trash");
+      selectedItems.delete(id);
+    }
     message = e.value.moved.length + " moved to Trash. " + e.value.failed.length + " could not be moved.";
     if (e.value.failed.length) message += " " + e.value.failed.map(f=>f.path+" · "+f.reason).join("\n");
   }
@@ -419,6 +560,8 @@ function receiveCare(e) {
     const key = refKey(e.ref);
     message = {trash:"Moved to Trash",uninstall:"App moved to Trash",quarantine:"Quarantined",erase:"Deleted",restore:"Restored",upgrade:"Updated",evict:"Local download removed"}[e.operation];
     completedActions.set(key,message);
+    if (e.ref.source === "catalog") selectedItems.delete(e.ref.id);
+    if (["vault","finding"].includes(e.ref.source)) send("history");
     if (["quarantine","erase","restore"].includes(e.operation)) {
       ++revisions.vault;
       if (e.ref.source === "vault") careVault = careVault.filter(v => v.id !== e.ref.id);
@@ -427,8 +570,8 @@ function receiveCare(e) {
     if (e.ref.source === "finding" && !el("results").hidden && visibleReport?.id === e.ref.id) send("report",{id:e.ref.id});
   }
   if (message) {
-    jobIssues.set(job.owner,message);
-    recentActions.unshift(job.label + " · " + message);
+    if (e.event !== "carePreflight") jobIssues.set(job.owner,message);
+    recentActions.unshift({label:job.label + " · " + message, tab:job.tab, preflight:e.event === "carePreflight"});
     recentActions.length = Math.min(recentActions.length, 4);
     el("announce").textContent = message;
   }
@@ -446,10 +589,12 @@ for (const button of document.querySelectorAll("[data-destination]")) {
 }
 el("back-care").onclick=openScanner;
 el("stop-review").onclick = () => {
-  const job = careJobs.get(el("stop-review").dataset.job);
-  if (job && send("care",{op:"cancelReview",review:job.op})) {
+  const key = el("stop-review").dataset.job;
+  const job = careJobs.get(key);
+  const skill = job?.op === "skillCheck";
+  if (job && send("care",{op:skill ? "cancelSkill" : "cancelReview",review:key})) {
     job.cancelling = true;
-    job.message = "Waiting for the review to stop.";
+    job.message = skill ? "Stopping the skill check…" : "Waiting for the review to stop.";
     paintFeedback();
     refreshActivity();
   }

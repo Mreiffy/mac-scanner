@@ -228,9 +228,16 @@ def inspect(data, path, media, rules, require_package):
 
 def fetch_candidate(url, require_package):
     parts = endpoint(url)
-    if parts.hostname != "github.com":
-        return fetch(url, LIMIT)
     segments = parts.path.strip("/").split("/")
+    if parts.hostname == "raw.githubusercontent.com" and require_package and len(segments) >= 4:
+        # A raw GitHub manifest still has an inspectable parent folder.
+        if unquote(segments[-1]) != "SKILL.md":
+            return fetch(url, LIMIT)
+        if segments[2:4] in (["refs","heads"], ["refs","tags"]):
+            del segments[2:4]
+        segments.insert(2, "blob")
+    elif parts.hostname != "github.com":
+        return fetch(url, LIMIT)
     if len(segments) < 2 or not all(re.fullmatch(r"[\w.-]+", x, re.ASCII) and x not in (".","..") for x in segments[:2]):
         raise Incomplete("unsupported_github_url")
     repo = "/".join(segments[:2])
@@ -332,23 +339,46 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         if work is not None: shutil.rmtree(work)
 
 
-def install_integration(host):
-    root = {"claude":".claude","codex":".agents"}[host]
+HOSTS = {"claude":".claude","codex":".agents"}
+SKILL_SOURCE = ROOT/"skills/mac-scanner-preflight/SKILL.md"
+
+
+def integration_path(host, create=False):
     directory = Path.home()
-    for segment in (root,"skills","mac-scanner-preflight"):
+    for segment in (HOSTS[host],"skills","mac-scanner-preflight"):
         directory = directory / segment
-        directory.mkdir(mode=0o700,exist_ok=True)
-        if directory.is_symlink() or not directory.is_dir():
+        if create:
+            directory.mkdir(mode=0o700,exist_ok=True)
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             raise ValueError("unsafe_skill_directory")
-    destination = directory / "SKILL.md"
-    source = (ROOT/"skills/mac-scanner-preflight/SKILL.md").read_bytes()
-    with tempfile.NamedTemporaryFile(dir=directory) as staged:
+    return directory / "SKILL.md"
+
+
+def integration_status(host):
+    try:
+        destination = integration_path(host)
+        if destination.is_symlink():
+            return "different"
+        if not destination.exists():
+            return "available"
+        source = SKILL_SOURCE.read_bytes()
+        if destination.is_file() and destination.stat().st_size == len(source) and destination.read_bytes() == source:
+            return "installed"
+        return "different"
+    except (ValueError, OSError):
+        return "unavailable"
+
+
+def install_integration(host):
+    destination = integration_path(host, create=True)
+    source = SKILL_SOURCE.read_bytes()
+    with tempfile.NamedTemporaryFile(dir=destination.parent) as staged:
         staged.write(source)
         staged.flush()
         try:
             os.link(staged.name,destination)
         except FileExistsError:
-            if destination.is_symlink() or not destination.is_file() or destination.stat().st_size != len(source) or destination.read_bytes() != source:
+            if integration_status(host) != "installed":
                 raise ValueError("existing_skill") from None
     return {"installed":True,"host":host,"path":str(destination)}
 

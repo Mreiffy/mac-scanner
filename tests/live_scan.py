@@ -109,29 +109,39 @@ def main():
 def check_window_rescan(root, marker):
     sample = root / "repeat-scan.txt"
     sample.write_text("Ordinary local file")
-    request = json.dumps({"scope":"custom", "paths":[str(sample)]}) + "\n"
     with subprocess.Popen([sys.executable, "-I", "-B", scanner.__file__, "--window-session"],
                           env=dict(os.environ, HOME=str(root)), text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
-        def scan():
+        def scan(scan_id, pause=False):
             phases = []
+            acknowledgments = []
+            request = json.dumps({"id":scan_id, "scope":"custom", "paths":[str(sample)]}) + "\n"
+            if pause:
+                request += json.dumps({"id":scan_id, "paused":True}) + "\n"
             worker.stdin.write(request)
             worker.stdin.flush()
             for line in worker.stdout:
                 event = json.loads(line)
                 if event["event"] == "phase":
                     phases.append(event["phase"])
+                if event["event"] == "scanPaused":
+                    assert event["id"] == scan_id
+                    acknowledgments.append(event["paused"])
+                    if event["paused"]:
+                        worker.stdin.write(json.dumps({"id":scan_id, "paused":False}) + "\n")
+                        worker.stdin.flush()
                 if event["event"] == "result":
+                    assert acknowledgments == ([True, False] if pause else [])
                     assert phases == ["updating","loading","scanning"], phases
                     r = event["report"]
                     assert r["state"] == "finished" and r["checked"] == 1 and r["skipped"] == 0, r
                     return r
             raise AssertionError("Window worker exited before the result")
         try:
-            first = scan()
+            first = scan("first", pause=True)
             assert not first["engine_reused"] and not first["detections"]
             sample.write_bytes(marker)
-            second = scan()
+            second = scan("second")
             assert second["detections"] == 1 and second["definitions"]
             if first["definitions"]["versions"] == second["definitions"]["versions"]:
                 assert second["engine_reused"], second

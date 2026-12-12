@@ -677,22 +677,57 @@ def scan_roots(scope, paths, home, startup=Path("/")):
     return roots
 
 
+class WindowCommands:
+    """Keep complete lines visible to polling even if a read delivered several commands."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.pending = bytearray()
+
+    def receive(self, timeout=None):
+        start = 0
+        while self.pending.find(b"\n", start) == -1:
+            if not select.select([self.stream], [], [], timeout)[0]:
+                return None
+            data = os.read(self.stream.fileno(), 65536)
+            if not data:
+                raise EOFError
+            start = len(self.pending)
+            self.pending.extend(data)
+        line, _, self.pending = self.pending.partition(b"\n")
+        return json.loads(line)
+
+    def checkpoint(self, scan_id, emit):
+        # Pause between inspections, never during an engine request or an update.
+        paused = False
+        while True:
+            try:
+                command = self.receive(None if paused else 0)
+            except EOFError:
+                raise KeyboardInterrupt from None
+            if command is None:
+                return
+            if command.get("id") != scan_id or type(command.get("paused")) is not bool:
+                continue
+            paused = command["paused"]
+            emit({"event": "scanPaused", "paused": paused, "id": scan_id})
+
+
 def window_session(stream, emit):
-    # The window sends one request at a time and closes stdin on quit. Read one
-    # complete request before accepting another from the window.
+    commands = WindowCommands(stream)
     engine = WindowEngine()
     try:
         while True:
-            if engine.endpoint is not None:
-                timeout = max(0, engine.deadline - time.monotonic())
-                if not select.select([stream], [], [], timeout)[0]:
-                    engine.close()
-                    emit({"event": "idle"})
-                    continue
-            line = stream.readline()
-            if not line:
+            timeout = max(0, engine.deadline - time.monotonic()) if engine.endpoint is not None else None
+            try:
+                request = commands.receive(timeout)
+            except EOFError:
                 return 0
-            request = json.loads(line)
+            if request is None:
+                engine.close()
+                emit({"event": "idle"})
+                continue
+            if "paused" in request:
+                continue  # Late control for a scan that has already finished.
             scope, paths = request["scope"], request["paths"]
             if scope not in ("quick", "full", "home", "custom") or not isinstance(paths, list):
                 raise ValueError("Invalid scan request")
@@ -701,7 +736,12 @@ def window_session(stream, emit):
             roots = scan_roots(scope, paths, Path.home())
             # A received cancel is terminal for this session, even if it races
             # with result delivery. The window starts a fresh worker next time.
-            result = run_scan(scope, roots, emit, window_engine=engine, wait=True)
+            def window_event(event):
+                emit(event)
+                if event["event"] == "progress" and request.get("id"):
+                    commands.checkpoint(request["id"], emit)
+
+            result = run_scan(scope, roots, window_event, window_engine=engine, wait=True)
             if result["state"] == "cancelled":
                 return 2
             if engine.endpoint is None:

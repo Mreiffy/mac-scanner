@@ -16,11 +16,12 @@ final class CareController {
     private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
-    static let checks: Set<String> = ["overview", "inventory", "combined", "updates", "performance", "ruleRefresh"]
+    static let checks: Set<String> = ["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
-    private var cancelledReviews: Set<String> = []
+    private var skillChecks: Set<String> = []
+    private var cancelledJobs: Set<String> = []
     private var running: [String:NSRunningApplication] = [:]
     var busy: Bool { !pending.isEmpty }
     private var removalID: String?
@@ -37,6 +38,7 @@ final class CareController {
         let finished = event["event"] as? String != "careProgress"
         if finished {
             pending.remove(key)
+            skillChecks.remove(key)
             if removalID == key { removalID = nil }
         }
         send(tagged)
@@ -53,16 +55,21 @@ final class CareController {
         proc.executableURL = WorkerRuntime.python
         proc.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
         proc.standardInput = input; proc.standardOutput = output
+        let data: Data
+        let writer = input.fileHandleForWriting
+        _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
         do {
             var inputMessage = request
             inputMessage["streamProgress"] = true
-            let data = try JSONSerialization.data(withJSONObject: inputMessage)
+            data = try JSONSerialization.data(withJSONObject: inputMessage)
             try proc.run()
             jobs[key] = proc
-            input.fileHandleForWriting.write(data)
-            input.fileHandleForWriting.closeFile()
         } catch { failure(error.localizedDescription, for:key); return }
         DispatchQueue.global(qos: .userInitiated).async {
+            // A large confirmed batch may exceed the capacity of an OS pipe.
+            do { try writer.write(contentsOf:data) }
+            catch { if proc.isRunning { proc.terminate() } }
+            try? writer.close()
             // Each line is one JSON frame. Search each incoming chunk once, even
             // when the final catalog spans many pipe reads.
             var partial = Data()
@@ -77,7 +84,7 @@ final class CareController {
                     if let frame = (try? JSONSerialization.jsonObject(with: partial)) as? [String: Any] {
                         if let message = frame["progress"] as? String {
                             DispatchQueue.main.async {
-                                if self.jobs[key] === proc && !self.cancelledReviews.contains(key) {
+                                if self.jobs[key] === proc && !self.cancelledJobs.contains(key) {
                                     self.emit(["event":"careProgress", "message":message], for:key)
                                 }
                             }
@@ -92,8 +99,12 @@ final class CareController {
             proc.waitUntilExit()
             DispatchQueue.main.async {
                 self.jobs.removeValue(forKey:key)
-                if self.cancelledReviews.remove(key) != nil {
-                    self.failure("Review cancelled. Your files stayed in place.", for:key)
+                if self.cancelledJobs.remove(key) != nil {
+                    if self.skillChecks.contains(key) {
+                        self.emit(["event":"careIdle", "message":"Skill check cancelled."], for:key)
+                    } else {
+                        self.failure("Review cancelled. Your files stayed in place.", for:key)
+                    }
                     return
                 }
                 guard final?["ok"] as? Bool == true, let value = final?["value"] as? [String: Any] else {
@@ -146,9 +157,10 @@ final class CareController {
 
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
-        if op == "cancelReview" {
-            if let review = body["review"] as? String, ["inventory", "combined"].contains(review),
-               let process = jobs[review], process.isRunning, cancelledReviews.insert(review).inserted {
+        if op == "cancelReview" || op == "cancelSkill" {
+            if let review = body["review"] as? String,
+               (op == "cancelReview" ? ["inventory", "combined"].contains(review) : skillChecks.contains(review)),
+               let process = jobs[review], process.isRunning, cancelledJobs.insert(review).inserted {
                 process.terminate()
             }
             return
@@ -167,7 +179,7 @@ final class CareController {
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
-        case "overview", "inventory", "performance", "updates", "combined", "ruleRefresh":
+        case "overview", "inventory", "performance", "updates", "combined", "ruleRefresh", "integrations":
             query(["op":op, "separateUpdates":op == "combined"], key:key) { result in
                 var value = result
                 if op == "performance" {
@@ -185,6 +197,7 @@ final class CareController {
             }
         case "skillCheck":
             guard let url = body["url"] as? String, url.utf8.count <= 8192 else { fail("Enter a public HTTPS URL."); return }
+            skillChecks.insert(key)
             query(["op":op,"url":url,"package":body["package"] as? Bool ?? false], key:key) { value in
                 reply(["event":"carePreflight","value":value])
             }

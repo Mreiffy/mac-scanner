@@ -1,5 +1,6 @@
 import contextlib
 import errno
+import json
 import os
 from pathlib import Path
 import socket
@@ -304,6 +305,31 @@ class ScannerTests(unittest.TestCase):
             report = scanner.run_scan("custom",[self.files],lambda e: None,self.data,preflight=True)
         self.assertEqual(report["state"],"finished")
         self.assertFalse((self.data/"history").exists())
+
+    def test_pause_is_scoped_to_the_current_scan_and_keeps_buffered_commands(self):
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as reader, os.fdopen(write_fd, "wb", buffering=0) as writer:
+            commands = scanner.WindowCommands(reader)
+            events = []
+            writer.write(b'{"id":"scan","scope":"quick","paths":[]}\n{"id":"prior","paused":true}\n'
+                         b'{"id":"scan","paused":true}\n{"id":"scan","paused":false}\n')
+            self.assertEqual(commands.receive()["scope"], "quick")
+            commands.checkpoint("scan", events.append)
+            self.assertEqual(events, [{"event":"scanPaused","paused":value,"id":"scan"} for value in (True,False)])
+            writer.write(b'{"id":"scan","paused":')
+            self.assertIsNone(commands.receive(0))
+            writer.write(b'true}\n')
+            writer.close()
+            with self.assertRaises(KeyboardInterrupt):
+                commands.checkpoint("scan", events.append)
+            self.assertTrue(events[-1]["paused"])
+
+    def test_large_window_request(self):
+        request = {"id":"scan", "paths":["/sample/file.txt"] * 10000}
+        with tempfile.TemporaryFile() as stream:
+            stream.write(json.dumps(request).encode() + b"\n")
+            stream.seek(0)
+            self.assertEqual(scanner.WindowCommands(stream).receive(), request)
 
     def test_window_engine_reuses_only_the_verified_unchanged_database(self):
         database = self.data / "definitions"
