@@ -32,7 +32,7 @@ tests/check-store-billing.sh
 
 The first command creates a universal test bundle in `build/Store/Build/Products/Release/Fernwatch.app` and verifies signatures and the exact sandbox entitlements. This local build is ad hoc signed. The second runs offline checks inside a separate sandbox once the package is cached. The third uses XCTest, StoreKitTest and a local test catalog. Its checkout path requires an Apple-verified Xcode test environment. No subscription is created in App Store Connect. Xcode’s Run action references the same catalog. Release bundles exclude test products, Python, the Mac care worker and login agents.
 
-Run the [live workflow](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml) for signed database checks, harmless EICAR detection and recovery in temporary locations on both Mac architectures. The Mac build workflow also tests plan eligibility, file changes, restore conflicts and checksums. These are engineering checks. Do not derive a real-world detection rate from them.
+Run the [live workflow](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml) for signed database checks, harmless EICAR detection and recovery in temporary locations on both Mac architectures. The Mac build workflow also tests plan eligibility, file changes, restore conflicts and checksums. The StoreKit purchase simulation runs on Apple silicon because the test framework in the hosted Xcode 16.4 image lacks an Intel slice. Verify the Intel checkout flow separately in TestFlight. These are engineering checks. Do not derive a real-world detection rate from them.
 
 ### Packaging and review notes
 
