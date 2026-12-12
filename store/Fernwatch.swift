@@ -7,7 +7,9 @@ struct Fernwatch: App {
 
     var body: some Scene {
         Window("Fernwatch",id:"main") {
-            WorkspaceView()
+            if NSClassFromString("XCTestCase") == nil {
+                WorkspaceView()
+            }
         }.defaultSize(width:930,height:625).windowResizability(.contentMinSize)
     }
 }
@@ -41,6 +43,7 @@ struct WorkspaceView: View {
                 HStack {
                     Text(model.page.rawValue).font(.headline)
                     Spacer()
+                    if model.verifying { Text("Verifying file…").foregroundStyle(leaf) }
                     if let running = model.running {
                         Button {
                             model.page = .scan
@@ -232,7 +235,7 @@ struct WorkspaceView: View {
                     Text(display(item.url)).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
                     if let stamp = item.identity {
                         if model.held.contains(where:{ $0.identity == stamp }) { Text("In quarantine") }
-                        else { Button("Quarantine…") { model.pendingHold = item } }
+                        else { Button("Quarantine…") { model.pendingHold = item }.disabled(model.verifying) }
                     }
                     Divider()
                 }
@@ -270,7 +273,7 @@ struct WorkspaceView: View {
                 Card {
                     Text(file.signature).font(.headline)
                     Text(display(file.original)).textSelection(.enabled)
-                    Button("Restore…") { model.pendingRestore = file }
+                    Button("Restore…") { model.pendingRestore = file }.disabled(model.verifying)
                 }
             }
         }

@@ -10,7 +10,7 @@
   },
   "subscriptionGroups": [
     {
-      "id": "6000001",
+      "id": "6600000001",
       "localizations": [],
       "name": "Fernwatch Pro",
       "subscriptions": [
@@ -20,7 +20,7 @@
           "displayPrice": "4.99",
           "familyShareable": false,
           "groupNumber": 2,
-          "internalID": "7000001",
+          "internalID": "7700000001",
           "introductoryOffer": null,
           "localizations": [
             {
@@ -32,7 +32,7 @@
           "productID": "io.github.mreiffy.fernwatch.pro.monthly",
           "recurringSubscriptionPeriod": "P1M",
           "referenceName": "Pro Monthly",
-          "subscriptionGroupID": "6000001",
+          "subscriptionGroupID": "6600000001",
           "type": "RecurringSubscription"
         },
         {
@@ -41,7 +41,7 @@
           "displayPrice": "39.99",
           "familyShareable": false,
           "groupNumber": 2,
-          "internalID": "7000002",
+          "internalID": "7700000002",
           "introductoryOffer": null,
           "localizations": [
             {
@@ -53,7 +53,7 @@
           "productID": "io.github.mreiffy.fernwatch.pro.annual",
           "recurringSubscriptionPeriod": "P1Y",
           "referenceName": "Pro Annual",
-          "subscriptionGroupID": "6000001",
+          "subscriptionGroupID": "6600000001",
           "type": "RecurringSubscription"
         },
         {
@@ -62,7 +62,7 @@
           "displayPrice": "69.99",
           "familyShareable": true,
           "groupNumber": 1,
-          "internalID": "7000003",
+          "internalID": "7700000003",
           "introductoryOffer": null,
           "localizations": [
             {
@@ -74,7 +74,7 @@
           "productID": "io.github.mreiffy.fernwatch.family.annual",
           "recurringSubscriptionPeriod": "P1Y",
           "referenceName": "Family Annual",
-          "subscriptionGroupID": "6000001",
+          "subscriptionGroupID": "6600000001",
           "type": "RecurringSubscription"
         }
       ]

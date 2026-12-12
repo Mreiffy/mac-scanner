@@ -71,6 +71,15 @@ struct EngineTest {
         try vault.restore(held[0],into:samples)
         let restored = try Data(contentsOf:sample)
         precondition(restored == Data("Changed note".utf8))
+        precondition(lstat(sample.path,&info) == 0)
+        try vault.hold(ScanNote(url:sample,title:"Test",identity:FileStamp(info),parent:FileStamp(parent)))
+        let sealed = try vault.list()[0]
+        let payload = vault.directory.appendingPathComponent(sealed.id.uuidString).appendingPathComponent("payload")
+        try Data("Changed byte".utf8).write(to:payload)
+        do { try vault.restore(sealed,into:samples); fatalError("Changed payload restored") } catch is ScanFailure {}
+        precondition(!fm.fileExists(atPath:sample.path))
+        try restored.write(to:payload)
+        try vault.restore(sealed,into:samples)
         let cancelled = try Inspection(state:state,progress:{ _ in })
         cancelled.cancel()
         let cancelReport = cancelled.run([sample])

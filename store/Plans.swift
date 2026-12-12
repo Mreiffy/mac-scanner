@@ -32,15 +32,30 @@ final class Plans: ObservableObject {
         return expires > now && revoked == nil && !upgraded
     }
 
+    private func permits(_ t: Transaction) -> Bool {
+        t.productType == .autoRenewable && t.subscriptionGroupID != nil &&
+        t.purchaseDate <= Date() && Self.permits(id:t.productID, expires:t.expirationDate,
+            revoked:t.revocationDate, upgraded:t.isUpgraded, now:Date())
+    }
+
     func refresh() async {
         revision += 1
         let thisCheck = revision
         var valid = false
         for await entry in Transaction.currentEntitlements {
-            if case .verified(let transaction) = entry, transaction.productType == .autoRenewable,
-               Self.permits(id:transaction.productID, expires:transaction.expirationDate,
-                            revoked:transaction.revocationDate, upgraded:transaction.isUpgraded, now:Date()) {
+            if case .verified(let transaction) = entry, permits(transaction) {
                 valid = true
+            }
+        }
+        // The entitlement sequence may lag an in-app purchase. Ask StoreKit for
+        // the latest signed state per product and recheck all expiry conditions.
+        if !valid {
+            for id in Self.names.keys {
+                if case .verified(let latest) = await Transaction.latest(for:id),
+                   latest.productID == id, permits(latest) {
+                    valid = true
+                    break
+                }
             }
         }
         if thisCheck == revision { active = valid }

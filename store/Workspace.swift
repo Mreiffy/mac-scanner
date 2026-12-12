@@ -4,12 +4,17 @@ import Darwin
 final class Lifetime: NSObject, NSApplicationDelegate {
     static var cancel: (() -> Void)?
     static var quitting = false
+    static var moving = false
+
+    static func finishQuit() {
+        if quitting && !moving && cancel == nil { NSApp.reply(toApplicationShouldTerminate:true) }
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let cancel = Self.cancel else { return .terminateNow }
+        guard Self.cancel != nil || Self.moving else { return .terminateNow }
         Self.quitting = true
-        cancel()
+        Self.cancel?()
         return .terminateLater
     }
 }
@@ -77,6 +82,7 @@ final class Workspace: ObservableObject {
     @Published var folder: URL?
     @Published var waiting = 0
     @Published var cancelling = false
+    @Published var verifying = false
     private var changed = Set<URL>()
     private let monitor = Monitor()
     let state: URL
@@ -91,10 +97,28 @@ final class Workspace: ObservableObject {
         do { held = try vault.list() } catch { issue = error.localizedDescription }
     }
 
+    private func move(_ action: @escaping (Quarantine) throws -> Void) {
+        guard !verifying, !Lifetime.quitting else { return }
+        verifying = true
+        Lifetime.moving = true
+        let storage = vault
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result { try action(storage) }
+            DispatchQueue.main.async {
+                self.verifying = false
+                Lifetime.moving = false
+                if Lifetime.quitting { Lifetime.finishQuit(); return }
+                switch result {
+                case .success: self.page = .vault
+                case .failure(let error): self.issue = error.localizedDescription
+                }
+                self.refreshVault()
+            }
+        }
+    }
+
     func hold(_ item: ScanNote) {
-        do { try vault.hold(item); page = .vault }
-        catch { issue = error.localizedDescription }
-        refreshVault()
+        move { try $0.hold(item) }
     }
 
     func restore(_ item: HeldFile) {
@@ -106,9 +130,7 @@ final class Workspace: ObservableObject {
         panel.message = "Allow access to the original folder. Restoring leaves the file closed."
         panel.prompt = "Restore here"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try vault.restore(item,into:url) }
-        catch { issue = error.localizedDescription }
-        refreshVault()
+        move { try $0.restore(item,into:url) }
     }
 
     func choose(watch: Bool = false) {
@@ -172,7 +194,7 @@ final class Workspace: ObservableObject {
                     self.running = nil
                     self.cancelling = false
                     if Lifetime.quitting {
-                        NSApp.reply(toApplicationShouldTerminate:true)
+                        Lifetime.finishQuit()
                         return
                     }
                     let record = Record(report:report,automatic:automatic)

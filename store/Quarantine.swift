@@ -1,5 +1,54 @@
 import Foundation
 import Darwin
+import CryptoKit
+
+struct FileDigests: Codable, Equatable {
+    let data: Data
+    let resource: Data?
+
+    private static func digest(_ fd: Int32) throws -> Data {
+        var metadata = stat()
+        guard fstat(fd,&metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_size >= 0, metadata.st_size <= 1_073_741_824 else {
+            throw ScanFailure("Cannot verify this file.")
+        }
+        var hash = SHA256()
+        var offset: Int64 = 0
+        var buffer = Data(count:1024 * 1024)
+        while offset < metadata.st_size {
+            let count = buffer.withUnsafeMutableBytes { region in
+                pread(fd,region.baseAddress,min(region.count,Int(metadata.st_size - offset)),offset)
+            }
+            guard count > 0 else { throw ScanFailure("Couldn’t read this file completely.") }
+            hash.update(data:buffer.prefix(count))
+            offset += Int64(count)
+        }
+        return Data(hash.finalize())
+    }
+
+    init(_ url: URL, identity: FileStamp, restoring: Bool) throws {
+        let fd = open(url.path,O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw ScanFailure("Cannot access the file. Check its location.") }
+        defer { close(fd) }
+        var before = stat(), after = stat()
+        guard fstat(fd,&before) == 0, identity.sameFile(before), before.st_nlink == 1,
+              before.st_size == identity.size, restoring || FileStamp(before) == identity else {
+            throw ScanFailure("This item has changed. Nothing was moved.")
+        }
+        data = try Self.digest(fd)
+        let fork = open(url.path + "/..namedfork/rsrc", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        if fork >= 0 {
+            defer { close(fork) }
+            resource = try Self.digest(fork)
+        } else {
+            guard [ENOENT,ENOTDIR,ENOTSUP].contains(errno) else { throw ScanFailure("Cannot verify the resource fork.") }
+            resource = nil
+        }
+        guard fstat(fd,&after) == 0, FileStamp(before) == FileStamp(after) else {
+            throw ScanFailure("File contents changed during verification.")
+        }
+    }
+}
 
 struct HeldFile: Codable, Identifiable {
     let id: UUID
@@ -7,6 +56,7 @@ struct HeldFile: Codable, Identifiable {
     let identity: FileStamp
     let parent: FileStamp
     let signature: String
+    let digests: FileDigests
 }
 
 struct Quarantine {
@@ -46,7 +96,8 @@ struct Quarantine {
         guard let identity = item.identity, let parent = item.parent else {
             throw ScanFailure("Scan the containing folder again before moving this file.")
         }
-        let record = HeldFile(id:UUID(), original:item.url, identity:identity, parent:parent, signature:item.title)
+        let record = HeldFile(id:UUID(), original:item.url, identity:identity, parent:parent, signature:item.title,
+                              digests:try FileDigests(item.url,identity:identity,restoring:false))
         let location = entry(record.id)
         try fm.createDirectory(at:location,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let metadata = location.appendingPathComponent("record.json")
@@ -68,12 +119,18 @@ struct Quarantine {
         guard folder.standardizedFileURL.path == item.original.deletingLastPathComponent().standardizedFileURL.path else {
             throw ScanFailure("Choose the original containing folder. The file stayed in quarantine.")
         }
-        try transfer(item,restore:true)
+        let held = entry(item.id).appendingPathComponent("payload")
+        var info = stat()
+        guard lstat(held.path,&info) == 0,
+              try FileDigests(held,identity:item.identity,restoring:true) == item.digests else {
+            throw ScanFailure("Quarantined file contents changed. Restore was stopped.")
+        }
+        try transfer(item,restore:true,verified:FileStamp(info))
         try? fm.removeItem(at:entry(item.id).appendingPathComponent("record.json"))
         _ = rmdir(entry(item.id).path)
     }
 
-    private func transfer(_ item: HeldFile, restore: Bool) throws {
+    private func transfer(_ item: HeldFile, restore: Bool, verified: FileStamp? = nil) throws {
         let parent = open(item.original.deletingLastPathComponent().path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard parent >= 0 else { throw ScanFailure("No access to the original folder. Select that folder and try again.") }
         defer { close(parent) }
@@ -90,7 +147,7 @@ struct Quarantine {
         guard fstat(parent,&dir) == 0, item.parent.sameFile(dir),
               fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
               item.identity.sameFile(info), info.st_size == item.identity.size,
-              restore || item.identity == FileStamp(info) else {
+              (verified ?? item.identity) == FileStamp(info) else {
             throw ScanFailure("The file or folder changed. Nothing was moved.")
         }
         guard renameatx_np(source,name,dest,target,UInt32(RENAME_EXCL)) == 0 else {
