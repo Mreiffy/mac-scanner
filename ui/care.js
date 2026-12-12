@@ -17,7 +17,30 @@ const jobLabels = {ruleRefresh:"Refreshing AI rules",integrations:"Checking inte
 const reviewTabs = ["review","cleanup","storage","apps"];
 function updateSchedule(value) {
   schedule = value;
+  const on = Boolean(value.enabled || value.approval);
+  setAutomaticControl("daily-quick", on);
+  el("daily-description").textContent = value.approval ? "Approve Mac Scanner in System Settings → Login Items to start daily scans." :
+    value.enabled && value.next ? "Next scan " + stamp(value.next) : "Scan at 9 AM local time while you’re signed in.";
   if (!el("care").hidden && careTab === "review") renderCare();
+}
+function setAutomaticControl(id, enabled) {
+  const button = el(id);
+  button.disabled = false;
+  button.setAttribute("aria-checked", String(enabled));
+  button.textContent = enabled ? "On" : "Off";
+}
+for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchDownloads"]]) {
+  const button = el(id);
+  button.onclick = () => {
+    if (send(action,{enabled:button.getAttribute("aria-checked") !== "true"})) button.disabled = true;
+  };
+}
+function updateDownloads(value) {
+  setAutomaticControl("watch-downloads", value.enabled);
+  const description = "Check new or changed files directly in Downloads after they settle, while the app is open.";
+  el("download-description").textContent = !value.enabled ? description :
+    value.state === "denied" ? "Paused. Allow access to Downloads in System Settings → Privacy & Security." :
+    value.state === "starting" ? "Checking folder access…" : "Watching Downloads while open. Checks begin after files settle.";
 }
 function scheduleControls(box) {
   const section = node("div", "", "detail");
@@ -33,7 +56,7 @@ function scheduleControls(box) {
   }, "text-button"));
   box.append(section);
 }
-window.addEventListener("focus", () => { if (!el("care").hidden && careTab === "review") send("scheduleStatus"); });
+window.addEventListener("focus", () => { if (!el("home").hidden || (!el("care").hidden && careTab === "review")) send("scheduleStatus"); });
 const completedActions = new Map();
 const selectedItems = new Set();
 const expandedGroups = new Set();

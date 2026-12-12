@@ -15,6 +15,7 @@ const phases = {
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
 let scanID, scanQueue = [], scanSubmitting = false, scanFromReview = false;
+let scanScopeInFlight, automaticScan = false;
 let elapsedTimer, retryTimer, lastProgressTime, combinedReportID;
 const backgroundReports = new Map();
 const unsavedReports = new Map();
@@ -110,7 +111,7 @@ function refreshActivity() {
     list.append(button);
   }
   for (const scan of scanQueue) {
-    const title = scopes[scan.scope][0];
+    const title = scan.automatic ? "New downloads" : scopes[scan.scope][0];
     const path = scan.scope === "custom" ? " · " + (scan.count === 1 ? scan.first.split("/").pop() : scan.count + " items") : "";
     const row = node("div", "", "queued-scan");
     row.append(node("span", title + path + " · Queued"), control("Remove", () => send("removeQueued",{id:scan.id}), "text-button"));
@@ -205,6 +206,8 @@ function showPhase(phase, scanScope, reveal=true) {
     el("cancel").disabled = false;
     el("cancel").textContent = "Cancel scan";
     el("counts").replaceChildren();
+    el("scan-rate").hidden = true;
+    el("workload").hidden = true;
     el("current-path").textContent = "";
     el("recent-item").hidden = true;
     delete el("working").dataset.cancelling;
@@ -233,7 +236,7 @@ function showPhase(phase, scanScope, reveal=true) {
   if (el("working").dataset.cancelling) return;
   el("working").dataset.phase = phase;
   el("pause").hidden = phase !== "scanning";
-  if (scanScope) el("work-scope").textContent = scopes[scanScope][0];
+  if (scanScope) el("work-scope").textContent = automaticScan ? "New downloads" : scopes[scanScope][0];
   const [title, message] = phases[phase];
   el("work-title").textContent = title;
   if (entering && !el("working").hidden) el("work-title").focus();
@@ -256,6 +259,34 @@ function showPhase(phase, scanScope, reveal=true) {
     scanning: "Waiting for the first file update."
   }[phase];
   if (phase === "scanning" && !el("counts").children.length) stats(el("counts"), {});
+}
+function duration(seconds) {
+  if (seconds < 1) return "under 1 sec";
+  if (seconds < 60) return Math.floor(seconds) + " sec";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes + " min";
+  return Math.floor(minutes / 60) + " hr" + (minutes % 60 ? " " + minutes % 60 + " min" : "");
+}
+function showPerformance(e) {
+  if (!e.workers) return;
+  const speed = e.seconds >= 1 && e.checked ? e.checked / e.seconds : 0;
+  const rate = el("scan-rate");
+  rate.hidden = false;
+  rate.textContent = speed ? (speed < 0.1 ? "<0.1" : speed.toLocaleString(undefined,{maximumFractionDigits:1})) + " files/sec" : "Inspecting files";
+  el("workload").hidden = false;
+  const details = [sizeText(e.bytes) + " checked", "Up to " + e.workers + " at once"];
+  if (e.reused) details.push(e.reused.toLocaleString() + " reverified");
+  el("scan-speed").textContent = details.join(" · ");
+  const estimate = el("estimate");
+  estimate.textContent = "";
+  // Avoid a fake percentage for unknown folder contents. Only compare equivalent
+  // standard scopes and retire the estimate if we outgrow the previous scan.
+  if (scanScopeInFlight === "custom" || e.seconds < 10 || e.checked < 30) return;
+  const last = reports.find(r => r.scope === scanScopeInFlight && r.state === "finished" && r.checked);
+  if (!last) return;
+  const done = e.checked + e.skipped;
+  const left = last.checked + last.skipped - done;
+  if (left > 0) estimate.textContent = "About " + duration(left * e.seconds / done) + " left · based on last scan";
 }
 function stamp(value) {
   const date = new Date(value);
@@ -314,7 +345,7 @@ function scopeLabel(r) {
   if (r.scope !== "custom") return label;
   const first = r.first || r.roots?.[0]?.split("/").pop();
   const count = r.count || r.roots?.length;
-  return first ? first + (count > 1 ? " + " + (count-1) + " more" : "") : label;
+  return (r.automatic ? "Downloads · " : "") + (first ? first + (count > 1 ? " + " + (count-1) + " more" : "") : label);
 }
 function headline(r) {
   const hits = r.detections === 1 ? "1 detection" : r.detections + " detections";
@@ -478,7 +509,7 @@ const coverageGroups = {
   cloud: ["Cloud-only content", "Download the item from its provider, then retry.", true],
   changed: ["Changed during the scan", "Retry when the item has finished changing. Choose its new location if it has moved.", true],
   missing: ["Missing items", "Choose the item’s current location in Files & folders."],
-  oversized: ["Files over the size limit", "These items exceed the scanner’s 400 MiB limit."],
+  oversized: ["Files over the size limit", "These items exceeded the file limit for this scan. The current limit is 1 GiB.", true],
   engine_limit: ["Inspection limits reached", "Size, expansion, time, or nesting limits prevented complete inspection."],
   special: ["Special files", "Sockets, devices, and other special files are outside file-scan coverage."],
   excluded: ["Scanner data", "The app excludes its own working files and quarantine."],
@@ -585,7 +616,18 @@ function showResult(r) {
   details(box, "Detected files", r.findings, r.detections, r.id, r.saved !== false);
   coverageDetails(box, r);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
-  box.append(node("h2", "Scan details"), node("p", scopes[r.scope][0] + " · " + stamp(r.finished), "meta"));
+  box.append(node("h2", "Scan details"), node("p", (r.automatic ? "Automatic download check" : scopes[r.scope][0]) + " · " + stamp(r.finished), "meta"));
+  if (r.timing) {
+    const t = r.timing;
+    box.append(node("p", sizeText(t.bytes) + " checked · " + duration(t.seconds) + " inspecting files · Up to " + t.workers + " at once", "meta"));
+    if (t.reused) box.append(node("p", t.reused.toLocaleString() + " unchanged files matched a previously clean SHA-256 digest with the same engine and definitions. Use Files & folders for a fresh inspection.", "meta"));
+    if (t.slowest?.length) {
+      const slow = node("details","","coverage-group");
+      slow.append(node("summary","Longest inspections"));
+      for (const item of t.slowest) slow.append(node("p",item.name + " · " + sizeText(item.bytes) + " · " + duration(item.seconds),"meta"));
+      box.append(slow);
+    }
+  }
   if (r.scope === "full") box.append(node("p", "Coverage includes accessible files on the startup System and Data volumes. Other mounts and scanner working directories are excluded.", "meta"));
   const roots = node("div", "");
   box.append(roots);
@@ -602,6 +644,7 @@ window.receiveScanner = function(event) {
   if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
     case "schedule": updateSchedule(event); break;
+    case "downloadStatus": updateDownloads(event); break;
     case "definitionHealth": renderHealth(event.value); break;
     case "history": setHistory(event.items); break;
     case "selection":
@@ -625,6 +668,8 @@ window.receiveScanner = function(event) {
       break;
     case "scanStarted":
       scanID = event.id;
+      scanScopeInFlight = event.scope;
+      automaticScan = event.automatic;
       scanFromReview = event.fromReview;
       scanSubmitting = false;
       showPhase("starting", event.scope, !event.queued && (!event.fromReview || (!el("care").hidden && careTab === "review")));
@@ -639,6 +684,8 @@ window.receiveScanner = function(event) {
       el("pause").disabled = false;
       el("pause").textContent = event.paused ? "Resume scan" : "Pause scan";
       el("work-title").textContent = event.paused ? "Scan paused" : phases.scanning[0];
+      el("scan-rate").hidden = true;
+      el("estimate").textContent = "";
       el("work-message").textContent = event.paused ? "Resume to continue from this point. Queued scans will wait." : phases.scanning[1];
       el("stage-note").hidden = true;
       lastProgressTime = performance.now();
@@ -650,6 +697,7 @@ window.receiveScanner = function(event) {
       lastProgressTime = performance.now();
       el("stage-note").hidden = true;
       stats(el("counts"), event);
+      showPerformance(event);
       el("current-path").textContent = event.path;
       el("recent-item").hidden = !event.path;
       break;
@@ -706,7 +754,7 @@ el("pause").onclick = () => {
   if (!active || !send("pause", {id:scanID, paused})) return;
   el("pause").disabled = true;
   el("pause").textContent = paused ? "Pausing…" : "Resuming…";
-  el("work-message").textContent = paused ? "Finishing the current item before pausing." : "Continuing from the last item.";
+  el("work-message").textContent = paused ? "Finishing files already in progress before pausing." : "Continuing from the last item.";
 };
 el("cancel").onclick = () => {
   if (send("cancel", {id:scanID})) {

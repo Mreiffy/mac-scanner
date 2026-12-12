@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -240,6 +241,143 @@ class ScannerTests(unittest.TestCase):
             scanner.scan_paths("fixture", roots, r, lambda e: None, set())
         inspect.assert_called_once()
         self.assertEqual(r["checked"], 1)
+
+    def test_bounded_parallel_workers_return_every_finding_once(self):
+        rendezvous = threading.Barrier(3, timeout=5)
+        coordinator = threading.get_ident()
+        threads, events = set(), []
+        for i in range(12):
+            folder = self.files / str(i)
+            folder.mkdir()
+            (folder/"item").write_text(str(i))
+
+        def inspect(endpoint, fd):
+            threads.add(threading.get_ident())
+            rendezvous.wait()
+            return "detected", os.read(fd, 10).decode()
+
+        r = scanner.new_report("full", [self.files])
+        with patch.object(scanner, "worker_budget", return_value=3), \
+             patch.object(scanner, "inspect_file", side_effect=inspect):
+            scanner.scan_paths("fixture", [self.files], r, lambda _:events.append(threading.get_ident()), set())
+        self.assertEqual(len(threads), 3)
+        self.assertEqual(set(events), {coordinator})
+        self.assertEqual((r["checked"], r["detections"], r["skipped"]), (12, 12, 0))
+        for hit in r["findings"]:
+            f = Path(hit["path"])
+            self.assertEqual(hit["reason"], f.read_text())
+            self.assertEqual(hit["parent"][1], str(f.parent.stat().st_ino))
+
+    def test_quick_rechecks_content_forks_and_versions_even_after_idle(self):
+        file = self.files/"sample"
+        file.write_text("first")
+        db = self.data/"definitions"
+        db.mkdir(parents=True)
+        daily = db/"daily.cvd"
+        daily.write_bytes(b"fixture")
+        definitions = {"versions":dict.fromkeys(scanner.DATABASES,"1")}
+        engine = scanner.WindowEngine()
+        self.addCleanup(engine.close)
+        def run(scope="quick"):
+            engine.close()  # Model the 30-second idle timeout.
+            return scanner.run_scan(scope,[self.files],lambda _:None,self.data,engine)
+        with patch.object(scanner, "update_definitions", return_value=definitions) as update, \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "executable", return_value=__file__), \
+             patch.object(scanner, "inspect_resource_fork", return_value=None) as fork, \
+             patch.object(scanner, "inspect_file", return_value=("clear","")) as inspect:
+            self.assertEqual(run()["timing"]["reused"],0)
+            self.assertEqual(run()["timing"]["reused"],1)
+            self.assertEqual(inspect.call_count,1)
+            self.assertEqual(run("custom")["timing"]["reused"],0)
+            self.assertEqual(run("full")["timing"]["reused"],0)
+            fork.return_value = ("detected","Test")
+            self.assertEqual(run()["detections"],1)
+            fork.return_value = None
+            daily.write_bytes(b"new database")
+            self.assertEqual(run()["timing"]["reused"],0)
+            inspect.return_value = ("detected","Test")
+            file.write_text("other")
+            self.assertEqual(run()["detections"],1)
+            self.assertEqual(run()["detections"],1)
+            self.assertEqual(update.call_count,8)
+            update.side_effect = RuntimeError("offline")
+            self.assertEqual(run()["state"],"failed")
+            self.assertEqual(engine.clean,{})
+
+    def test_metadata_alone_is_never_a_cache_hit(self):
+        sample = self.files/"content"
+        sample.write_text("first")
+        meta = sample.stat()
+        with sample.open("rb") as f:
+            key = scanner.fingerprint(f.fileno(),meta)
+            self.assertEqual(f.tell(),0)
+        sample.write_text("other")
+        with sample.open("rb") as f:
+            self.assertNotEqual(scanner.fingerprint(f.fileno(),meta),key)
+
+    def test_skipped_and_changed_files_do_not_enter_cache(self):
+        sample = self.files/"item"
+        sample.write_text("data")
+        def inspect(*args):
+            sample.write_text("different")
+            return "clear",""
+        cache = {}
+        for callback in (inspect,lambda *_:("skipped","Encrypted")):
+            r = scanner.new_report("quick",[sample])
+            with patch.object(scanner,"inspect_file",side_effect=callback):
+                scanner.scan_paths("fixture",[sample],r,lambda _:None,set(),cache)
+            self.assertEqual((r["skipped"],r["checked"],cache),(1,0,{}))
+
+    def test_power_and_memory_bound_concurrency(self):
+        with patch.object(scanner.sys,"platform","darwin"), patch.object(os,"cpu_count",return_value=16), \
+             patch.object(scanner.subprocess,"check_output") as query:
+            for ram, source, mode, workers in [(48,"AC Power",0,6),(48,"Battery Power",0,2),
+                                                (48,"AC Power",1,2),(8,"AC Power",0,2)]:
+                query.side_effect=[str(ram*1024**3),source,"lowpowermode "+str(mode)]
+                self.assertEqual(scanner.worker_budget(),workers)
+
+    def test_expanded_file_limit_and_partial_coverage(self):
+        for n in (401 * scanner.MIB, scanner.FILE_LIMIT+1):
+            with (self.files / str(n)).open("wb") as stream:
+                stream.truncate(n)
+        r = scanner.new_report("custom",[self.files])
+        with patch.object(scanner,"inspect_file",return_value=("clear","")) as inspect:
+            scanner.scan_paths("fixture",[self.files],r,lambda _:None,set())
+        self.assertEqual((inspect.call_count,r["checked"],r["coverage"]),(1,1,{"oversized":1}))
+
+    def test_auto_check_only_opens_regular_files_in_downloads(self):
+        downloads = self.root/"Downloads"
+        downloads.mkdir()
+        (downloads/"real").write_text("ordinary")
+        (downloads/"folder").mkdir()
+        (downloads/"folder/nested").touch()
+        (downloads/"link").symlink_to(downloads/"real")
+        paths = list(downloads.iterdir())
+        r = dict(scanner.new_report("custom",paths),automatic=True)
+        with patch.object(Path,"home",return_value=self.root), \
+             patch.object(scanner,"inspect_file",return_value=("clear","")) as inspect:
+            scanner.scan_paths("fixture",paths,r,lambda _:None,set())
+            self.assertEqual((r["checked"],r["coverage"],inspect.call_count),(1,{"changed":2},1))
+            with self.assertRaises(ValueError):
+                scanner.scan_paths("fixture",[self.root/"elsewhere"],r,lambda _:None,set())
+
+    def test_pause_drains_inflight_inspections_before_acknowledgment(self):
+        files = [self.files/f"{n}" for n in range(5)]
+        for path in files: path.touch()
+        events = []
+        seen = []
+        def checkpoint(settle):
+            if not seen and any(e["inFlight"] for e in events):
+                settle()
+                seen.append(events[-1])
+            return 0
+        r = scanner.new_report("custom",files)
+        with patch.object(scanner,"worker_budget",return_value=3), \
+             patch.object(scanner.time,"monotonic",side_effect=range(1000)), \
+             patch.object(scanner,"inspect_file",return_value=("clear","")):
+            scanner.scan_paths("fixture",files,r,events.append,set(),checkpoint=checkpoint)
+        self.assertEqual((seen[0]["inFlight"],seen[0]["checked"],r["checked"]),(0,1,5))
 
     def test_transport_error_stops_full_scan(self):
         (self.files/"item").touch()

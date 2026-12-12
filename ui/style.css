@@ -139,6 +139,20 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 
 .monitor, #history-list { padding: clamp(16px, 2.3vw, 32px); }
 .panel-title { margin: 0; font-size: 18px; }
+.progress-heading, #workload, .automatic-option { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.progress-heading, #workload { flex-wrap: wrap; }
+#workload, #scan-rate { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+#workload { margin-top: 12px; }
+#scan-rate { color: var(--green); font-weight: 650; }
+#automatic-scans { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 0 17px; }
+.automatic-option { padding: 14px 0; font-size: 14px; }
+.automatic-option + .automatic-option { border-top: 1px solid var(--line); }
+.automatic-option p { font-size: 13px; color: var(--muted); margin: 3px 0 0; }
+.automatic-option button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 10px; min-width: 77px; font-size: 13px; }
+.automatic-option button::before { content:""; height: 12px; width: 23px; border-radius: 8px; background: radial-gradient(circle at 6px center,#fff 4px,transparent 4.5px),#78857e; }
+.automatic-option button[aria-checked=true] { color: var(--green); background: var(--pale); }
+.automatic-option button[aria-checked=true]::before { background: radial-gradient(circle at 17px center,#fff 4px,transparent 4.5px),var(--green); }
+#details > button:first-child { margin-top: 16px; }
 .stages { display: flex; list-style: none; padding: 0; gap: 10px; margin: 12px 0 16px; }
 .stages li { flex: 1; display: flex; align-items: center; gap: 7px; padding: 7px 0; border-bottom: 3px solid var(--line); color: var(--muted); font-size: 13px; }
 .stages li::before { content: ""; width: 8px; height: 8px; border: 1.5px solid #879589; border-radius: 50%; flex: none; }

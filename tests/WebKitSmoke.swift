@@ -4,6 +4,23 @@ import WebKit
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
+    do {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        var watcher = DownloadSnapshot()
+        let item = folder.appendingPathComponent("example.txt")
+        try Data("existing".utf8).write(to:item)
+        guard try watcher.changes(in:folder).isEmpty else { exit(1) }
+        try Data("partial".utf8).write(to:folder.appendingPathComponent("example.zip.part"))
+        try FileManager.default.createSymbolicLink(at:folder.appendingPathComponent("link"),withDestinationURL:item)
+        try Data("updated".utf8).write(to:item)
+        guard try watcher.changes(in:folder).isEmpty else { exit(1) }
+        try Data("completed".utf8).write(to:item)
+        guard try watcher.changes(in:folder).isEmpty, try watcher.changes(in:folder) == [item.path],
+              try watcher.changes(in:folder).isEmpty else { exit(1) }
+        print("Download monitoring verified on disposable files.")
+    } catch { print(error); exit(1) }
     let deadline = Date().addingTimeInterval(50)
     var testing = false
     var cancelledUninstall = false
@@ -78,6 +95,7 @@ func verifyScannerWindow() {
             if (!document.querySelector('#health-detail').textContent.includes('12345') ||
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
+            if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
             window.requestedPicker = true;
             document.querySelector('[data-scope="custom"]').click();
             document.querySelector('#start').click();
@@ -232,6 +250,8 @@ func verifyScannerWindow() {
                 document.querySelector('#activity-state').textContent !== 'Scan running' ||
                 document.querySelector('#show-care').disabled ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
+                !document.querySelector('#workload').textContent.includes('4 MiB checked') ||
+                !document.querySelector('#scan-rate').textContent.includes('files/sec') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
             window.cancelledScan = true;
             document.querySelector('#cancel').click();

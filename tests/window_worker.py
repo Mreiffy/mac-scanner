@@ -65,7 +65,8 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")
-    emit(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0)
+    emit(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
+         seconds=2, reused=0, bytes=4194304)
     for line in sys.stdin:
         control = json.loads(line)
         assert control["id"] == scan_id

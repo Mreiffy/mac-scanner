@@ -93,7 +93,7 @@ def main():
             kept.unlink()
             kept.parent.rmdir()
         print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
-        benchmark(root, state)
+        benchmark(root, state, marker)
         check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.",flush=True)
         # A published fixture also works from forks, release tarballs and local worktrees.
@@ -152,7 +152,7 @@ def check_window_rescan(root, marker):
     print("Window rescan checked definitions again and detected the changed EICAR fixture.")
 
 
-def benchmark(root, state):
+def benchmark(root, state, marker):
     downloads = root / "Downloads"
     downloads.mkdir()
     for i in range(64):
@@ -168,12 +168,30 @@ sys.path.insert(0, sys.argv[1])
 import scanner, json
 home = Path.home()
 roots = scanner.scan_roots("quick", [], home, home / "fixture-startup")
-print(json.dumps(scanner.run_scan("quick", roots, lambda _:None)))
+engine = scanner.WindowEngine()
+try:
+    def run():
+        return scanner.run_scan("quick", roots, lambda _:None, window_engine=engine)
+    first = run()
+    repeat = run()
+    assert repeat["state"] == "finished" and repeat["checked"] == 67 and repeat["skipped"] == 0
+    if repeat["engine_reused"]:
+        assert repeat["timing"]["reused"] > 0, repeat
+    sample = home / "Downloads/notes-0.txt"
+    sample.write_bytes(sys.stdin.buffer.read())
+    changed = run()
+    assert changed["state"] == "finished" and changed["detections"] == 1, changed
+    assert changed["findings"][0]["path"] == str(sample)
+    print(json.dumps([first, repeat["timing"]]))
+finally:
+    engine.close()
 """
     started = time.monotonic()
     with tempfile.TemporaryFile(mode="w+") as output:
         worker = subprocess.Popen([sys.executable, "-I", "-B", "-c", command, str(resources)],
-                                  env=dict(os.environ, HOME=str(root)), stdout=output)
+                                  env=dict(os.environ, HOME=str(root)), stdout=output, stdin=subprocess.PIPE)
+        worker.stdin.write(marker)
+        worker.stdin.close()
         peak_kib = 0
         try:
             while worker.poll() is None:
@@ -192,12 +210,14 @@ print(json.dumps(scanner.run_scan("quick", roots, lambda _:None)))
                 worker.terminate()
                 worker.wait()
         output.seek(0)
-        report = json.load(output)
+        report, repeat = json.load(output)
     assert worker.returncode == 0 and report["state"] == "finished" and report["checked"] == 67, report
     assert report["detections"] == report["skipped"] == 0, report
     model = subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
     measurement = (f"{model} ({platform.machine()}), macOS {platform.mac_ver()[0]}: "
-                   f"67 clean fixtures, 0 flagged, Quick Scan {time.monotonic()-started:.1f} s, "
+                   f"67 clean fixtures, 0 flagged, {report['timing']['workers']} workers, "
+                   f"first inspection {report['timing']['seconds']} s, repeat {repeat['seconds']} s "
+                   f"({repeat['reused']} reverified), changed EICAR fixture detected, "
                    f"sampled peak worker + engine RSS {peak_kib / 1024:.0f} MiB. "
                    f"Daily definitions {report['definitions']['versions']['daily']}.")
     print(measurement, flush=True)

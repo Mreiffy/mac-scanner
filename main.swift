@@ -8,9 +8,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private struct ScanRequest {
         let id = UUID().uuidString
         let scope: String
-        let paths: [String]
+        var paths: [String]
         let fromReview: Bool
+        var automatic = false
     }
+    private let downloads = DownloadWatcher()
+    private var downloadAccess: Bool?
+    private var watchesDownloads: Bool { UserDefaults.standard.bool(forKey:"watchDownloads") }
     private var scanQueue: [ScanRequest] = []
     private var currentScanID = ""
     private var worker: Process? // Non-nil only during a scan.
@@ -74,6 +78,15 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         care.didFinish = { [weak self] in self?.finishQuitIfIdle() }
+        downloads.onChange = { [weak self] paths in
+            guard let self = self, !self.awaitingQuit, !self.care.removingSelf else { return }
+            let available = paths != nil
+            if self.downloadAccess != available {
+                self.downloadAccess = available
+                self.sendDownloadStatus()
+            }
+            if let paths = paths, !paths.isEmpty { self.queueDownloads(paths) }
+        }
         window.title = "Mac Scanner"
         window.minSize = NSSize(width: 610, height: 450)
         window.setFrameAutosaveName("MacFileScanner")
@@ -255,7 +268,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             for pair in dated.sorted(by: { $0.1 > $1.1 }) {
                 let id = pair.0.deletingPathExtension().lastPathComponent
                 guard let r = self.report(id) else { continue }
-                var row = r.filter { ["id","scope","state","checked","detections","skipped","finished","actions","actionHistoryUnavailable"].contains($0.key) }
+                var row = r.filter { ["id","scope","automatic","state","checked","detections","skipped","finished","actions","actionHistoryUnavailable"].contains($0.key) }
                 if r["scope"] as? String == "custom", let roots = r["roots"] as? [String], let first = roots.first {
                     row["first"] = (first as NSString).lastPathComponent
                     row["count"] = roots.count
@@ -274,19 +287,31 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard message.frameInfo.isMainFrame, message.webView === web,
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule"].contains(action) {
+        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","watchDownloads"].contains(action) {
             if action == "care" { send(["event":"careError", "op":body["op"] ?? "", "requestID":body["requestID"] ?? "", "message":"Mac Scanner is closing."]) }
             else { error("Mac Scanner is closing.") }
             return
         }
         switch action {
         case "ready":
+            if !ready && watchesDownloads { downloads.setEnabled(true) }
             ready = true
+            sendDownloadStatus()
             sendHistory()
             sendDefinitionHealth()
             send(DailyScan.status())
             if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
         case "scheduleStatus": send(DailyScan.status())
+        case "watchDownloads":
+            guard let enabled = body["enabled"] as? Bool else { return }
+            UserDefaults.standard.set(enabled, forKey:"watchDownloads")
+            downloadAccess = nil
+            downloads.setEnabled(enabled)
+            if !enabled && scanQueue.contains(where: { $0.automatic }) {
+                scanQueue.removeAll { $0.automatic }
+                sendQueue()
+            }
+            sendDownloadStatus()
         case "schedule":
             guard let enabled = body["enabled"] as? Bool else { return }
             do {
@@ -397,7 +422,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     guard let event = try? JSONSerialization.jsonObject(with:line) as? [String:Any] else { continue }
                     DispatchQueue.main.async {
                         if event["event"] as? String == "idle" {
-                            if self.worker == nil && self.session?.process === task { self.closeSession() }
+                            // clamd has released its database. Retain the small in-memory
+                            // Quick Scan index until quit, cancellation or memory pressure.
                             return
                         }
                         guard self.worker === task else { return }
@@ -428,8 +454,30 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     private func sendQueue() {
         send(["event":"scanQueue", "items":scanQueue.map {
-            ["id":$0.id, "scope":$0.scope, "first":$0.paths.first ?? "", "count":$0.paths.count] as [String:Any]
+            ["id":$0.id, "scope":$0.scope, "first":$0.paths.first ?? "", "count":$0.paths.count, "automatic":$0.automatic] as [String:Any]
         }])
+    }
+
+    private func sendDownloadStatus() {
+        send(["event":"downloadStatus", "enabled":watchesDownloads,
+              "state":downloadAccess.map { $0 ? "ready" : "denied" } ?? "starting"])
+    }
+
+    private func queueDownloads(_ paths: [String]) {
+        guard watchesDownloads else { return }
+        if let index = scanQueue.firstIndex(where:{ $0.automatic }) {
+            let known = Set(scanQueue[index].paths)
+            scanQueue[index].paths.append(contentsOf:paths.filter { !known.contains($0) })
+            sendQueue()
+        } else {
+            let scan = ScanRequest(scope:"custom", paths:paths, fromReview:false, automatic:true)
+            if worker == nil && scanQueue.isEmpty {
+                launch(scan, queued:true) // Background scans never change the visible page.
+            } else {
+                scanQueue.append(scan)
+                sendQueue()
+            }
+        }
     }
 
     private func enqueueScan(scope: String, paths: [String] = [], fromReview: Bool = false) {
@@ -480,9 +528,11 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private func launch(_ scan: ScanRequest, queued: Bool) {
         currentScanID = scan.id
         pauseRequested = false
-        send(["event":"scanStarted", "id":scan.id, "scope":scan.scope, "queued":queued, "fromReview":scan.fromReview])
+        send(["event":"scanStarted", "id":scan.id, "scope":scan.scope, "queued":queued, "fromReview":scan.fromReview, "automatic":scan.automatic])
         do {
-            var request = try JSONSerialization.data(withJSONObject:["id":scan.id, "scope":scan.scope, "paths":scan.paths])
+            var message: [String:Any] = ["id":scan.id, "scope":scan.scope, "paths":scan.paths]
+            if scan.automatic { message["automatic"] = true }
+            var request = try JSONSerialization.data(withJSONObject:message)
             request.append(10)
             if session?.process.isRunning != true {
                 closeSession()

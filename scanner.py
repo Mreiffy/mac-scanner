@@ -2,10 +2,13 @@
 """On-demand, read-only scanner. All scan entry points use run_scan()."""
 import argparse
 import array
+import concurrent.futures as futures
 import contextlib
+from dataclasses import dataclass
 import datetime
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,11 +21,15 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
 APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
-FILE_LIMIT = 400 * 1024 * 1024
+MIB = 1024 * 1024
+FILE_LIMIT = 1024 * MIB
+MAX_WORKERS = 6
+MAX_CLEAN = 20000
 BUNDLED_ENGINE = Path(__file__).resolve().parent / "runtime" / "clamav"
 DATABASES = ("daily", "main", "bytecode")
 MAX_DETAIL = 250
@@ -229,8 +236,8 @@ def private_engine(database, temp):
         raise RuntimeError("The definitions directory contains unsupported characters.")
     config.write_text(bundled_cert_config() + f'LocalSocket {endpoint}\nLocalSocketMode 600\nDatabaseDirectory "{database}"\n'
                       f'TemporaryDirectory {temp}\nForeground yes\nOfficialDatabaseOnly yes\n'
-                      'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize 400M\nMaxScanSize 1000M\n'
-                      'MaxScanTime 120000\nMaxThreads 2\nSelfCheck 0\n')
+                      f'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize {FILE_LIMIT // MIB}M\nMaxScanSize 1536M\n'
+                      f'MaxScanTime 120000\nMaxThreads {MAX_WORKERS}\nSelfCheck 0\n')
     with (temp / "engine.log").open("wb") as log:
         proc = subprocess.Popen([executable("clamd"), "--config-file=" + str(config)],
                                 stdout=log, stderr=log, start_new_session=True, env=engine_environment())
@@ -284,6 +291,8 @@ class WindowEngine:
         self.endpoint = None
         self.key = None
         self.deadline = 0
+        self.clean = {}
+        self.clean_key = None
 
     def close(self):
         self.endpoint = self.key = None
@@ -291,6 +300,9 @@ class WindowEngine:
 
     def acquire(self, database, definitions):
         key = engine_key(database, definitions)
+        if key is None or self.clean_key != key:
+            self.clean.clear()
+            self.clean_key = key
         if self.endpoint and key is not None and key == self.key and time.monotonic() < self.deadline:
             try:
                 with socket.socket(socket.AF_UNIX) as client:
@@ -373,7 +385,7 @@ def inspect_resource_fork(endpoint, target, directory_fd):
         if not size:
             return None
         if size > FILE_LIMIT:
-            return "skipped", "Larger than the 400 MiB file limit", "oversized"
+            return "skipped", "Resource fork exceeds the 1 GiB limit", "oversized"
         return inspect_file(endpoint, fd)
     finally:
         os.close(fd)
@@ -385,7 +397,107 @@ def new_report(scope, roots):
             "findings": [], "issues": [], "coverage": {}, "definitions": None, "message": ""}
 
 
-def scan_paths(endpoint, roots, report, emit, excluded):
+def worker_budget():
+    """Leave room for other apps. A single clamd shares its database across workers."""
+    cores = os.cpu_count() or 2
+    limit = min(MAX_WORKERS, max(1, cores // 2))
+    if sys.platform == "darwin":
+        try:
+            def read(*args):
+                return subprocess.check_output(args, timeout=2, stderr=subprocess.DEVNULL, text=True)
+            ram = int(read("/usr/sbin/sysctl", "-n", "hw.memsize")) // (1024 * MIB)
+            limit = min(limit, max(1, ram // 4))
+            if ("Battery Power" in read("/usr/bin/pmset", "-g", "batt").splitlines()[0] or
+                    re.search(r"\blowpowermode\s+1\b", read("/usr/bin/pmset", "-g"))):
+                limit = min(limit, 2)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            limit = min(limit, 2)
+    return limit
+
+
+def fingerprint(fd, metadata):
+    """Hash the verified descriptor without moving the offset used by ClamAV."""
+    digest = hashlib.sha256()
+    pos = 0
+    while pos < metadata.st_size:
+        chunk = os.pread(fd, min(MIB, metadata.st_size - pos), pos)
+        if not chunk:
+            return None
+        digest.update(chunk)
+        pos += len(chunk)
+    return (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns,
+            metadata.st_ctime_ns, metadata.st_mode, digest.digest())
+
+
+@dataclass
+class Inspection:
+    checked: bool = False
+    finding: dict = None
+    issue: tuple = None
+    clean_key: tuple = None
+    reused: bool = False
+
+
+def inspect_candidate(endpoint, path, meta, directory_fd, clean):
+    target = path if directory_fd is None else path.name
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    except OSError as exc:
+        return Inspection(issue=(exc.strerror, access_category(exc)))
+    try:
+        before = os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_size > FILE_LIMIT or
+                getattr(before, "st_flags", 0) & SF_DATALESS or not os.path.samestat(meta, before)):
+            return Inspection(issue=("File changed before inspection", "changed"))
+        # Reuse only a positive record of a complete clean inspection. The resource
+        # fork is separate from the data digest and is always inspected afresh.
+        key = None
+        if clean is not None:
+            try:
+                key = fingerprint(fd, before)
+            except OSError:
+                pass  # Hashing is an optimization. Fall back to the full inspection.
+        reused = key is not None and key in clean
+        verdict, name = ("clear", "") if reused else inspect_file(endpoint, fd)
+        coverage = [(engine_category(name), name)] if verdict == "skipped" else []
+        fork = inspect_resource_fork(endpoint, target, directory_fd)
+        if fork and fork[0] == "detected":
+            match = fork[1] + " (resource fork)"
+            name = name + ", " + match if verdict == "detected" else match
+            verdict = "detected"
+        elif fork and fork[0] == "skipped":
+            coverage.append((fork[2] if len(fork) > 2 else engine_category(fork[1]), "Resource fork: " + fork[1]))
+        after = os.fstat(fd)
+    finally:
+        os.close(fd)
+    unchanged = (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (
+        after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+    try:
+        stable = unchanged and os.path.samestat(after, path.lstat())
+    except OSError:
+        stable = False
+    if not stable:
+        coverage.insert(0, ("changed", "File changed or moved during inspection. Rescan its current location."))
+    result = Inspection(checked=not coverage or verdict == "detected")
+    if coverage:
+        result.issue = (" · ".join(reason for _, reason in coverage), coverage[0][0])
+    if verdict == "detected":
+        result.finding = {"path": str(path), "reason": name}
+        if stable:
+            result.finding["identity"] = [str(n) for n in (after.st_dev, after.st_ino, after.st_size,
+                                                         after.st_mtime_ns, after.st_ctime_ns, after.st_mode)]
+            try:
+                parent = os.fstat(directory_fd) if directory_fd is not None else path.parent.stat()
+                result.finding["parent"] = [str(parent.st_dev), str(parent.st_ino)]
+            except OSError:
+                pass
+    elif verdict == "clear" and not coverage and not fork:
+        result.clean_key = key
+        result.reused = reused
+    return result
+
+
+def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None):
     selected = set(roots)
     visited = set()
     full = report["scope"] == "full"
@@ -405,15 +517,17 @@ def scan_paths(endpoint, roots, report, emit, excluded):
         if directory.is_dir():
             metadata = directory.stat()
             excluded_dirs.add((metadata.st_dev, metadata.st_ino))
+    # Only the coordinator writes the report or emits UI events. At most one
+    # descriptor per worker is handed off, even for directories with millions of files.
+    workers = worker_budget()
+    pool = futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="file-check")
+    large = threading.BoundedSemaphore(min(workers, 2))
+    pending = {}
+    previous = frozenset(clean) if clean is not None else None
+    started = time.monotonic()
     last_progress = None
-
-    def progress(path):
-        nonlocal last_progress
-        clock = time.monotonic()
-        if last_progress is None or clock - last_progress >= 0.2:
-            emit({"event": "progress", "path": str(path), "checked": report["checked"],
-                  "detections": report["detections"], "skipped": report["skipped"]})
-            last_progress = clock
+    paused_time = 0.0
+    timing = report["timing"] = {"workers":workers, "reused":0, "bytes":0, "slowest":[]}
 
     def issue(path, reason, category):
         report["skipped"] += 1
@@ -422,75 +536,99 @@ def scan_paths(endpoint, roots, report, emit, excluded):
         if totals[category] <= MAX_COVERAGE_EXAMPLES:
             report["issues"].append({"path": str(path), "reason": reason, "category": category})
 
+    def collect(timeout):
+        if not pending:
+            return
+        ready, _ = futures.wait(pending, timeout=timeout, return_when=futures.FIRST_COMPLETED)
+        for task in ready:
+            path, size, _ = pending.pop(task)
+            result, seconds = task.result()  # A transport failure fails the entire scan.
+            if result.issue:
+                issue(path, *result.issue)
+            if result.checked:
+                report["checked"] += 1
+                timing["bytes"] += size
+            if result.finding:
+                report["detections"] += 1
+                if len(report["findings"]) < MAX_DETAIL:
+                    report["findings"].append(result.finding)
+            if result.clean_key is not None:
+                if len(clean) >= MAX_CLEAN and result.clean_key not in clean:
+                    clean.pop(next(iter(clean)))
+                clean[result.clean_key] = True
+                timing["reused"] += int(result.reused)
+            if seconds >= 1:
+                slow = timing["slowest"]
+                slow.append({"name":path.name, "seconds":round(seconds, 1), "bytes":size})
+                slow.sort(key=lambda r:r["seconds"], reverse=True)
+                del slow[3:]
+
+    def publish(path):
+        clock = time.monotonic()
+        emit({"event":"progress", "path":str(path), "checked":report["checked"],
+              "detections":report["detections"], "skipped":report["skipped"],
+              "workers":workers, "inFlight":len(pending), "reused":timing["reused"],
+              "bytes":timing["bytes"], "seconds":round(clock - started - paused_time, 3)})
+
+    def settle():
+        while pending:
+            collect(0.25)
+        publish("")
+
+    def progress(path):
+        nonlocal last_progress, paused_time
+        clock = time.monotonic()
+        if last_progress is None or clock - last_progress >= 0.25:
+            # Show the longest outstanding file when a complex item takes time.
+            if pending:
+                oldest, _, submitted = next(iter(pending.values()))
+                if clock - submitted > 2:
+                    path = oldest
+            publish(path)
+            last_progress = clock
+            if checkpoint:
+                paused_time += checkpoint(settle)
+
+    def work(path, meta, parent):
+        try:
+            with large if meta.st_size >= 128 * MIB else contextlib.nullcontext():
+                start = time.monotonic()
+                result = inspect_candidate(endpoint, path, meta, parent, previous)
+                return result, time.monotonic() - start
+        finally:
+            if parent is not None:
+                os.close(parent)
+
     def inspect(path, meta, directory_fd=None):
-        progress(path)
         if path in selected:
             visited.add(path)
-        target = path if directory_fd is None else path.name
-        try:
-            if full and meta.st_dev not in startup_devices:
-                return
-            if not stat.S_ISREG(meta.st_mode):
-                if stat.S_ISLNK(meta.st_mode):
-                    report["links"] += 1
-                else:
-                    issue(path, "Special file", "special")
-                return
-            if getattr(meta, "st_flags", 0) & SF_DATALESS:
-                issue(path, "Cloud content is not downloaded", "cloud")
-                return
-            if meta.st_size > FILE_LIMIT:
-                issue(path, "Larger than the 400 MiB file limit", "oversized")
-                return
-            fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
-        except OSError as exc:
-            issue(path, exc.strerror, access_category(exc))
+        if full and meta.st_dev not in startup_devices:
             return
-        try:
-            before = os.fstat(fd)
-            if (not stat.S_ISREG(before.st_mode) or before.st_size > FILE_LIMIT or
-                    getattr(before, "st_flags", 0) & SF_DATALESS or not os.path.samestat(meta, before)):
-                issue(path, "File changed before inspection", "changed")
-                return
-            # Transport errors abort the run. One dead engine cannot produce a clean report.
-            verdict, name = inspect_file(endpoint, fd)
-            coverage = [(engine_category(name), name)] if verdict == "skipped" else []
-            fork = inspect_resource_fork(endpoint, target, directory_fd)
-            if fork and fork[0] == "detected":
-                match = fork[1] + " (resource fork)"
-                name = name + ", " + match if verdict == "detected" else match
-                verdict = "detected"
-            elif fork and fork[0] == "skipped":
-                coverage.append((fork[2] if len(fork) > 2 else engine_category(fork[1]), "Resource fork: " + fork[1]))
-            after = os.fstat(fd)
-        finally:
-            os.close(fd)
-        timestamps_match = (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (
-            after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-        try:
-            stable = timestamps_match and os.path.samestat(after, path.lstat())
-        except OSError:
-            stable = False
-        if not stable:
-            coverage.insert(0, ("changed", "File changed or moved during inspection. Rescan its current location."))
-        if coverage:
-            issue(path, " · ".join(reason for _, reason in coverage), coverage[0][0])
-        if not coverage or verdict == "detected":
-            report["checked"] += 1
-        if verdict == "detected":
-            report["detections"] += 1
-            if len(report["findings"]) < MAX_DETAIL:
-                finding = {"path": str(path), "reason": name}
-                if stable:
-                    finding["identity"] = [str(n) for n in (after.st_dev, after.st_ino, after.st_size,
-                                                           after.st_mtime_ns, after.st_ctime_ns, after.st_mode)]
-                    try:
-                        parent = os.fstat(directory_fd) if directory_fd is not None else path.parent.stat()
-                        finding["parent"] = [str(parent.st_dev), str(parent.st_ino)]
-                    except OSError:
-                        pass
-                report["findings"].append(finding)
+        if not stat.S_ISREG(meta.st_mode):
+            if stat.S_ISLNK(meta.st_mode):
+                report["links"] += 1
+            else:
+                issue(path, "Special file", "special")
+            return
+        if getattr(meta, "st_flags", 0) & SF_DATALESS:
+            issue(path, "Cloud content is not downloaded", "cloud")
+            return
+        if meta.st_size > FILE_LIMIT:
+            issue(path, "Larger than the 1 GiB file limit", "oversized")
+            return
         progress(path)
+        while len(pending) >= workers:
+            collect(0.25)
+            progress(path)
+        # Keep the verified parent open after the directory walk moves on.
+        parent = None if directory_fd is None else os.dup(directory_fd)
+        try:
+            task = pool.submit(work, path, meta, parent)
+        except BaseException:
+            if parent is not None:
+                os.close(parent)
+            raise
+        pending[task] = (path, meta.st_size, time.monotonic())
 
     def walk(path, meta, parent_fd=None):
         name = path if parent_fd is None else path.name
@@ -544,23 +682,59 @@ def scan_paths(endpoint, roots, report, emit, excluded):
         finally:
             os.close(fd)
 
-    for root in sorted(selected, key=lambda path: (len(path.parts), str(path))):
-        if root in visited:
-            continue
+    def downloads():
+        # A queued download may have changed into a directory or link. Never
+        # expand an automatic request into a recursive scan or follow that link.
+        folder = Path.home() / "Downloads"
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            info = root.lstat()
-            if not stat.S_ISLNK(info.st_mode):
-                resolved = root.resolve()
-                if resolved in excluded_paths or excluded_paths.intersection(resolved.parents):
-                    issue(root, "Scanner data is excluded", "excluded")
+            for path in selected:
+                if path.parent != folder:
+                    raise ValueError("Invalid download selection")
+                try:
+                    meta = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+                except OSError as exc:
+                    issue(path, exc.strerror, access_category(exc))
                     continue
-        except OSError as exc:
-            issue(root, exc.strerror, access_category(exc))
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            walk(root, info)
+                if not stat.S_ISREG(meta.st_mode):
+                    issue(path, "Download replaced before inspection", "changed")
+                    continue
+                inspect(path, meta, fd)
+        finally:
+            os.close(fd)
+
+    def manual():
+        for root in sorted(selected, key=lambda path: (len(path.parts), str(path))):
+            if root in visited:
+                continue
+            try:
+                info = root.lstat()
+                if not stat.S_ISLNK(info.st_mode):
+                    resolved = root.resolve()
+                    if resolved in excluded_paths or excluded_paths.intersection(resolved.parents):
+                        issue(root, "Scanner data is excluded", "excluded")
+                        continue
+            except OSError as exc:
+                issue(root, exc.strerror, access_category(exc))
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                walk(root, info)
+            else:
+                inspect(root, info)
+
+    try:
+        if report.get("automatic"):
+            downloads()
         else:
-            inspect(root, info)
+            manual()
+        while pending:
+            progress(next(iter(pending.values()))[0])
+            collect(0.25)
+    finally:
+        # On cancellation, immediately unwind the clamd context so blocked
+        # socket reads wake up. Workers own their descriptors and no report state.
+        pool.shutdown(wait=not pending)
+        timing["seconds"] = round(time.monotonic() - started - paused_time, 3)
 
 
 def atomic(path, value):
@@ -599,8 +773,11 @@ def check_for_scan(report, database, temp, state):
     return success
 
 
-def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False):
+def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
+             checkpoint=None, automatic=False):
     report = new_report(scope, roots)
+    if automatic:
+        report["automatic"] = True
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
         lane = "preflight-scan.lock" if preflight else "scan.lock"
@@ -630,7 +807,10 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                     if window_engine is not None:
                         engine_dir = Path(endpoint).parent
                         excluded.update((engine_dir, engine_dir.resolve()))
-                    scan_paths(endpoint, roots, report, emit, excluded)
+                    clean = None
+                    if scope == "quick" and window_engine is not None and window_engine.key is not None:
+                        clean = window_engine.clean
+                    scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint)
                     report["state"] = "finished"
     except KeyboardInterrupt:
         report.update(state="cancelled", message="Scan cancelled.")
@@ -642,6 +822,7 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                 window_engine.deadline = time.monotonic() + window_engine.idle_seconds
             else:
                 window_engine.close()
+                window_engine.clean.clear()
     report["finished"] = now()
     try:
         if not preflight: save(report, state_dir / "history")
@@ -696,18 +877,25 @@ class WindowCommands:
         line, _, self.pending = self.pending.partition(b"\n")
         return json.loads(line)
 
-    def checkpoint(self, scan_id, emit):
+    def checkpoint(self, scan_id, emit, settle=None):
         # Pause between inspections, never during an engine request or an update.
         paused = False
+        duration = 0.0
         while True:
             try:
                 command = self.receive(None if paused else 0)
             except EOFError:
                 raise KeyboardInterrupt from None
             if command is None:
-                return
+                return duration
             if command.get("id") != scan_id or type(command.get("paused")) is not bool:
                 continue
+            if command["paused"] and not paused:
+                if settle:
+                    settle()
+                start = time.monotonic()
+            elif paused and not command["paused"]:
+                duration += time.monotonic() - start
             paused = command["paused"]
             emit({"event": "scanPaused", "paused": paused, "id": scan_id})
 
@@ -734,14 +922,16 @@ def window_session(stream, emit):
             if (scope == "custom") != bool(paths) or any(not isinstance(p, str) or not os.path.isabs(p) for p in paths):
                 raise ValueError("Invalid file selection")
             roots = scan_roots(scope, paths, Path.home())
+            automatic = request.get("automatic") is True
+            if automatic and (scope != "custom" or any(p.parent != Path.home()/"Downloads" for p in roots)):
+                raise ValueError("Invalid automatic download request")
             # A received cancel is terminal for this session, even if it races
             # with result delivery. The window starts a fresh worker next time.
-            def window_event(event):
-                emit(event)
-                if event["event"] == "progress" and request.get("id"):
-                    commands.checkpoint(request["id"], emit)
+            def checkpoint(settle):
+                return commands.checkpoint(request["id"], emit, settle)
 
-            result = run_scan(scope, roots, window_event, window_engine=engine, wait=True)
+            result = run_scan(scope, roots, emit, window_engine=engine, wait=True, automatic=automatic,
+                              checkpoint=checkpoint if request.get("id") else None)
             if result["state"] == "cancelled":
                 return 2
             if engine.endpoint is None:

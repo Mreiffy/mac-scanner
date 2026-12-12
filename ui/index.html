@@ -77,6 +77,17 @@
         <div id="health-detail"><p>Reading local definition information…</p></div>
       </details>
     </div>
+    <h2 class="section-heading">Automatic scans</h2>
+    <div id="automatic-scans">
+      <div class="automatic-option"><div><strong>New downloads</strong>
+        <p id="download-description">Check new and changed files in Downloads while Mac Scanner is open.</p></div>
+        <button id="watch-downloads" class="secondary" role="switch" aria-label="Scan new downloads" aria-describedby="download-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Daily Quick Scan</strong>
+        <p id="daily-description">Scan at 9 AM local time while you’re signed in.</p></div>
+        <button id="daily-quick" class="secondary" role="switch" aria-label="Daily Quick Scan" aria-describedby="daily-description" aria-checked="false" disabled>Off</button>
+      </div>
+    </div>
   </section>
   <section id="working" class="reading" hidden aria-labelledby="work-title">
     <div class="work-heading">
@@ -90,12 +101,13 @@
         <span class="loupe"><span class="lens"><img src="folder.webp" alt=""></span></span>
       </div>
     </div>
-    <div class="monitor"><h2 class="panel-title">Scan progress</h2>
+    <div class="monitor"><div class="progress-heading"><h2 class="panel-title">Scan progress</h2><span id="scan-rate" hidden></span></div>
     <ol class="stages" aria-label="Scan stages">
       <li data-phase="updating">Check definitions</li><li data-phase="loading">Prepare engine</li><li data-phase="scanning">Inspect files</li>
     </ol>
     <p id="stage-note" class="stage-note"></p>
     <div id="counts" class="metrics"></div>
+    <div id="workload" hidden><span id="scan-speed"></span><span id="estimate"></span></div>
     <div id="recent-item" hidden><span>Latest item</span><p class="path" id="current-path" dir="auto"></p></div>
     </div>
     <div class="scan-actions">
