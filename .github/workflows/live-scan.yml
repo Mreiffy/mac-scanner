@@ -22,3 +22,5 @@ jobs:
           app="build/local-$(uname -m)/Mac Scanner.app"
           "$app/Contents/Resources/runtime/python/bin/python3" -B tests/live_scan.py "$app"
           codesign --verify --deep --strict "$app"
+      - name: Test sandboxed ClamAV updates, detection, Markdown and recovery
+        run: tests/check-store-engine.sh --live
