@@ -2,6 +2,7 @@ import contextlib
 import errno
 import json
 import os
+import signal
 from pathlib import Path
 import socket
 import tempfile
@@ -382,7 +383,7 @@ class ScannerTests(unittest.TestCase):
         for path in files: path.touch()
         events = []
         seen = []
-        def checkpoint(settle):
+        def checkpoint(settle, check_cancel):
             if not seen and any(e["inFlight"] for e in events):
                 settle()
                 seen.append(events[-1])
@@ -393,6 +394,36 @@ class ScannerTests(unittest.TestCase):
              patch.object(scanner,"inspect_file",return_value=("clear","")):
             scanner.scan_paths("fixture",files,r,events.append,set(),checkpoint=checkpoint)
         self.assertEqual((seen[0]["inFlight"],seen[0]["checked"],r["checked"]),(0,1,5))
+
+    def test_cancel_does_not_interrupt_future_locks_or_leave_signals_changed(self):
+        prior = signal.getsignal(signal.SIGTERM)
+        reached = []
+        real_wait = scanner.futures.wait
+        def during_wait(*args, **kwargs):
+            signal.raise_signal(signal.SIGTERM)
+            reached.append(True)
+            return real_wait(*args,**kwargs)
+        (self.files/"sample").touch()
+        with patch.object(scanner, "update_definitions", return_value={}), \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", return_value=("clear","")), \
+             patch.object(scanner.futures,"wait",side_effect=during_wait):
+            report = scanner.run_scan("custom",[self.files],lambda _:None,self.data)
+        self.assertTrue(reached)
+        self.assertEqual(report["state"],"cancelled")
+        self.assertEqual(signal.getsignal(signal.SIGTERM),prior)
+
+    def test_cancel_while_paused_without_a_resume_command(self):
+        events = []
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd,"rb") as reader, os.fdopen(write_fd,"wb",buffering=0) as writer:
+            writer.write(b'{"id":"scan","paused":true}\n')
+            def emit(event):
+                events.append(event)
+                signal.raise_signal(signal.SIGTERM)
+            with self.assertRaises(KeyboardInterrupt), scanner.inspection_cancellation() as cancel:
+                scanner.WindowCommands(reader).checkpoint("scan",emit,check_cancel=cancel)
+        self.assertEqual(len(events),1)
 
     def test_transport_error_stops_full_scan(self):
         (self.files/"item").touch()

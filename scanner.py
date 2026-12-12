@@ -504,6 +504,32 @@ def inspect_candidate(endpoint, path, meta, directory_fd, clean):
     return result
 
 
+@contextlib.contextmanager
+def inspection_cancellation():
+    # Raising directly from a signal handler can interrupt futures.wait() while
+    # it holds multiple locks and strand threads during interpreter shutdown.
+    requested = False
+
+    def request(*_):
+        nonlocal requested
+        requested = True
+
+    def check():
+        if requested:
+            raise KeyboardInterrupt
+
+    previous = {}
+    try:
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                previous[sig] = signal.signal(sig, request)
+        yield check
+        check()
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
 def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None):
     selected = set(roots)
     visited = set()
@@ -588,11 +614,13 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
 
     def settle():
         while pending:
+            check_cancel()
             collect(0.25)
         publish("")
 
     def progress(path):
         nonlocal last_progress, paused_time, workers, next_budget
+        check_cancel()
         clock = time.monotonic()
         if last_progress is None or clock - last_progress >= 0.25:
             if clock >= next_budget:
@@ -607,7 +635,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             publish(path)
             last_progress = clock
             if checkpoint:
-                paused_time += checkpoint(settle)
+                paused_time += checkpoint(settle, check_cancel)
 
     def work(path, meta, parent):
         try:
@@ -683,6 +711,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 issue(path, exc.strerror, access_category(exc, directory=True))
                 return
             for name in names:
+                check_cancel()
                 item = path / name
                 if item in excluded or item in mount_points:
                     continue
@@ -709,6 +738,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             for path in selected:
+                check_cancel()
                 if path.parent != folder:
                     raise ValueError("Invalid download selection")
                 try:
@@ -725,6 +755,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
 
     def manual():
         for root in sorted(selected, key=lambda path: (len(path.parts), str(path))):
+            check_cancel()
             if root in visited:
                 continue
             try:
@@ -742,19 +773,20 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             else:
                 inspect(root, info)
 
-    try:
-        if report.get("automatic"):
-            downloads()
-        else:
-            manual()
-        while pending:
-            progress(next(iter(pending.values()))[0])
-            collect(0.25)
-    finally:
-        # On cancellation, immediately unwind the clamd context so blocked
-        # socket reads wake up. Workers own their descriptors and no report state.
-        pool.shutdown(wait=not pending)
-        timing["seconds"] = round(time.monotonic() - started - paused_time, 3)
+    with inspection_cancellation() as check_cancel:
+        try:
+            if report.get("automatic"):
+                downloads()
+            else:
+                manual()
+            while pending:
+                progress(next(iter(pending.values()))[0])
+                collect(0.25)
+        finally:
+            # Unwind the clamd context promptly to wake blocked socket reads.
+            # Workers own their descriptors and never write to the report.
+            pool.shutdown(wait=not pending)
+            timing["seconds"] = round(time.monotonic() - started - paused_time, 3)
 
 
 def atomic(path, value):
@@ -897,16 +929,19 @@ class WindowCommands:
         line, _, self.pending = self.pending.partition(b"\n")
         return json.loads(line)
 
-    def checkpoint(self, scan_id, emit, settle=None):
+    def checkpoint(self, scan_id, emit, settle=None, check_cancel=lambda:None):
         # Pause between inspections, never during an engine request or an update.
         paused = False
         duration = 0.0
         while True:
+            check_cancel()
             try:
-                command = self.receive(None if paused else 0)
+                command = self.receive(0.25 if paused else 0)
             except EOFError:
                 raise KeyboardInterrupt from None
             if command is None:
+                if paused:
+                    continue
                 return duration
             if command.get("id") != scan_id or type(command.get("paused")) is not bool:
                 continue
@@ -947,8 +982,8 @@ def window_session(stream, emit):
                 raise ValueError("Invalid automatic download request")
             # A received cancel is terminal for this session, even if it races
             # with result delivery. The window starts a fresh worker next time.
-            def checkpoint(settle):
-                return commands.checkpoint(request["id"], emit, settle)
+            def checkpoint(settle, check_cancel):
+                return commands.checkpoint(request["id"], emit, settle, check_cancel)
 
             result = run_scan(scope, roots, emit, window_engine=engine, wait=True, automatic=automatic,
                               checkpoint=checkpoint if request.get("id") else None)
