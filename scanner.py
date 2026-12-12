@@ -3,6 +3,7 @@
 import argparse
 import array
 import concurrent.futures as futures
+from collections import OrderedDict
 import contextlib
 from dataclasses import dataclass
 import datetime
@@ -28,6 +29,7 @@ import uuid
 APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 MIB = 1024 * 1024
 FILE_LIMIT = 1024 * MIB
+EXPANSION_MIB = 1536
 MAX_WORKERS = 6
 MAX_CLEAN = 20000
 BUNDLED_ENGINE = Path(__file__).resolve().parent / "runtime" / "clamav"
@@ -236,7 +238,7 @@ def private_engine(database, temp):
         raise RuntimeError("The definitions directory contains unsupported characters.")
     config.write_text(bundled_cert_config() + f'LocalSocket {endpoint}\nLocalSocketMode 600\nDatabaseDirectory "{database}"\n'
                       f'TemporaryDirectory {temp}\nForeground yes\nOfficialDatabaseOnly yes\n'
-                      f'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize {FILE_LIMIT // MIB}M\nMaxScanSize 1536M\n'
+                      f'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize {FILE_LIMIT // MIB}M\nMaxScanSize {EXPANSION_MIB}M\n'
                       f'MaxScanTime 120000\nMaxThreads {MAX_WORKERS}\nSelfCheck 0\n')
     with (temp / "engine.log").open("wb") as log:
         proc = subprocess.Popen([executable("clamd"), "--config-file=" + str(config)],
@@ -291,7 +293,7 @@ class WindowEngine:
         self.endpoint = None
         self.key = None
         self.deadline = 0
-        self.clean = {}
+        self.clean = OrderedDict()
         self.clean_key = None
 
     def close(self):
@@ -405,8 +407,13 @@ def worker_budget():
         try:
             def read(*args):
                 return subprocess.check_output(args, timeout=2, stderr=subprocess.DEVNULL, text=True)
-            ram = int(read("/usr/sbin/sysctl", "-n", "hw.memsize")) // (1024 * MIB)
-            limit = min(limit, max(1, ram // 4))
+            ram, pressure = map(int, read("/usr/sbin/sysctl", "-n", "hw.memsize",
+                                          "kern.memorystatus_vm_pressure_level").split())
+            # Keep headroom for the OS and temporary archive expansion.
+            disk = shutil.disk_usage("/private/tmp").free // MIB
+            limit = min(limit, max(1, ram // (4096 * MIB)), max(1, (disk - 2048) // EXPANSION_MIB))
+            if pressure > 1:
+                return 1
             if ("Battery Power" in read("/usr/bin/pmset", "-g", "batt").splitlines()[0] or
                     re.search(r"\blowpowermode\s+1\b", read("/usr/bin/pmset", "-g"))):
                 limit = min(limit, 2)
@@ -520,11 +527,12 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     # Only the coordinator writes the report or emits UI events. At most one
     # descriptor per worker is handed off, even for directories with millions of files.
     workers = worker_budget()
-    pool = futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="file-check")
-    large = threading.BoundedSemaphore(min(workers, 2))
+    pool = futures.ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="file-check")
+    large = threading.BoundedSemaphore(2)
     pending = {}
     previous = frozenset(clean) if clean is not None else None
     started = time.monotonic()
+    next_budget = started + 60
     last_progress = None
     paused_time = 0.0
     timing = report["timing"] = {"workers":workers, "reused":0, "bytes":0, "slowest":[]}
@@ -540,9 +548,15 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         if not pending:
             return
         ready, _ = futures.wait(pending, timeout=timeout, return_when=futures.FIRST_COMPLETED)
+        # Preserve already completed matches even if another connection failed.
+        failure = None
         for task in ready:
             path, size, _ = pending.pop(task)
-            result, seconds = task.result()  # A transport failure fails the entire scan.
+            try:
+                result, seconds = task.result()
+            except (RuntimeError, OSError) as exc:
+                failure = exc
+                continue
             if result.issue:
                 issue(path, *result.issue)
             if result.checked:
@@ -562,6 +576,8 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 slow.append({"name":path.name, "seconds":round(seconds, 1), "bytes":size})
                 slow.sort(key=lambda r:r["seconds"], reverse=True)
                 del slow[3:]
+        if failure:
+            raise failure
 
     def publish(path):
         clock = time.monotonic()
@@ -576,9 +592,13 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         publish("")
 
     def progress(path):
-        nonlocal last_progress, paused_time
+        nonlocal last_progress, paused_time, workers, next_budget
         clock = time.monotonic()
         if last_progress is None or clock - last_progress >= 0.25:
+            if clock >= next_budget:
+                workers = worker_budget()
+                timing["workers"] = max(timing["workers"], workers)
+                next_budget = clock + 60
             # Show the longest outstanding file when a complex item takes time.
             if pending:
                 oldest, _, submitted = next(iter(pending.values()))
@@ -624,7 +644,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         parent = None if directory_fd is None else os.dup(directory_fd)
         try:
             task = pool.submit(work, path, meta, parent)
-        except BaseException:
+        except (RuntimeError, OSError):
             if parent is not None:
                 os.close(parent)
             raise

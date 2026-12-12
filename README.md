@@ -30,11 +30,24 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 In Finder, select files or folders and use **Services → Scan with Mac Scanner**, drop them onto the app icon, or drag them into the window. Review the selected paths, then choose **Scan selection**. The Finder service can be enabled in System Settings under Keyboard → Keyboard Shortcuts → Services.
 
-In **Mac care**, enable **Daily Quick Scan** to check the usual locations at 9 AM local time while signed in. macOS can request background-item approval. The overview shows the next scheduled time. A sleeping Mac can run the job after waking. Scheduled results use the same definition checks and history as manual scans.
+### Automatic scans
 
-The window keeps a verified ClamAV engine ready for closely spaced scans. Every scan still checks official definitions and inspects its files. A changed database or engine requires a reload. The app releases the engine after 30 idle seconds, on quit, or under memory pressure after the current scan. Scheduled and Terminal scans release it when the scan finishes.
+Both settings are opt-in. You can change them under **Scanner → Automatic scans**.
 
-The progress view shows definition updates, engine startup, and file inspection as separate stages, with elapsed time, recent paths, and live counts. The animation respects the macOS Reduce Motion setting. During file inspection, choose **Pause scan** and wait for **Scan paused** before stepping away. The engine finishes the current inspection first. **Resume scan** continues at the same point. Pausing keeps the engine in memory and other disk scans in the queue. You can cancel at any stage.
+- **New downloads** checks new or changed files directly inside Downloads while the app is open. It starts with a snapshot of existing files. It compares metadata about every 20 seconds and waits for two consecutive matching observations before queuing a scan. It ignores directories, hidden files, links, cloud placeholders and common temporary download names. Turning it off clears queued automatic checks. An active check can be cancelled separately.
+- **Daily Quick Scan** checks the usual locations at 9 AM local time while signed in. macOS can request approval in Login Items. A sleeping Mac can run the job after waking. Scheduled results use the same definition checks and history as manual scans.
+
+These checks do not block access while a file is downloading. A stalled download can look complete, and a file can arrive and disappear between observations. For an immediate decision, keep the item closed and scan it directly. Review **Activity** or **Scan history** for incomplete checks, including failed definition updates.
+
+### Performance and verification
+
+Mac Scanner uses one local ClamAV engine for a disk scan. Up to six files can be inspected at once. The worker checks processor count, RAM, memory pressure, space for temporary files and power mode at the start of inspection and about once a minute. It allows up to two concurrent inspections on battery or in Low Power Mode. At most two files of 128 MiB or more enter inspection at once.
+
+Every scan checks official definitions. The app can reuse the loaded engine for 30 seconds if the engine and databases are unchanged. Quitting or memory pressure releases it after the current scan. Scheduled and Terminal scans release it when they finish.
+
+A repeat **Quick scan** in the same window session can reverify an unchanged file against a previous complete, clean result. The app checks its identity and timestamps and reads the full data fork to recompute SHA-256. It checks resource forks separately on every pass. The index holds up to 20,000 entries in memory only. Engine or database changes invalidate the index. Full scans, custom selections, automatic download checks, scheduled scans and AI checks always go through ClamAV.
+
+Live progress includes elapsed time, file counts and inspection speed. A rough time remaining appears once there is enough progress and a comparable previous standard scan. File mix can change the estimate substantially. Reports show active inspection time, reuse counts and up to three filenames for inspections that took a second or longer. The animation respects Reduce Motion. **Pause scan** lets in-flight inspections finish, then waits for **Resume scan**. Pausing keeps the engine in memory and other disk scans in the queue. You can cancel at any stage.
 
 The first update can download over 100 MB. If FreshClam cannot confirm the updates, including during a CDN cooldown or while offline, the app stops before scanning. Choose **Retry automatically** on a timed cooldown and keep the result open. You can cancel the retry or leave the result. **Retry this scan** repeats a saved scope and its original selection. Standalone app updates include the engine. The Homebrew edition uses `brew upgrade clamav`.
 
@@ -91,9 +104,9 @@ To uninstall the scanner, choose **Mac care → Uninstall Mac Scanner**. This mo
 
 ## Coverage and privacy
 
-ClamAV inspects regular files, their nonempty macOS resource forks, and supported archive and document formats. Detections represent signature or heuristic matches. Encrypted content flagged by ClamAV, reported unpacking limits, unreadable items, and oversized files appear under skipped items. The scanner excludes symlinks, special files, and its own working directories. It limits individual files to 400 MiB and archive expansion to 1000 MiB per input. File-format support and internal engine limits also affect coverage.
+ClamAV inspects regular files, their nonempty macOS resource forks, and supported archive and document formats. Detections represent signature or heuristic matches. Encrypted content flagged by ClamAV, reported unpacking limits, unreadable items, and oversized files appear under skipped items. The scanner excludes symlinks, special files, and its own working directories. It limits individual files to 1 GiB and aggregate scan size to 1,536 MiB per input, including archive expansion. File-format support and internal engine limits also affect coverage.
 
-This is an on-demand file scanner. Real-time interception, process-memory inspection, and automatic remediation are outside its scope. macOS privacy permissions determine which folders it can read. A result with zero detections describes the files ClamAV inspected during that scan.
+This scanner supports manual scans, scheduled checks and optional monitoring of Downloads. Real-time interception, process-memory inspection, and automatic remediation are outside its scope. macOS privacy permissions determine which folders it can read. A result with zero detections describes the files ClamAV inspected during that scan.
 
 File data stays on the Mac. The scan worker passes read-only file descriptors to a temporary ClamAV process through a private Unix socket. The app contacts ClamAV’s update service for definitions. The Mac Scanner update menu checks GitHub. Homebrew cask update checks contact Homebrew and its configured repositories. Photo comparisons run locally. The daily Quick Scan uses a per-user macOS launch agent when enabled. The app stores definitions, the private quarantine, care reviews, and per-scan JSON reports under `~/Library/Application Support/Mac File Scanner/`. History shows the latest 30 reports. New reports keep full category counts, up to 250 detection details, and 25 example paths per coverage category. Each skipped item contributes once, under its primary reason. An inaccessible folder counts as one folder because its contents could not be listed. Older reports keep their original list of skipped items.
 
@@ -119,7 +132,7 @@ python3 -m unittest discover -s tests -v
 ./build-mac.sh
 ```
 
-The Mac build also exercises the native WebKit bridge, Trash, and care worker on GitHub Actions. The **Standalone detection and recovery** workflow runs on version tags and on request. It downloads fresh official definitions, checks harmless EICAR detections in file data, an archive, and a resource fork, then tests quarantine, restoration and deletion. On Intel and Apple silicon the workflow also records Quick Scan time and sampled peak memory of the worker and its subprocesses against 67 benign fixtures. The fixture benchmark uses a temporary home and startup directory with warm definitions. [Run summaries](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml)
+The Mac build also exercises the native WebKit bridge, Trash, and care worker on GitHub Actions. The **Standalone detection and recovery** workflow runs on version tags and on request. It downloads fresh official definitions, checks harmless EICAR detections in file data, an archive, and a resource fork, then tests quarantine, restoration and deletion. On Intel and Apple silicon the workflow also measures inspection time for an initial and a repeat Quick Scan of 67 benign fixtures, samples peak memory, and verifies that replacing a previously clean file with EICAR produces a detection. The fixture benchmark uses a temporary home and startup directory with warm definitions. [Run summaries](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml)
 
 ### Build a standalone release
 

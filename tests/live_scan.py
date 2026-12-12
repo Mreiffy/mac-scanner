@@ -107,7 +107,7 @@ def main():
 
 
 def check_window_rescan(root, marker):
-    sample = root / "repeat-scan.txt"
+    sample = root / "Downloads/repeat-scan.txt"
     sample.write_text("Ordinary local file")
     with subprocess.Popen([sys.executable, "-I", "-B", scanner.__file__, "--window-session"],
                           env=dict(os.environ, HOME=str(root)), text=True,
@@ -115,7 +115,8 @@ def check_window_rescan(root, marker):
         def scan(scan_id, pause=False):
             phases = []
             acknowledgments = []
-            request = json.dumps({"id":scan_id, "scope":"custom", "paths":[str(sample)]}) + "\n"
+            request = json.dumps({"id":scan_id, "scope":"custom", "paths":[str(sample)],
+                                  "automatic":scan_id == "second"}) + "\n"
             if pause:
                 request += json.dumps({"id":scan_id, "paused":True}) + "\n"
             worker.stdin.write(request)
@@ -142,14 +143,14 @@ def check_window_rescan(root, marker):
             assert not first["engine_reused"] and not first["detections"]
             sample.write_bytes(marker)
             second = scan("second")
-            assert second["detections"] == 1 and second["definitions"]
+            assert second["automatic"] and second["detections"] == 1 and second["definitions"]
             if first["definitions"]["versions"] == second["definitions"]["versions"]:
                 assert second["engine_reused"], second
         finally:
             worker.stdin.close()
             worker.wait(timeout=15)
     assert worker.returncode == 0
-    print("Window rescan checked definitions again and detected the changed EICAR fixture.")
+    print("Automatic download check refreshed definitions and detected the changed EICAR fixture.")
 
 
 def benchmark(root, state, marker):

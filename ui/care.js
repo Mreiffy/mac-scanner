@@ -19,6 +19,7 @@ function updateSchedule(value) {
   schedule = value;
   const on = Boolean(value.enabled || value.approval);
   setAutomaticControl("daily-quick", on);
+  if (value.approval) el("daily-quick").textContent = "Pending";
   el("daily-description").textContent = value.approval ? "Approve Mac Scanner in System Settings → Login Items to start daily scans." :
     value.enabled && value.next ? "Next scan " + stamp(value.next) : "Scan at 9 AM local time while you’re signed in.";
   if (!el("care").hidden && careTab === "review") renderCare();
@@ -37,6 +38,7 @@ for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchD
 }
 function updateDownloads(value) {
   setAutomaticControl("watch-downloads", value.enabled);
+  if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
   const description = "Check new or changed files directly in Downloads after they settle, while the app is open.";
   el("download-description").textContent = !value.enabled ? description :
     value.state === "denied" ? "Paused. Allow access to Downloads in System Settings → Privacy & Security." :

@@ -245,22 +245,31 @@ class ScannerTests(unittest.TestCase):
     def test_bounded_parallel_workers_return_every_finding_once(self):
         rendezvous = threading.Barrier(3, timeout=5)
         coordinator = threading.get_ident()
-        threads, events = set(), []
+        lock = threading.Lock()
+        active = peak = 0
+        events = []
         for i in range(12):
             folder = self.files / str(i)
             folder.mkdir()
             (folder/"item").write_text(str(i))
 
         def inspect(endpoint, fd):
-            threads.add(threading.get_ident())
-            rendezvous.wait()
-            return "detected", os.read(fd, 10).decode()
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(active, peak)
+            try:
+                rendezvous.wait()
+                return "detected", os.read(fd, 10).decode()
+            finally:
+                with lock:
+                    active -= 1
 
         r = scanner.new_report("full", [self.files])
         with patch.object(scanner, "worker_budget", return_value=3), \
              patch.object(scanner, "inspect_file", side_effect=inspect):
             scanner.scan_paths("fixture", [self.files], r, lambda _:events.append(threading.get_ident()), set())
-        self.assertEqual(len(threads), 3)
+        self.assertEqual(peak, 3)
         self.assertEqual(set(events), {coordinator})
         self.assertEqual((r["checked"], r["detections"], r["skipped"]), (12, 12, 0))
         for hit in r["findings"]:
@@ -331,11 +340,17 @@ class ScannerTests(unittest.TestCase):
 
     def test_power_and_memory_bound_concurrency(self):
         with patch.object(scanner.sys,"platform","darwin"), patch.object(os,"cpu_count",return_value=16), \
+             patch.object(scanner.shutil,"disk_usage",return_value=SimpleNamespace(free=20*1024**3)) as usage, \
              patch.object(scanner.subprocess,"check_output") as query:
             for ram, source, mode, workers in [(48,"AC Power",0,6),(48,"Battery Power",0,2),
                                                 (48,"AC Power",1,2),(8,"AC Power",0,2)]:
-                query.side_effect=[str(ram*1024**3),source,"lowpowermode "+str(mode)]
+                query.side_effect=[str(ram*1024**3)+"\n1",source,"lowpowermode "+str(mode)]
                 self.assertEqual(scanner.worker_budget(),workers)
+            query.side_effect=[str(48*1024**3)+"\n2"]
+            self.assertEqual(scanner.worker_budget(),1)
+            usage.return_value = SimpleNamespace(free=3*1024**3)
+            query.side_effect=[str(48*1024**3)+"\n1","AC Power","lowpowermode 0"]
+            self.assertEqual(scanner.worker_budget(),1)
 
     def test_expanded_file_limit_and_partial_coverage(self):
         for n in (401 * scanner.MIB, scanner.FILE_LIMIT+1):
