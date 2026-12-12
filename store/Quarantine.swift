@@ -59,9 +59,9 @@ struct HeldFile: Codable, Identifiable {
     let digests: FileDigests
 }
 
-struct Quarantine {
+struct Quarantine: Sendable {
     let directory: URL
-    private let fm = FileManager.default
+    private var fm: FileManager { FileManager.default }
 
     init(state: URL) {
         directory = state.appendingPathComponent("Quarantine",isDirectory:true)

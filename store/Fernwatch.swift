@@ -316,6 +316,9 @@ struct WorkspaceView: View {
                             }.padding(6)
                         }.buttonStyle(.borderedProminent).disabled(plans.pending)
                     }
+                    if plans.products.contains(where:{ $0.id.contains(".family.") }) {
+                        Text("Family annual includes Apple Family Sharing. Each person chooses their own folder.").font(.callout)
+                    }
                     if plans.products.isEmpty && !plans.pending { Button("Reload plans") { Task { await plans.load() } } }
                 }
                 if plans.pending { ProgressView().controlSize(.small) }

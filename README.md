@@ -4,6 +4,10 @@ A local malware scanner and maintenance app for macOS, with a native window, a b
 
 ![Quick scan in the botanical Mac Scanner interface](docs/scanner.webp)
 
+This repository contains two editions. **Mac Scanner** is the direct Mac app described below. **Fernwatch** is a separate sandboxed Mac App Store development build with a working name and simulated StoreKit products. It has not been submitted to Apple. See the [Store build and launch checklist](docs/app-store.md), [privacy policy](docs/privacy.md) and [support guide](docs/support.md).
+
+Both apps include **Links & extensions**. Paste a web address to review its destination and common warning signs without visiting it. Choose an unpacked browser extension’s `manifest.json` to review sensitive permissions and broad site access. These checks do not determine the reputation of a website or certify an extension. In Mac Scanner, open **Local Checks & Privacy** from the app menu to review data practices offline.
+
 ## Install on your Mac
 
 The standalone app for macOS 14.8 or later includes ClamAV 1.5.5 and Python 3.13.18. Once a notarized disk image is published, open the image for your Mac’s architecture and drag **Mac Scanner** into Applications. **Mac Scanner → Check for Mac Scanner Updates…** checks the public release and offers the matching disk image. Quit the running app before replacing it. Your scan data stays in your Library. [Public releases](https://github.com/Mreiffy/mac-scanner/releases)

@@ -67,7 +67,11 @@ final class Plans: ObservableObject {
         defer { pending = false }
         do {
             let items = try await Product.products(for:Self.names.keys)
-            products = items.filter { $0.subscription != nil && Self.names[$0.id] != nil }
+            products = items.filter { item in
+                guard Self.names[item.id] != nil, let period = item.subscription?.subscriptionPeriod,
+                      period.value == 1, period.unit == (item.id.hasSuffix(".monthly") ? .month : .year) else { return false }
+                return !item.id.contains(".family.") || item.isFamilyShareable
+            }
                 .sorted { $0.price < $1.price }
             message = products.isEmpty ? "Plans are unavailable in this storefront. Manual checks remain available." : ""
         } catch { message = "Couldn’t load plans from the App Store. Try again later." }

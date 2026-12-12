@@ -21,6 +21,7 @@ final class BillingTests: XCTestCase {
         }
         let ids = Set(plans.products.map(\.id))
         XCTAssertEqual(ids, Set(Plans.names.keys))
+        XCTAssertEqual(plans.products.filter(\.isFamilyShareable).map(\.id),["io.github.mreiffy.fernwatch.family.annual"])
         XCTAssertFalse(plans.active)
         let id = "io.github.mreiffy.fernwatch.pro.annual"
         // Never start checkout outside Xcode’s local simulator.
