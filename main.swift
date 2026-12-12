@@ -507,17 +507,21 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if awaitingQuit { return .terminateLater }
         guard care.busy || worker != nil || !scanQueue.isEmpty else { closeSession(); return .terminateNow }
-        let drain = care.busy || !scanQueue.isEmpty
-        let alert = NSAlert()
-        alert.messageText = drain ? "Quit after your tasks finish?" : "Cancel this scan and quit?"
-        alert.informativeText = drain ? "Mac Scanner will finish the current tasks and queued scans before closing." : "Your files will stay in place."
-        alert.addButton(withTitle: "Keep working")
-        alert.addButton(withTitle: drain ? "Finish tasks and quit" : "Cancel scan and quit")
-        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        let drain = care.hasUserTasks || !scanQueue.isEmpty
+        let promptedScan = currentScanID
+        if drain || worker != nil {
+            let alert = NSAlert()
+            alert.messageText = drain ? "Quit after your tasks finish?" : "Cancel this scan and quit?"
+            alert.informativeText = drain ? "Mac Scanner will resume any paused scan and finish your tasks before closing." : "Your files will stay in place."
+            alert.addButton(withTitle: "Keep working")
+            alert.addButton(withTitle: drain ? "Finish tasks and quit" : "Cancel scan and quit")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         if !care.busy && worker == nil && scanQueue.isEmpty { closeSession(); return .terminateNow }
         awaitingQuit = true
+        care.stopRefreshes()
         if drain && pauseRequested { setPaused(false) }
-        if !drain, let process = worker, process.isRunning {
+        if !drain, promptedScan == currentScanID, let process = worker, process.isRunning {
             cancelRequested = true
             process.terminate()
         }

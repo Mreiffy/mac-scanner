@@ -290,10 +290,11 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .skill-form #skill-rule-status { font-size: 12px; margin: 9px 0 0; }
 .skill-result[data-verdict="review_required"],.skill-result[data-verdict="incomplete"] { border-color: #dfc89f; background: #fffbf2; }
 .skill-result[data-verdict="blocked"] { border-color: #e0b9a9; background: #fff6f1; }
+.skill-result:focus-visible { outline: 3px solid #3680c8; outline-offset: 3px; }
 .skill-verdict { display: flex; align-items: center; gap: 10px; }
 .skill-verdict .mark { width: 28px; font-size: 17px; }
 .skill-verdict strong { flex-shrink: 0; font-size: 16px; }
-.skill-verdict .meta { margin: 0 0 0 auto; text-align: right; }
+.skill-verdict .meta { margin: 0 0 0 auto; text-align: right; min-width: 0; overflow-wrap: anywhere; }
 .skill-result p, .skill-result ul { margin: 9px 0; font-size: 14px; }
 .skill-result ul { padding-inline-start: 20px; }
 .skill-result li + li { margin-top: 4px; }

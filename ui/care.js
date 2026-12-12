@@ -144,6 +144,7 @@ function goCare(tab="review", jobID=null) {
   focusedJob = jobID;
   const entering = el("care").hidden;
   careTab = tab;
+  if (tab === "skills") for (const result of preflightResults) result.unread = false;
   showScreen("care");
   renderCare();
   el("care-title").focus();
@@ -408,6 +409,7 @@ function renderIntegrations() {
     const status = integrations[host];
     if (status === "installed") actions.append(node("span",name + " · Installed","integration-ready"));
     else if (status === "different") actions.append(node("span",name + " · Existing custom skill","meta"));
+    else if (status !== "available") actions.append(node("span",name + (status ? " · Folder unavailable" : " · Checking installation…"),"meta"));
     else {
       const button = control("Install for "+name,()=>{
         requestCare("installIntegration",{host},"Installing the integration…","Install for "+name);
@@ -422,8 +424,10 @@ function renderPreflightResults() {
   const results = el("preflight-results");
   if (!results) return;
   results.replaceChildren();
-  for (const {label,value} of preflightResults) {
+  for (const {id,label,value} of preflightResults) {
     const card = node("div","","review-card skill-result");
+    card.id = "skill-" + id;
+    card.tabIndex = -1;
     const verdict = value.verdict;
     card.dataset.verdict = verdict;
     const heading = node("div","","skill-verdict");
@@ -473,7 +477,7 @@ function receiveJob(e) {
   }
   careJobs.delete(e.op);
   if (e.op === "integrations") {
-    if (e.event === "careData") integrations = e.value;
+    integrations = e.event === "careData" ? e.value : {claude:"unavailable",codex:"unavailable"};
     renderIntegrations();
     refreshControls();
     return;
@@ -537,6 +541,7 @@ function receiveCare(e) {
   }
   careJobs.delete(e.requestID);
   let message = e.message || "";
+  let preflight;
   if (job.op === "skillCheck") updateSkillSubmit();
   if (job.op === "installIntegration") {
     if (e.event === "careIdle") integrations[job.host] = "installed";
@@ -544,10 +549,17 @@ function receiveCare(e) {
   }
   if (e.event === "carePreflight") {
     message = verdicts[e.value.verdict];
-    preflightResults.unshift({label:job.label,value:e.value});
+    preflight = {id:e.requestID, label:job.label, value:e.value, unread:el("care").hidden || careTab !== "skills"};
+    preflightResults.unshift(preflight);
     if (preflightResults.length > 20) preflightResults.pop();
+    if (e.value.rule_version) {
+      ruleStatus = "AI rules v" + e.value.rule_version + " · Verified for this check";
+      if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
+    }
+    send("definitionHealth");
     renderPreflightResults();
   }
+  if (e.event === "careError" && (job.reportID || job.tab === "vault")) send("history");
   if (e.event === "careBatch") {
     for (const id of e.value.moved) {
       completedActions.set(refKey({source:"catalog",id}),"Moved to Trash");
@@ -571,7 +583,7 @@ function receiveCare(e) {
   }
   if (message) {
     if (e.event !== "carePreflight") jobIssues.set(job.owner,message);
-    recentActions.unshift({label:job.label + " · " + message, tab:job.tab, preflight:e.event === "carePreflight"});
+    recentActions.unshift({label:job.label + " · " + message, preflight});
     recentActions.length = Math.min(recentActions.length, 4);
     el("announce").textContent = message;
   }

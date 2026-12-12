@@ -17,3 +17,5 @@ export HOME="$tmp/home"
 export CFFIXED_USER_HOME="$HOME"
 /usr/bin/python3 tests/window_worker.py --prepare
 "$app/Contents/MacOS/MacScanner"
+test -f "$HOME/refresh-stopped"
+echo "Quit stopped a background AI rule refresh without a confirmation dialog."

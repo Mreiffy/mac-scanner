@@ -9,7 +9,29 @@ import fixture_care_core as care
 
 # The UI test has no network dependency. Live tests exercise both official sources.
 import skill_preflight
-skill_preflight.current_rules = lambda state: {"version":1}
+def rules(state):
+    if (care.HOME / "hold-refresh").exists():
+        (care.HOME / "refresh-running").touch()
+        try:
+            time.sleep(30)
+        finally:
+            (care.HOME / "refresh-stopped").touch()
+    return {"version": 1}
+
+
+skill_preflight.current_rules = rules
+real_preflight = skill_preflight.preflight
+
+
+def preflight(url, **kwargs):
+    if url == "https://example.invalid/held.md":
+        kwargs["progress"]("Test check in progress")
+        time.sleep(30)
+        raise ValueError("Check was not cancelled.")
+    return real_preflight(url, **kwargs)
+
+
+skill_preflight.preflight = preflight
 real_command = care.command
 
 

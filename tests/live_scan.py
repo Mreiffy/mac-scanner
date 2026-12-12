@@ -93,6 +93,9 @@ def main():
             kept.unlink()
             kept.parent.rmdir()
         print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
+        benchmark(root, state)
+        check_window_rescan(root, marker)
+        print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.",flush=True)
         # A published fixture also works from forks, release tarballs and local worktrees.
         folder_url = "https://github.com/Mreiffy/mac-scanner/tree/e0fecade562480afc8bc841441f6347cff0d9818/tests/fixtures/review-skill"
         flagged = subprocess.run([str(resources/"mac-scanner-preflight"),"--skill","--keep","--",folder_url],
@@ -101,9 +104,6 @@ def main():
         assert flagged.returncode == 1 and decision["verdict"] == "review_required", decision
         assert "override-instructions" in decision["reasons"] and decision["files"] == 2 and "retained_path" not in decision
         print("A harmless quoted pattern in a GitHub skill's helper document stopped installation.",flush=True)
-        benchmark(root, state)
-        check_window_rescan(root, marker)
-        print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.")
 
 
 def check_window_rescan(root, marker):

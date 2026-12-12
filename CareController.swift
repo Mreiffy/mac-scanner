@@ -24,6 +24,16 @@ final class CareController {
     private var cancelledJobs: Set<String> = []
     private var running: [String:NSRunningApplication] = [:]
     var busy: Bool { !pending.isEmpty }
+    // These are automatic refreshes. They can stop without a decision from the user.
+    private let refreshes: Set<String> = ["ruleRefresh", "integrations"]
+    var hasUserTasks: Bool { !pending.isSubset(of:refreshes) }
+
+    func stopRefreshes() {
+        for key in refreshes {
+            if let process = jobs[key], process.isRunning { process.terminate() }
+        }
+    }
+
     private var removalID: String?
     var removingSelf: Bool { removalID != nil }
     init(window: NSWindow, send: @escaping ([String: Any]) -> Void) {

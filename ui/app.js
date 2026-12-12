@@ -76,7 +76,7 @@ function refreshActivity() {
   }
   for (const [op, job] of careJobs) {
     if (op === "integrations") continue;
-    const label = job.cancelling ? "Cancelling…" : job.label || jobLabels[op];
+    const label = job.cancelling ? "Cancelling…" : job.op === "skillCheck" ? "Checking AI skill" : job.label || jobLabels[op];
     entries.push([label, () => {
       if (job.reportID) { focusedJob = op; returnToHistory = true; send("report", {id:job.reportID}); }
       else goCare(job.tab, op);
@@ -87,10 +87,13 @@ function refreshActivity() {
   const pending = historyItems().filter(needsReview).length;
   const review = pending === 1 ? "1 scan needs review" : pending + " scans need review";
   const unread = backgroundReports.size;
+  const skills = preflightResults.filter(r => r.unread);
+  const skillNotice = skills.length === 1 ? "1 new skill check" : skills.length + " new skill checks";
+  const skillAlert = skills.some(r => r.value.verdict !== "no_known_matches");
   const completed = unread === 1 ? "1 new report" : unread + " new reports";
   const taskLabel = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0];
-  status.textContent = taskLabel || (pending ? review : unread ? completed : "Idle");
-  status.dataset.state = entries.length ? "busy" : pending ? "attention" : unread ? "new" : "idle";
+  status.textContent = taskLabel || (pending ? review : skills.length ? skillNotice : unread ? completed : "Idle");
+  status.dataset.state = entries.length ? "busy" : pending || skillAlert ? "attention" : unread || skills.length ? "new" : "idle";
   const badge = el("review-badge");
   badge.hidden = !pending;
   badge.textContent = pending || "";
@@ -100,7 +103,7 @@ function refreshActivity() {
   const list = el("activity-list");
   list.replaceChildren();
   if (pending) list.append(control(review, () => showHistory("review"), "attention-link"));
-  if (!entries.length && !pending && !unread) list.append(node("p", "No tasks running."));
+  if (!entries.length && !pending && !unread && !skills.length) list.append(node("p", "No tasks running."));
   for (const [label, open, detail] of entries) {
     const button = control(label, open);
     if (detail && label !== detail) button.append(node("small",detail));
@@ -113,6 +116,8 @@ function refreshActivity() {
     row.append(node("span", title + path + " · Queued"), control("Remove", () => send("removeQueued",{id:scan.id}), "text-button"));
     list.append(row);
   }
+  if (skills.length) list.append(node("h2",skillNotice));
+  for (const result of skills) list.append(skillActivityRow(result));
   if (unread) list.append(node("h2","New reports"));
   for (const report of [...backgroundReports.values()].reverse()) {
     const row = control(headline(report), () => openReport(report));
@@ -120,9 +125,21 @@ function refreshActivity() {
     list.append(row);
   }
   for (const action of recentActions) {
-    if (action.preflight) list.append(control(action.label,() => goCare(action.tab)));
+    if (action.preflight) {
+      if (!action.preflight.unread) list.append(skillActivityRow(action.preflight));
+    }
     else list.append(node("p", action.label, "meta"));
   }
+}
+function skillActivityRow(result) {
+  const row = control(verdicts[result.value.verdict], () => {
+    goCare("skills");
+    const card = el("skill-" + result.id);
+    card?.focus({preventScroll:true});
+    card?.scrollIntoView({block:"nearest"});
+  });
+  row.append(node("small", result.label));
+  return row;
 }
 document.addEventListener("pointerdown", event => {
   if (!el("activity").contains(event.target)) el("activity").open = false;

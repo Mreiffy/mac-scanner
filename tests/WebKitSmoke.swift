@@ -57,6 +57,14 @@ func verifyScannerWindow() {
             return
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
+        if finderTest {
+            if FileManager.default.fileExists(atPath:home.appendingPathComponent("refresh-running").path) {
+                timer.invalidate()
+                DispatchQueue.main.asyncAfter(deadline:.now()+8) { exit(1) }
+                NSApp.terminate(nil)
+            }
+            return
+        }
         let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
         let quarantining = FileManager.default.fileExists(atPath:home.appendingPathComponent("quarantine-started").path)
         let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
@@ -102,14 +110,40 @@ func verifyScannerWindow() {
             input.dispatchEvent(new Event('input'));
             if (pkg.checked) return false;
             form.requestSubmit();
+            document.querySelector('[data-destination="apps"]').click();
             window.checkedSkillForm = true;
+            return false;
+          }
+          if (!window.openedSkillResult) {
+            const menu = document.querySelector('#activity-list');
+            if (!menu.textContent.includes('1 new skill check')) return false;
+            const row = Array.from(menu.querySelectorAll('button')).find(b => b.textContent.includes('Check incomplete'));
+            if (!row) return false;
+            row.click();
+            window.openedSkillResult = true;
             return false;
           }
           if (!window.checkedSkillResult) {
             const result = document.querySelector('#preflight-results');
             if (!result?.textContent.includes('Check incomplete') || !result.textContent.includes('nonpublic destination')) return false;
-            document.querySelector('[data-destination="apps"]').click();
+            const form = document.querySelector('.skill-form');
+            form.querySelector('input[type=url]').value = 'https://example.invalid/held.md';
+            form.requestSubmit();
             window.checkedSkillResult = true;
+            return false;
+          }
+          if (!window.cancelledSkill) {
+            if (!document.querySelector('#care-status').textContent.includes('Test check in progress')) return false;
+            const stop = document.querySelector('#stop-review');
+            if (stop.hidden || stop.textContent !== 'Cancel check') return false;
+            stop.click();
+            window.cancelledSkill = true;
+            return false;
+          }
+          if (!window.skillFinished) {
+            if (!document.querySelector('#care-status').textContent.includes('Skill check cancelled')) return false;
+            document.querySelector('[data-destination="apps"]').click();
+            window.skillFinished = true;
             return false;
           }
           if (!window.requestedFull) {
@@ -298,24 +332,19 @@ func verifyScannerWindow() {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
-                if !finderTest {
-                    finderTest = true
-                    let board = NSPasteboard.withUniqueName()
-                    let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("safe-finding.txt")
-                    board.writeObjects([file as NSURL])
-                    var issue: NSString?
-                    (NSApp.delegate as? ScannerApp)?.scanFromFinder(board, userData:nil, error:&issue)
-                    board.releaseGlobally()
-                    web.evaluateJavaScript("!document.querySelector('#home').hidden && document.querySelector('#selected-paths').textContent.includes('safe-finding.txt')") { ok, _ in
-                        guard issue == nil, ok as? Bool == true else { exit(1) }
-                        print("Concurrent scan, approved quarantine, performance, Homebrew check, scan queue, Finder selection and restore verified.")
-                        exit(0)
-                    }
-                    return
+                finderTest = true
+                let board = NSPasteboard.withUniqueName()
+                let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("safe-finding.txt")
+                board.writeObjects([file as NSURL])
+                var issue: NSString?
+                (NSApp.delegate as? ScannerApp)?.scanFromFinder(board, userData:nil, error:&issue)
+                board.releaseGlobally()
+                web.evaluateJavaScript("!document.querySelector('#home').hidden && document.querySelector('#selected-paths').textContent.includes('safe-finding.txt')") { ok, _ in
+                    guard issue == nil, ok as? Bool == true else { exit(1) }
+                    print("Concurrent scan, pause, quarantine, Homebrew check, scan queue, cleanup selection, Finder selection and restore verified.")
+                    FileManager.default.createFile(atPath:home.appendingPathComponent("hold-refresh").path, contents:Data())
+                    web.evaluateJavaScript("requestCare('ruleRefresh')",completionHandler:nil)
                 }
-                timer.invalidate()
-                print("Native picker, full-scan launch, live progress, cancellation, Mac care, and uninstall confirmation passed.")
-                exit(0)
             }
         }
     }
