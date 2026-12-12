@@ -26,3 +26,5 @@ jobs:
         run: tests/check-store-build.sh
       - name: Check sandboxed permissions, plan eligibility, quarantine and recovery
         run: tests/check-store-engine.sh
+      - name: Exercise local StoreKit purchases, expiration and refund
+        run: tests/check-store-billing.sh

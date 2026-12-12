@@ -28,11 +28,17 @@ final class BillingTests: XCTestCase {
               app.environment == .xcode else { XCTFail("Expected Xcode StoreKit testing"); return }
         let product = try XCTUnwrap(plans.products.first { $0.id == id })
         await plans.buy(product)
-        XCTAssertTrue(plans.active, plans.message)
         try await waitFor(plans,true)
         try session.expireSubscription(productIdentifier:id)
         try await waitFor(plans,false)
-        print("Verified the three StoreKit products, simulated activation and expiration locally.")
+        let monthly = try XCTUnwrap(plans.products.first { $0.id.hasSuffix(".monthly") })
+        await plans.buy(monthly)
+        try await waitFor(plans,true)
+        guard case .verified(let transaction) = await Transaction.latest(for:monthly.id),
+              transaction.environment == .xcode else { XCTFail("Expected a simulated transaction"); return }
+        try session.refundTransaction(identifier:UInt(transaction.id))
+        try await waitFor(plans,false)
+        print("Verified three local products, simulated activation, expiration and refund.")
     }
 
     @MainActor func waitFor(_ plans: Plans,_ target: Bool) async throws {
@@ -41,6 +47,6 @@ final class BillingTests: XCTestCase {
             await plans.refresh()
             if plans.active == target { return }
         }
-        throw NSError(domain:"Subscription did not reach expected state", code:3)
+        XCTFail("Expected subscription access \(target). \(plans.message)")
     }
 }

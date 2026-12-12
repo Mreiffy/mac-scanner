@@ -145,7 +145,8 @@ struct ReviewPanel: View {
                         "This checks selected permissions only. A legitimate extension can request them. No extension code is executed.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-        }.padding(24).frame(width:510,height:420).tint(Color(red:0.14,green:0.39,blue:0.27))
+        }.padding(24).frame(width:510,height:420).background(Color(nsColor:.windowBackgroundColor))
+            .tint(Color(red:0.14,green:0.39,blue:0.27))
     }
 
     private func choose() {

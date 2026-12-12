@@ -25,6 +25,7 @@ func verifyScannerWindow() {
     var testing = false
     var cancelledUninstall = false
     var checkedPicker = false
+    var checkedLocalReview = false
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         if Date() > deadline {
@@ -49,6 +50,15 @@ func verifyScannerWindow() {
             exit(1)
         }
         if let sheet = web.window?.attachedSheet {
+            if sheet.title == "Local checks" {
+                guard sheet.contentViewController != nil, sheet.frame.width >= 500 else {
+                    fputs("The local review sheet is too small.\n", stderr)
+                    exit(1)
+                }
+                checkedLocalReview = true
+                web.window?.endSheet(sheet)
+                return
+            }
             if let panel = sheet as? NSOpenPanel {
                 guard panel.canChooseFiles, panel.canChooseDirectories, panel.allowsMultipleSelection else {
                     fputs("The native file picker does not support mixed selections.\n", stderr)
@@ -90,6 +100,12 @@ func verifyScannerWindow() {
         (() => {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
           if (document.title !== 'Mac Scanner') return false;
+          if (!window.requestedLocalReview) {
+            window.requestedLocalReview = true;
+            document.querySelector('#local-checks').click();
+            return false;
+          }
+          if (!\(checkedLocalReview)) return false;
           if (!window.requestedPicker) {
             if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
             if (!document.querySelector('#health-detail').textContent.includes('12345') ||

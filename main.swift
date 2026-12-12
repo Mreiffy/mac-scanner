@@ -129,6 +129,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         sheet.contentViewController = NSHostingController(rootView: ReviewPanel { [weak sheet] in
             if let sheet = sheet { sheet.sheetParent?.endSheet(sheet) }
         })
+        sheet.setContentSize(NSSize(width:510,height:420))
         window.beginSheet(sheet)
     }
 

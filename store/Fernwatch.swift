@@ -7,9 +7,11 @@ struct Fernwatch: App {
 
     var body: some Scene {
         Window("Fernwatch",id:"main") {
-            if NSClassFromString("XCTestCase") == nil {
-                WorkspaceView()
-            }
+            #if DEBUG
+            if NSClassFromString("XCTestCase") == nil { WorkspaceView() }
+            #else
+            WorkspaceView()
+            #endif
         }.defaultSize(width:930,height:625).windowResizability(.contentMinSize)
     }
 }
@@ -18,6 +20,14 @@ private let pine = Color(red:0.09,green:0.23,blue:0.18)
 private let leaf = Color(red:0.13,green:0.36,blue:0.24)
 private let paper = Color(red:0.965,green:0.974,blue:0.955)
 private let accent = Color(red:0.83,green:0.92,blue:0.71)
+
+private struct PrimaryAction: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).foregroundStyle(.white)
+            .padding(.horizontal,16).padding(.vertical,11)
+            .background(configuration.isPressed ? pine : leaf, in:RoundedRectangle(cornerRadius:10))
+    }
+}
 
 struct Card<Content: View>: View {
     @ViewBuilder let content: () -> Content
@@ -176,7 +186,7 @@ struct WorkspaceView: View {
                         Text("Choose files or folders to scan for known malware. ClamAV updates its definitions first.")
                             .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         Button { model.choose() } label:{ Label("Choose files or folders…",systemImage:"folder") }
-                            .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut("o")
+                            .buttonStyle(PrimaryAction()).keyboardShortcut("o")
                     }.frame(maxWidth:.infinity,alignment:.leading)
                     if let url = Bundle.main.url(forResource:"folder",withExtension:"webp"), let art = NSImage(contentsOf:url) {
                         Image(nsImage:art).resizable().scaledToFit().frame(maxWidth:180,maxHeight:170).accessibilityHidden(true)
@@ -251,15 +261,15 @@ struct WorkspaceView: View {
                 Button("All reports") { model.selected = nil }.buttonStyle(.link)
                 result(selected.report)
             } else {
-            Text("Up to 30 reports stay in memory until you quit.").foregroundStyle(.secondary)
-            if model.results.isEmpty { Card { Text("Your first report will appear here.") } }
-            ForEach(model.results) { item in
-                Card {
-                    Text(item.automatic ? "Folder watch" : "Your selection").foregroundStyle(.secondary)
-                    Text(item.date.formatted())
-                    Button(item.report.summary) { open(item) }.buttonStyle(.link)
+                Text("Up to 30 reports stay in memory until you quit.").foregroundStyle(.secondary)
+                if model.results.isEmpty { Card { Text("Your first report will appear here.") } }
+                ForEach(model.results) { item in
+                    Card {
+                        Text(item.automatic ? "Folder watch" : "Your selection").foregroundStyle(.secondary)
+                        Text(item.date.formatted())
+                        Button(item.report.summary) { open(item) }.buttonStyle(.link)
+                    }
                 }
-            }
             }
         }
     }
@@ -285,7 +295,7 @@ struct WorkspaceView: View {
             Card {
                 Label("Fernwatch Pro",systemImage:"folder.badge.gearshape").font(.title3.bold())
                 Text("Automatically scan new and changed files directly inside one folder while Fernwatch is open. Checks begin after two stable observations, about 20 seconds apart.")
-                Text("Existing files, subfolders, hidden files and unfinished downloads are excluded. This does not block files from opening.").foregroundStyle(.secondary)
+                Text("Existing files are checked only after a change. Subfolders, hidden files and common partial downloads are skipped. Files can still open before a check finishes.").foregroundStyle(.secondary)
                 if plans.active {
                     if let folder = model.folder {
                         Text(display(folder)).textSelection(.enabled)
