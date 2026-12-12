@@ -5,7 +5,8 @@ el("local-checks").addEventListener("click", () => {
   send("localChecks");
 });
 const scopes = {
-  quick: ["Quick scan", "Recommended for routine checks. Scan Downloads and common startup locations."],
+  quick: ["Quick scan", "Recommended for routine checks. Scan startup locations and all of Downloads."],
+  recent: ["Recent scan", "Check startup locations and only the files added or changed in Downloads in the last 24 hours."],
   full: ["Full scan", "Check accessible files on your Mac’s startup disk. Large disks can take hours. Connected drives are excluded."],
   home: ["Home folder", "Check the files in your home folder, including documents, downloads, and apps."],
   custom: ["Files & folders", "Choose files or folders, or drag them here from Finder."]
@@ -277,15 +278,20 @@ function showPerformance(e) {
   const rate = el("scan-rate");
   rate.hidden = false;
   rate.textContent = speed ? (speed < 0.1 ? "<0.1" : speed.toLocaleString(undefined,{maximumFractionDigits:1})) + " files/sec" : "Inspecting files";
+  if (speed && e.bytes > 0) rate.textContent += " · " + sizeText(Math.round(e.bytes / e.seconds)) + "/sec";
   el("workload").hidden = false;
-  const details = [sizeText(e.bytes) + " checked", "Up to " + e.workers + " at once"];
+  const details = [sizeText(e.bytes) + " checked"];
+  if (e.inFlight && e.inFlightBytes >= 1024 * 1024) {
+    details.push(sizeText(e.inFlightBytes) + " in progress");
+  }
+  details.push("Up to " + e.workers + " at once");
   if (e.reused) details.push(e.reused.toLocaleString() + " reverified");
   el("scan-speed").textContent = details.join(" · ");
   const estimate = el("estimate");
   estimate.textContent = "";
   // Avoid a fake percentage for unknown folder contents. Only compare equivalent
   // standard scopes and retire the estimate if we outgrow the previous scan.
-  if (scanScopeInFlight === "custom" || e.seconds < 10 || e.checked < 30) return;
+  if (["custom", "recent"].includes(scanScopeInFlight) || e.seconds < 10 || e.checked < 30) return;
   const last = reports.find(r => r.scope === scanScopeInFlight && r.state === "finished" && r.checked);
   if (!last) return;
   const done = e.checked + e.skipped;
@@ -602,6 +608,11 @@ function showResult(r) {
   else if (r.detections) summary.push("All recorded detections were quarantined or removed. The counts reflect the original scan.");
   if (r.skipped) summary.push("Review the items ClamAV could not fully inspect.");
   if (!summary.length) summary.push(r.checked ? "ClamAV found no matches in the files it inspected." : "This selection contained no scannable files.");
+  if (r.scope === "recent" && r.since) {
+    summary.push("Recent scan covers startup locations and files added or changed in Downloads since " + stamp(r.since) + ".");
+    if (r.olderDownloads) summary.push(r.olderDownloads.toLocaleString() +
+      (r.olderDownloads === 1 ? " older file was" : " older files were") + " outside this scan. Use Quick scan to include them.");
+  }
   el("result-summary").textContent = summary.join(" ");
   stats(el("result-counts"), r);
   const box = el("details");
@@ -713,7 +724,11 @@ window.receiveScanner = function(event) {
       if (event.report.saved === false) unsavedReports.set(event.report.id,event.report);
       if (scanFromReview) combinedReportID = event.report.id;
       scanFromReview = false;
-      if (viewing) { returnToHistory = false; showResult(event.report); }
+      if (viewing) {
+        returnToHistory = false;
+        showResult(event.report);
+        if (event.canReverify) el("result-summary").append(" Scan again while the app is open to recheck completed files faster if the definitions are unchanged.");
+      }
       else {
         backgroundReports.set(event.report.id,event.report);
         if (backgroundReports.size > 30) backgroundReports.delete(backgroundReports.keys().next().value);

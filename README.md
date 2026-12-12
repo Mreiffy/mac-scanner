@@ -28,7 +28,8 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 ## Run a scan
 
-- **Quick scan** is recommended for routine checks. It checks Downloads and common user and system launch-agent and launch-daemon folders.
+- **Quick scan** is recommended for routine checks. It starts with common user and system launch-agent and launch-daemon folders, then checks the entire Downloads tree. Large archives and disk images can take time.
+- **Recent scan** checks the same startup locations and limits Downloads to files with a creation, modification or metadata change timestamp in the last 24 hours. The report shows the cutoff and how many older files were outside this scan. This is a narrower check. Timestamps can be misleading, especially for moved folders. Use Quick scan to include older files. Scheduled scans continue to use Quick scan.
 - **Full scan** checks accessible regular files across the startup System and Data volumes, including applications and user folders. It skips virtual filesystems, network and external mounts, and the scanner’s own data. macOS controls access to protected folders. A large startup disk can take hours.
 - **Files & folders** lets you open the native picker with **Choose files or folders…**. Hold Command to select multiple files, folders, or both. Review the selected paths, then choose **Scan selection**. You can include an external drive or select your home folder here.
 
@@ -45,11 +46,11 @@ These checks do not block access while a file is downloading. A stalled download
 
 ### Performance and verification
 
-Mac Scanner uses one local ClamAV engine for a disk scan. Up to six files can be inspected at once. The worker checks processor count, RAM, memory pressure, space for temporary files and power mode at the start of inspection and about once a minute. It allows up to two concurrent inspections on battery or in Low Power Mode. At most two files of 128 MiB or more enter inspection at once.
+Mac Scanner uses one local ClamAV engine for a disk scan. It adjusts concurrency at the start of inspection and about every 30 seconds. On a Mac with enough cores, RAM and temporary storage it can inspect up to eight files at once on external power or six on battery. Large downloads share this same limit. Low Power Mode or a battery at 20% or less limits new work to two concurrent inspections. Memory pressure reduces the limit to one. Higher concurrency may use more battery.
 
 Every scan checks official definitions. The app can reuse the loaded engine for 30 seconds if the engine and databases are unchanged. Quitting or memory pressure releases it after the current scan. Scheduled and Terminal scans release it when they finish.
 
-A repeat **Quick scan** in the same window session can reverify an unchanged file against a previous complete, clean result. The app checks its identity and timestamps and reads the full data fork to recompute SHA-256. It checks resource forks separately on every pass. The index holds up to 20,000 entries in memory only. Engine or database changes invalidate the index. Full scans, custom selections, automatic download checks, scheduled scans and AI checks always go through ClamAV.
+**Quick scan** and **Recent scan** can reverify a file against a previous complete, clean result while the window stays open. This also applies to files that finished before you cancelled an inspection. The app checks identity and timestamps and reads the full data fork to recompute SHA-256. It checks resource forks separately on every pass. The index holds up to 20,000 entries in memory only. Engine or database changes invalidate the index. Full scans, custom selections, automatic download checks, scheduled scans and AI checks always go through ClamAV.
 
 Live progress includes elapsed time, file counts and inspection speed. A rough time remaining appears once there is enough progress and a comparable previous standard scan. File mix can change the estimate substantially. Reports show active inspection time, reuse counts and up to three filenames for inspections that took a second or longer. The animation respects Reduce Motion. **Pause scan** lets in-flight inspections finish, then waits for **Resume scan**. Pausing keeps the engine in memory and other disk scans in the queue. You can cancel at any stage.
 
@@ -120,6 +121,7 @@ The command-line entry point uses the same update and detection pipeline.
 
 ```sh
 /usr/bin/python3 scanner.py quick
+/usr/bin/python3 scanner.py recent
 /usr/bin/python3 scanner.py health
 /usr/bin/python3 scanner.py full
 /usr/bin/python3 scanner.py home

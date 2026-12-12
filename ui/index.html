@@ -62,10 +62,11 @@
     <div class="copy">
       <div class="scope" id="scope" role="radiogroup" aria-label="Scan scope" data-selected="quick">
         <label><input type="radio" name="scope" data-scope="quick" checked><span>Quick scan</span></label>
+        <label><input type="radio" name="scope" data-scope="recent"><span>Recent scan</span></label>
         <label><input type="radio" name="scope" data-scope="full"><span>Full scan</span></label>
         <label><input type="radio" name="scope" data-scope="custom"><span>Files &amp; folders</span></label>
       </div>
-      <p id="description">Recommended for routine checks. Scan Downloads and common startup locations.</p>
+      <p id="description">Recommended for routine checks. Scan startup locations and all of Downloads.</p>
       <details id="selection-details" hidden><summary id="selection-count"></summary><ul id="selected-paths"></ul></details>
       <button id="choose" class="text-button" hidden>Change selection…</button>
       <button class="primary" id="start">Start quick scan</button>

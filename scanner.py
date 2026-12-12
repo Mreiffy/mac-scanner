@@ -30,7 +30,8 @@ APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 MIB = 1024 * 1024
 FILE_LIMIT = 1024 * MIB
 EXPANSION_MIB = 1536
-MAX_WORKERS = 6
+MAX_WORKERS = 8
+RECENT_SECONDS = 24 * 60 * 60
 MAX_CLEAN = 20000
 BUNDLED_ENGINE = Path(__file__).resolve().parent / "runtime" / "clamav"
 DATABASES = ("daily", "main", "bytecode")
@@ -414,9 +415,17 @@ def worker_budget():
             limit = min(limit, max(1, ram // (4096 * MIB)), max(1, (disk - 2048) // EXPANSION_MIB))
             if pressure > 1:
                 return 1
-            if ("Battery Power" in read("/usr/bin/pmset", "-g", "batt").splitlines()[0] or
-                    re.search(r"\blowpowermode\s+1\b", read("/usr/bin/pmset", "-g"))):
+            power = read("/usr/bin/pmset", "-g", "batt")
+            # Recent Macs report 'powermode 1' for Low Power Mode. Older
+            # systems use 'lowpowermode 1'. A charged battery alone isn't a
+            # reason to serialize a foreground scan on a many-core Mac.
+            battery = "Battery Power" in power.splitlines()[0]
+            charge = re.search(r"(\d+)%", power)
+            if (re.search(r"\b(?:low)?powermode\s+1\b", read("/usr/bin/pmset", "-g")) or
+                    (battery and charge and int(charge[1]) <= 20)):
                 limit = min(limit, 2)
+            elif battery:
+                limit = min(limit, 6)
         except (OSError, ValueError, IndexError, subprocess.SubprocessError):
             limit = min(limit, 2)
     return limit
@@ -534,6 +543,11 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     selected = set(roots)
     visited = set()
     full = report["scope"] == "full"
+    recent = report["scope"] == "recent"
+    if recent:
+        cutoff = time.time() - RECENT_SECONDS
+        report["since"] = datetime.datetime.fromtimestamp(cutoff, datetime.timezone.utc).isoformat()
+        report["olderDownloads"] = 0
     startup_devices = set()
     seen_directories = set()
     mount_points = set()
@@ -554,11 +568,10 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     # descriptor per worker is handed off, even for directories with millions of files.
     workers = worker_budget()
     pool = futures.ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="file-check")
-    large = threading.BoundedSemaphore(2)
     pending = {}
     previous = frozenset(clean) if clean is not None else None
     started = time.monotonic()
-    next_budget = started + 60
+    next_budget = started + 30
     last_progress = None
     paused_time = 0.0
     timing = report["timing"] = {"workers":workers, "reused":0, "bytes":0, "slowest":[]}
@@ -610,6 +623,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         emit({"event":"progress", "path":str(path), "checked":report["checked"],
               "detections":report["detections"], "skipped":report["skipped"],
               "workers":workers, "inFlight":len(pending), "reused":timing["reused"],
+              "inFlightBytes":sum(size for _, size, _ in pending.values()),
               "bytes":timing["bytes"], "seconds":round(clock - started - paused_time, 3)})
 
     def settle():
@@ -626,7 +640,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             if clock >= next_budget:
                 workers = worker_budget()
                 timing["workers"] = max(timing["workers"], workers)
-                next_budget = clock + 60
+                next_budget = clock + 30
             # Show the longest outstanding file when a complex item takes time.
             if pending:
                 oldest, _, submitted = next(iter(pending.values()))
@@ -639,10 +653,12 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
 
     def work(path, meta, parent):
         try:
-            with large if meta.st_size >= 128 * MIB else contextlib.nullcontext():
-                start = time.monotonic()
-                result = inspect_candidate(endpoint, path, meta, parent, previous)
-                return result, time.monotonic() - start
+            # Each worker already reserves the full expansion allowance in
+            # worker_budget. A second semaphore here left threads idle behind
+            # large downloads while smaller items waited for a slot.
+            start = time.monotonic()
+            result = inspect_candidate(endpoint, path, meta, parent, previous)
+            return result, time.monotonic() - start
         finally:
             if parent is not None:
                 os.close(parent)
@@ -678,7 +694,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             raise
         pending[task] = (path, meta.st_size, time.monotonic())
 
-    def walk(path, meta, parent_fd=None):
+    def walk(path, meta, parent_fd=None, recent_downloads=False):
         name = path if parent_fd is None else path.name
         if getattr(meta, "st_flags", 0) & SF_DATALESS:
             issue(path, "Cloud folder is not downloaded", "cloud")
@@ -723,7 +739,11 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 if full and entry.st_dev not in startup_devices:
                     continue
                 if stat.S_ISDIR(entry.st_mode):
-                    walk(item, entry, fd)
+                    walk(item, entry, fd, recent_downloads)
+                elif (recent_downloads and stat.S_ISREG(entry.st_mode)
+                      and max(entry.st_mtime, entry.st_ctime, getattr(entry, "st_birthtime", 0)) < cutoff):
+                    report["olderDownloads"] += 1
+                    progress(item)
                 else:
                     inspect(item, entry, fd)
         except RecursionError:
@@ -754,7 +774,13 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             os.close(fd)
 
     def manual():
-        for root in sorted(selected, key=lambda path: (len(path.parts), str(path))):
+        # Inspect startup locations before a potentially very large Downloads
+        # tree. For custom selections, parents must still precede descendants.
+        def order(path):
+            downloads = report["scope"] in ("quick", "recent") and path.name == "Downloads"
+            return downloads, len(path.parts), str(path)
+
+        for root in sorted(selected, key=order):
             check_cancel()
             if root in visited:
                 continue
@@ -769,7 +795,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 issue(root, exc.strerror, access_category(exc))
                 continue
             if stat.S_ISDIR(info.st_mode):
-                walk(root, info)
+                walk(root, info, recent_downloads=recent and root.name == "Downloads")
             else:
                 inspect(root, info)
 
@@ -828,6 +854,8 @@ def check_for_scan(report, database, temp, state):
 def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
              checkpoint=None, automatic=False):
     report = new_report(scope, roots)
+    clean = None
+    can_reverify = False
     if automatic:
         report["automatic"] = True
     try:
@@ -859,13 +887,16 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                     if window_engine is not None:
                         engine_dir = Path(endpoint).parent
                         excluded.update((engine_dir, engine_dir.resolve()))
-                    clean = None
-                    if scope == "quick" and window_engine is not None and window_engine.key is not None:
+                    if scope in ("quick", "recent") and window_engine is not None and window_engine.key is not None:
                         clean = window_engine.clean
                     scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint)
                     report["state"] = "finished"
     except KeyboardInterrupt:
         report.update(state="cancelled", message="Scan cancelled.")
+        # Only the coordinator records complete, stable, clean results. Active
+        # workers cannot add a result after the scan stops. Always discard the
+        # running engine, but let the next check reverify those completed files.
+        can_reverify = bool(clean)
     except (RuntimeError, OSError, RecursionError) as exc:
         report.update(state="failed", message=str(exc))
     finally:
@@ -874,19 +905,24 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                 window_engine.deadline = time.monotonic() + window_engine.idle_seconds
             else:
                 window_engine.close()
-                window_engine.clean.clear()
+                if not can_reverify:
+                    window_engine.clean.clear()
     report["finished"] = now()
     try:
         if not preflight: save(report, state_dir / "history")
     except OSError as exc:
         report["saved"] = False
         report["notice"] = "Scan history could not be saved. File actions require a new scan. " + str(exc)
-    emit({"event": "result", "report": report})
+    result = {"event": "result", "report": report}
+    if can_reverify:
+        # This is session state, never a promise in a saved report.
+        result["canReverify"] = True
+    emit(result)
     return report
 
 
 def scan_roots(scope, paths, home, startup=Path("/")):
-    if scope == "quick":
+    if scope in ("quick", "recent"):
         candidates = [home / "Downloads", home / "Library/LaunchAgents", startup / "Library/LaunchAgents",
                       startup / "Library/LaunchDaemons"]
         # Startup directories can legitimately be absent on a new Mac.
@@ -972,7 +1008,7 @@ def window_session(stream, emit):
             if "paused" in request:
                 continue  # Late control for a scan that has already finished.
             scope, paths = request["scope"], request["paths"]
-            if scope not in ("quick", "full", "home", "custom") or not isinstance(paths, list):
+            if scope not in ("quick", "recent", "full", "home", "custom") or not isinstance(paths, list):
                 raise ValueError("Invalid scan request")
             if (scope == "custom") != bool(paths) or any(not isinstance(p, str) or not os.path.isabs(p) for p in paths):
                 raise ValueError("Invalid file selection")
@@ -980,14 +1016,14 @@ def window_session(stream, emit):
             automatic = request.get("automatic") is True
             if automatic and (scope != "custom" or any(p.parent != Path.home()/"Downloads" for p in roots)):
                 raise ValueError("Invalid automatic download request")
-            # A received cancel is terminal for this session, even if it races
-            # with result delivery. The window starts a fresh worker next time.
+            # Only an acknowledged cancellation with completed clean checks
+            # can retain this session. A late interrupt still ends the worker.
             def checkpoint(settle, check_cancel):
                 return commands.checkpoint(request["id"], emit, settle, check_cancel)
 
             result = run_scan(scope, roots, emit, window_engine=engine, wait=True, automatic=automatic,
                               checkpoint=checkpoint if request.get("id") else None)
-            if result["state"] == "cancelled":
+            if result["state"] == "cancelled" and not engine.clean:
                 return 2
             if engine.endpoint is None:
                 emit({"event": "idle"})
@@ -1003,7 +1039,7 @@ def main():
     if sys.argv[1:] == ["--window-session"]:
         return window_session(sys.stdin.buffer, lambda event: print(json.dumps(event, ensure_ascii=True), flush=True))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scope", choices=("quick", "full", "home", "custom", "health"))
+    parser.add_argument("scope", choices=("quick", "recent", "full", "home", "custom", "health"))
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--json", action="store_true", help="emit newline-delimited JSON events")
     args = parser.parse_args()

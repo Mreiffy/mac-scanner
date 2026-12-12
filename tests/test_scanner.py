@@ -7,6 +7,7 @@ from pathlib import Path
 import socket
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -232,6 +233,46 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(r["coverage"], {"cloud": 2, "folder_access": 1})
         self.assertCountEqual([Path(i["path"]).name for i in r["issues"]], ["cloud", "placeholder", "denied"])
 
+    def test_recent_limits_only_downloads_and_quick_still_scans_every_age(self):
+        downloads = self.root / "Downloads"
+        startup = self.root / "Library/LaunchAgents"
+        (downloads / "nested").mkdir(parents=True)
+        startup.mkdir(parents=True)
+        for item in (startup/"agent", downloads/"older", downloads/"nested"/"fresh", downloads/"touched"):
+            item.write_text(item.name)
+        (downloads/"link").symlink_to(downloads/"older")
+        # Move the clock forward. Even the old startup file must be checked.
+        now = time.time() + scanner.RECENT_SECONDS + 100
+        os.utime(downloads/"nested"/"fresh", (now, now))
+        real_stat = os.stat
+        def metadata(path, *args, **kwargs):
+            st = real_stat(path, *args, **kwargs)
+            if path == "touched" and kwargs.get("dir_fd") is not None:
+                # Metadata change with a preserved, older modification date.
+                return SimpleNamespace(st_mode=st.st_mode, st_dev=st.st_dev, st_ino=st.st_ino,
+                                       st_size=st.st_size, st_ctime=now, st_mtime=st.st_mtime)
+            return st
+        for scope in ("recent", "quick"):
+            roots = scanner.scan_roots(scope, [], self.root, self.root/"system")
+            r = scanner.new_report(scope, roots)
+            seen = []
+            def inspect(_, fd):
+                seen.append(os.read(fd, 100).decode())
+                return "clear", ""
+            with patch.object(scanner.time, "time", return_value=now), \
+                 patch.object(os, "stat", side_effect=metadata), \
+                 patch.object(scanner, "worker_budget", return_value=1), \
+                 patch.object(scanner, "inspect_file", side_effect=inspect):
+                scanner.scan_paths("fixture", roots, r, lambda _:None, set())
+            self.assertEqual(seen[0], "agent")
+            self.assertCountEqual(seen, ["agent", "fresh", "touched"] + (["older"] if scope == "quick" else []))
+            self.assertEqual((r["checked"], r["skipped"], r["links"]), (len(seen), 0, 1))
+            if scope == "recent":
+                self.assertEqual(r["olderDownloads"], 1)
+                self.assertIn("since", r)
+            else:
+                self.assertNotIn("olderDownloads", r)
+
     def test_full_scan_visits_a_directory_identity_once(self):
         (self.files/"item").touch()
         alias = self.root/"alternate"
@@ -315,6 +356,39 @@ class ScannerTests(unittest.TestCase):
             self.assertEqual(run()["state"],"failed")
             self.assertEqual(engine.clean,{})
 
+    def test_cancelled_quick_scan_reverifies_completed_files_only(self):
+        paths = [self.files / str(n) for n in range(4)]
+        for item in paths:
+            item.write_text("test data")
+        engine = scanner.WindowEngine()
+        self.addCleanup(engine.close)
+        events = []
+        def checkpoint(*_):
+            if events[-1]["checked"] == 2:
+                raise KeyboardInterrupt
+            return 0
+        with patch.object(scanner, "worker_budget", return_value=1), \
+             patch.object(scanner.time, "monotonic", side_effect=range(2000)), \
+             patch.object(scanner, "update_definitions", return_value={}) as update, \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "engine_key", return_value=("verified",)), \
+             patch.object(scanner, "inspect_file", return_value=("clear", "")) as inspect:
+            partial = scanner.run_scan("quick", paths, events.append, self.data, engine, checkpoint=checkpoint)
+            self.assertEqual((partial["state"], partial["checked"]), ("cancelled", 2))
+            self.assertTrue(events[-1]["canReverify"])
+            self.assertIsNone(engine.endpoint)
+            self.assertEqual(len(engine.clean), 2)
+            paths[0].write_text("different")
+            def verdict(_, fd):
+                if os.read(fd, 10) == b"different":
+                    return "detected", "Test"
+                return "clear", ""
+            inspect.side_effect = verdict
+            result = scanner.run_scan("quick", paths, events.append, self.data, engine)
+            self.assertEqual((result["state"], result["checked"], result["detections"]), ("finished", 4, 1))
+            self.assertEqual((result["timing"]["reused"], inspect.call_count, update.call_count), (1, 5, 2))
+            self.assertEqual(result["findings"][0]["path"], str(paths[0]))
+
     def test_metadata_alone_is_never_a_cache_hit(self):
         sample = self.files/"content"
         sample.write_text("first")
@@ -343,15 +417,34 @@ class ScannerTests(unittest.TestCase):
         with patch.object(scanner.sys,"platform","darwin"), patch.object(os,"cpu_count",return_value=16), \
              patch.object(scanner.shutil,"disk_usage",return_value=SimpleNamespace(free=20*1024**3)) as usage, \
              patch.object(scanner.subprocess,"check_output") as query:
-            for ram, source, mode, workers in [(48,"AC Power",0,6),(48,"Battery Power",0,2),
-                                                (48,"AC Power",1,2),(8,"AC Power",0,2)]:
-                query.side_effect=[str(ram*1024**3)+"\n1",source,"lowpowermode "+str(mode)]
+            for ram, source, mode, workers in [(48,"AC Power","lowpowermode 0",8),
+                                               (48,"Battery Power\n84%; discharging","powermode 0",6),
+                                               (48,"Battery Power\n20%; discharging","powermode 0",2),
+                                               (48,"AC Power","lowpowermode 1",2),
+                                               (48,"Battery Power","powermode 1",2),
+                                               (8,"AC Power","lowpowermode 0",2)]:
+                query.side_effect=[str(ram*1024**3)+"\n1",source,mode]
                 self.assertEqual(scanner.worker_budget(),workers)
             query.side_effect=[str(48*1024**3)+"\n2"]
             self.assertEqual(scanner.worker_budget(),1)
             usage.return_value = SimpleNamespace(free=3*1024**3)
             query.side_effect=[str(48*1024**3)+"\n1","AC Power","lowpowermode 0"]
             self.assertEqual(scanner.worker_budget(),1)
+
+    def test_large_files_share_the_bounded_worker_budget(self):
+        for index in range(3):
+            with (self.files / str(index)).open("wb") as stream:
+                stream.truncate(128 * scanner.MIB)
+        barrier = threading.Barrier(3, timeout=5)
+        def inspect(*_):
+            barrier.wait()
+            return "clear", ""
+        report = scanner.new_report("custom", [self.files])
+        with patch.object(scanner, "worker_budget", return_value=3), \
+             patch.object(scanner, "inspect_file", side_effect=inspect):
+            scanner.scan_paths("fixture", [self.files], report, lambda _:None, set())
+        self.assertEqual(report["checked"], 3)
+        self.assertEqual(report["timing"]["bytes"], 384 * scanner.MIB)
 
     def test_expanded_file_limit_and_partial_coverage(self):
         for n in (401 * scanner.MIB, scanner.FILE_LIMIT+1):

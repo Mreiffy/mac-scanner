@@ -76,11 +76,12 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .art-field { display: grid; place-items: center; position: relative; overflow: hidden; background: repeating-radial-gradient(ellipse at 58% 54%, transparent 0 22px, #718d611a 23px 24px, transparent 25px 40px); }
 .folder { display: block; position: relative; width: 82%; height: clamp(125px, 16.5vw, 212px); object-fit: contain; }
 .copy { padding: clamp(19px, 2.6vw, 34px); }
-.scope { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); position: relative; isolation: isolate; background: #f2f4ef; border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
-.scope::before { content: ""; position: absolute; z-index: -1; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 3); background: #fff; border-radius: 6px; box-shadow: 0 1px 4px #233a2c24, inset 0 0 0 1px #c4d1bd; }
-.scope[data-selected="full"]::before { transform: translateX(100%); }
-.scope[data-selected="custom"]::before { transform: translateX(200%); }
-.scope label { position: relative; min-width: 0; text-align: center; }
+.scope { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; isolation: isolate; background: #f2f4ef; border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+.scope::before { content: ""; position: absolute; z-index: -1; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 4); background: #fff; border-radius: 6px; box-shadow: 0 1px 4px #233a2c24, inset 0 0 0 1px #c4d1bd; }
+.scope[data-selected="recent"]::before { transform: translateX(100%); }
+.scope[data-selected="full"]::before { transform: translateX(200%); }
+.scope[data-selected="custom"]::before { transform: translateX(300%); }
+.scope label { display: grid; align-items: center; position: relative; min-width: 0; text-align: center; }
 .scope input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
 .scope span { display: block; border-radius: 6px; padding: 8px 2px; font-size: 14px; font-weight: 550; }
 .scope input:checked + span { color: var(--green); font-weight: 700; }
@@ -256,6 +257,12 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   .summary-grid { gap: 8px; }
   .summary-card, #definition-health summary { padding: 12px; }
   #definition-health { padding: 0; }
+}
+@media (max-width: 530px), (min-width: 741px) and (max-width: 800px) {
+  .scope { grid-template-columns: 1fr 1fr; }
+  .scope::before { width: calc((100% - 6px) / 2); height: calc((100% - 6px) / 2); }
+  .scope[data-selected="full"]::before { transform: translateY(100%); }
+  .scope[data-selected="custom"]::before { transform: translate(100%,100%); }
 }
 @media (max-width: 480px) {
   .summary-grid { grid-template-columns: 1fr; }

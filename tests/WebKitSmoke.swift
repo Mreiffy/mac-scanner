@@ -112,6 +112,9 @@ func verifyScannerWindow() {
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
+            document.querySelector('[data-scope="recent"]').click();
+            if (!document.querySelector('#description').textContent.includes('24 hours') ||
+                document.querySelector('#start').textContent !== 'Start recent scan') return false;
             window.requestedPicker = true;
             document.querySelector('[data-scope="custom"]').click();
             document.querySelector('#start').click();
@@ -267,6 +270,8 @@ func verifyScannerWindow() {
                 document.querySelector('#show-care').disabled ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
                 !document.querySelector('#workload').textContent.includes('4 MiB checked') ||
+                !document.querySelector('#workload').textContent.includes('16 MiB in progress') ||
+                !document.querySelector('#scan-rate').textContent.includes('2 MiB/sec') ||
                 !document.querySelector('#scan-rate').textContent.includes('files/sec') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
             window.cancelledScan = true;

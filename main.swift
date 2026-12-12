@@ -338,7 +338,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "retryReport":
             guard let id = body["id"] as? String, let saved = report(id),
                   let scope = saved["scope"] as? String,
-                  ["quick","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
+                  ["quick","recent","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
                 error("The scan could not restart. Select the items again."); return
             }
@@ -361,7 +361,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
             }
         case "start":
-            guard let scope = body["scope"] as? String, ["quick", "full", "home", "custom"].contains(scope) else {
+            guard let scope = body["scope"] as? String, ["quick", "recent", "full", "home", "custom"].contains(scope) else {
                 error("Choose a scan mode and try again.")
                 return
             }
@@ -439,7 +439,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     DispatchQueue.main.async {
                         if event["event"] as? String == "idle" {
                             // clamd has released its database. Retain the small in-memory
-                            // Quick Scan index until quit, cancellation or memory pressure.
+                            // Quick Scan index until quit or memory pressure.
                             return
                         }
                         guard self.worker === task else { return }
@@ -447,7 +447,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                         if event["event"] as? String == "result" {
                             self.worker = nil
                             let cancelled = (event["report"] as? [String:Any])?["state"] as? String == "cancelled"
-                            if cancelled || self.cancelRequested || self.retireAfterScan || self.awaitingQuit { self.closeSession() }
+                            let keptChecks = cancelled && event["canReverify"] as? Bool == true
+                            if ((cancelled || self.cancelRequested) && !keptChecks) || self.retireAfterScan || self.awaitingQuit {
+                                self.closeSession()
+                            }
                             self.sendHistory()
                             self.sendDefinitionHealth()
                             self.advanceQueue()
