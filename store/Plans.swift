@@ -1,0 +1,96 @@
+import Foundation
+import StoreKit
+
+@MainActor
+final class Plans: ObservableObject {
+    static let names = [
+        "io.github.mreiffy.fernwatch.pro.monthly":"Monthly",
+        "io.github.mreiffy.fernwatch.pro.annual":"Annual",
+        "io.github.mreiffy.fernwatch.family.annual":"Family annual"
+    ]
+    @Published private(set) var products = [Product]()
+    @Published private(set) var active = false
+    @Published private(set) var pending = false
+    @Published private(set) var message = ""
+    private var listener: Task<Void,Never>?
+    private var revision = 0
+
+    init() {
+        listener = Task { [weak self] in
+            for await status in Transaction.updates {
+                guard let self = self else { break }
+                await self.apply(status)
+            }
+        }
+        Task { await refresh() }
+    }
+
+    deinit { listener?.cancel() }
+
+    static func permits(id: String, expires: Date?, revoked: Date?, upgraded: Bool, now: Date) -> Bool {
+        guard names[id] != nil, let expires = expires else { return false }
+        return expires > now && revoked == nil && !upgraded
+    }
+
+    func refresh() async {
+        revision += 1
+        let thisCheck = revision
+        var valid = false
+        for await entry in Transaction.currentEntitlements {
+            if case .verified(let transaction) = entry, transaction.productType == .autoRenewable,
+               Self.permits(id:transaction.productID, expires:transaction.expirationDate,
+                            revoked:transaction.revocationDate, upgraded:transaction.isUpgraded, now:Date()) {
+                valid = true
+            }
+        }
+        if thisCheck == revision { active = valid }
+    }
+
+    func load() async {
+        guard !pending else { return }
+        pending = true
+        defer { pending = false }
+        do {
+            let items = try await Product.products(for:Self.names.keys)
+            products = items.filter { $0.subscription != nil && Self.names[$0.id] != nil }
+                .sorted { $0.price < $1.price }
+            message = products.isEmpty ? "Plans are unavailable in this storefront. Manual checks remain available." : ""
+        } catch { message = "Couldn’t load plans from the App Store. Try again later." }
+    }
+
+    private func apply(_ value: VerificationResult<Transaction>) async {
+        guard case .verified(let transaction) = value, Self.names[transaction.productID] != nil else {
+            message = "Apple couldn’t verify this transaction."
+            return
+        }
+        await refresh()
+        await transaction.finish()
+        message = active ? "Folder monitoring is available. Choose a folder to start." : "No active plan was found."
+    }
+
+    func buy(_ product: Product) async {
+        guard !pending, !active, products.contains(where: { $0.id == product.id }) else { return }
+        pending = true
+        message = ""
+        defer { pending = false }
+        do {
+            switch try await product.purchase() {
+            case .success(let status): await apply(status)
+            case .pending: message = "Awaiting purchase approval from Apple."
+            case .userCancelled: break
+            @unknown default: message = "Check your subscription status in the App Store."
+            }
+        } catch { message = "Couldn’t complete the purchase. Check your App Store account." }
+    }
+
+    func restore() async {
+        guard !pending else { return }
+        pending = true
+        defer { pending = false }
+        do {
+            try await AppStore.sync()
+            await refresh()
+            message = active ? "Purchases restored." : "No active subscription was found."
+        } catch { message = "Couldn’t restore purchases. Try again later." }
+    }
+}

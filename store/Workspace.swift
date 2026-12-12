@@ -1,0 +1,187 @@
+import SwiftUI
+import Darwin
+
+final class Lifetime: NSObject, NSApplicationDelegate {
+    static var cancel: (() -> Void)?
+    static var quitting = false
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let cancel = Self.cancel else { return .terminateNow }
+        Self.quitting = true
+        cancel()
+        return .terminateLater
+    }
+}
+
+final class Monitor {
+    private let queue = DispatchQueue(label:"Fernwatch.folder",qos:.utility)
+    private var snapshot = DownloadSnapshot()
+    private var timer: DispatchSourceTimer?
+    private var generation = 0
+
+    func stop() {
+        generation += 1
+        timer?.cancel()
+        timer = nil
+    }
+
+    func start(folder: URL, changed: @escaping ([URL]?) -> Void) {
+        stop()
+        let current = generation
+        let timer = DispatchSource.makeTimerSource(queue:queue)
+        queue.async { self.snapshot = DownloadSnapshot() }
+        timer.schedule(deadline:.now(),repeating:20,leeway:.seconds(2))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            let paths = try? self.snapshot.changes(in:folder).map { URL(fileURLWithPath:$0) }
+            DispatchQueue.main.async {
+                if self.generation == current { changed(paths) }
+            }
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    deinit { timer?.cancel() }
+}
+
+@MainActor
+final class Workspace: ObservableObject {
+    enum Page: String, CaseIterable {
+        case scan = "Scanner", reports = "Recent scans", vault = "Quarantine", pro = "Folder watch"
+        var icon: String {
+            switch self {
+            case .scan: return "viewfinder"
+            case .reports: return "clock.arrow.circlepath"
+            case .vault: return "lock.shield"
+            case .pro: return "folder.badge.gearshape"
+            }
+        }
+    }
+    struct Record: Identifiable {
+        let id = UUID()
+        let date = Date()
+        let report: Report
+        let automatic: Bool
+    }
+    @Published var page = Page.scan
+    @Published var showingChecks = false
+    @Published var running: Report?
+    @Published var results = [Record]()
+    @Published var selected: Record?
+    @Published var issue: String?
+    @Published var held = [HeldFile]()
+    @Published var pendingHold: ScanNote?
+    @Published var pendingRestore: HeldFile?
+    @Published var folder: URL?
+    @Published var waiting = 0
+    @Published var cancelling = false
+    private var changed = Set<URL>()
+    private let monitor = Monitor()
+    let state: URL
+    var vault: Quarantine { Quarantine(state:state) }
+
+    init() {
+        state = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("Fernwatch",isDirectory:true)
+        refreshVault()
+    }
+
+    private func refreshVault() {
+        do { held = try vault.list() } catch { issue = error.localizedDescription }
+    }
+
+    func hold(_ item: ScanNote) {
+        do { try vault.hold(item); page = .vault }
+        catch { issue = error.localizedDescription }
+        refreshVault()
+    }
+
+    func restore(_ item: HeldFile) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.resolvesAliases = false
+        panel.directoryURL = item.original.deletingLastPathComponent()
+        panel.message = "Allow access to the original folder. Restoring leaves the file closed."
+        panel.prompt = "Restore here"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try vault.restore(item,into:url) }
+        catch { issue = error.localizedDescription }
+        refreshVault()
+    }
+
+    func choose(watch: Bool = false) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = !watch
+        panel.resolvesAliases = false
+        panel.allowsMultipleSelection = !watch
+        panel.prompt = watch ? "Watch folder" : "Scan selection"
+        panel.message = watch ? "Choose one folder. Monitoring stops on quit." :
+            "Scan selected items locally. Select a containing folder to allow quarantine after confirmation."
+        guard panel.runModal() == .OK, let first = panel.urls.first else { return }
+        if watch {
+            stopWatching()
+            folder = first
+            monitor.start(folder:first) { [weak self] items in
+                guard let self = self else { return }
+                guard let items = items else {
+                    self.stopWatching()
+                    self.issue = "Lost folder access. Choose the folder again to resume."
+                    return
+                }
+                if items.isEmpty { return }
+                self.changed.formUnion(items)
+                self.waiting = self.changed.count
+                self.drain()
+            }
+        } else {
+            start(panel.urls)
+        }
+    }
+
+    func stopWatching() {
+        monitor.stop()
+        folder = nil
+        changed.removeAll()
+        waiting = 0
+    }
+
+    private func drain() {
+        guard running == nil, !changed.isEmpty, folder != nil, !Lifetime.quitting else { return }
+        let items = Array(changed)
+        changed.removeAll()
+        waiting = 0
+        start(items,automatic:true)
+    }
+
+    func start(_ urls: [URL], automatic: Bool = false) {
+        guard running == nil, !urls.isEmpty, !Lifetime.quitting else { return }
+        do {
+            let job = try Inspection(state:state) { [weak self] update in
+                DispatchQueue.main.async { self?.running = update }
+            }
+            running = Report()
+            if !automatic { page = .scan; selected = nil }
+            Lifetime.cancel = { job.cancel() }
+            DispatchQueue.global(qos:.userInitiated).async {
+                let report = job.run(urls,filesOnly:automatic)
+                DispatchQueue.main.async {
+                    Lifetime.cancel = nil
+                    self.running = nil
+                    self.cancelling = false
+                    if Lifetime.quitting {
+                        NSApp.reply(toApplicationShouldTerminate:true)
+                        return
+                    }
+                    let record = Record(report:report,automatic:automatic)
+                    self.results.insert(record,at:0)
+                    self.results = Array(self.results.prefix(30))
+                    if !automatic || self.selected == nil { self.selected = record }
+                    self.drain()
+                }
+            }
+        } catch { issue = error.localizedDescription }
+    }
+}

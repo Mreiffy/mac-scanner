@@ -1,0 +1,281 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		000000000000000000000064 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "LocalReview.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000C8 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000064;
+		};
+		000000000000000000000065 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "DownloadSnapshot.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000C9 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000065;
+		};
+		000000000000000000000066 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "store/Engine.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CA = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000066;
+		};
+		000000000000000000000067 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "store/Fernwatch.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CB = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000067;
+		};
+		000000000000000000000068 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "store/Inspection.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CC = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000068;
+		};
+		000000000000000000000069 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "store/Plans.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CD = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000069;
+		};
+		00000000000000000000006A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "store/Quarantine.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CE = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000006A;
+		};
+		00000000000000000000006B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "store/Workspace.swift";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CF = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000006B;
+		};
+		00000000000000000000006C = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "store/ClamSocket.c";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000D0 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000006C;
+		};
+		00000000000000000000006D = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = "store/ClamSocket.h";
+			sourceTree = "<group>";
+		};
+		00000000000000000000006E = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "store/Info.plist";
+			sourceTree = "<group>";
+		};
+		00000000000000000000006F = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = "store/Fernwatch.entitlements";
+			sourceTree = "<group>";
+		};
+		000000000000000000000070 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = "store/Helper.entitlements";
+			sourceTree = "<group>";
+		};
+		000000000000000000000071 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xml;
+			path = "store/PrivacyInfo.xcprivacy";
+			sourceTree = "<group>";
+		};
+		000000000000000000000072 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.script.sh;
+			path = "store/embed-engine.sh";
+			sourceTree = "<group>";
+		};
+		000000000000000000000073 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			path = "store/Fernwatch.storekit";
+			sourceTree = "<group>";
+		};
+		000000000000000000000074 = {
+			isa = PBXFileReference;
+			lastKnownFileType = net.daringfireball.markdown;
+			path = "docs/privacy.md";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000A = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			path = Fernwatch.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		00000000000000000000000B = {
+			isa = PBXGroup;
+			children = (00000000000000000000000A, );
+			name = Products;
+			sourceTree = "<group>";
+		};
+		00000000000000000000000C = {
+			isa = PBXGroup;
+			children = (000000000000000000000064, 000000000000000000000065, 000000000000000000000066, 000000000000000000000067, 000000000000000000000068, 000000000000000000000069, 00000000000000000000006A, 00000000000000000000006B, 00000000000000000000006C, 00000000000000000000006D, 00000000000000000000006E, 00000000000000000000006F, 000000000000000000000070, 000000000000000000000071, 000000000000000000000072, 000000000000000000000073, 000000000000000000000074, 00000000000000000000000B, );
+			sourceTree = "<group>";
+		};
+		00000000000000000000000D = {
+			isa = PBXSourcesBuildPhase;
+			files = (0000000000000000000000C8, 0000000000000000000000C9, 0000000000000000000000CA, 0000000000000000000000CB, 0000000000000000000000CC, 0000000000000000000000CD, 0000000000000000000000CE, 0000000000000000000000CF, 0000000000000000000000D0, );
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000000E = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			alwaysOutOfDate = 1;
+			name = "Embed signed scan helpers and local resources";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -eu\n\"$SRCROOT/store/embed-engine.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\" \"${EXPANDED_CODE_SIGN_IDENTITY:--}\"\n";
+		};
+		00000000000000000000000F = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000014;
+			buildPhases = (00000000000000000000000D, 00000000000000000000000E, );
+			buildRules = ();
+			dependencies = ();
+			name = Fernwatch;
+			productName = Fernwatch;
+			productReference = 00000000000000000000000A;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000010 = {
+			isa = PBXProject;
+			buildConfigurationList = 000000000000000000000015;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base, );
+			mainGroup = 00000000000000000000000C;
+			productRefGroup = 00000000000000000000000B;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (00000000000000000000000F, );
+		};
+		000000000000000000000014 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000028, 000000000000000000000029, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000028 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = "Automatic";
+				CODE_SIGN_ENTITLEMENTS = "store/Fernwatch.entitlements";
+				ENABLE_APP_SANDBOX = "YES";
+				ENABLE_HARDENED_RUNTIME = "YES";
+				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = "YES";
+				ENABLE_USER_SELECTED_FILES = "readwrite";
+				INFOPLIST_FILE = "store/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.mreiffy.fernwatch";
+				PRODUCT_NAME = "Fernwatch";
+				SWIFT_OBJC_BRIDGING_HEADER = "store/ClamSocket.h";
+				GENERATE_INFOPLIST_FILE = "NO";
+				COMBINE_HIDPI_IMAGES = "YES";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+			};
+			name = Debug;
+		};
+		000000000000000000000029 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = "Automatic";
+				CODE_SIGN_ENTITLEMENTS = "store/Fernwatch.entitlements";
+				ENABLE_APP_SANDBOX = "YES";
+				ENABLE_HARDENED_RUNTIME = "YES";
+				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = "YES";
+				ENABLE_USER_SELECTED_FILES = "readwrite";
+				INFOPLIST_FILE = "store/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.mreiffy.fernwatch";
+				PRODUCT_NAME = "Fernwatch";
+				SWIFT_OBJC_BRIDGING_HEADER = "store/ClamSocket.h";
+				GENERATE_INFOPLIST_FILE = "NO";
+				COMBINE_HIDPI_IMAGES = "YES";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+			};
+			name = Release;
+		};
+		000000000000000000000015 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (00000000000000000000002A, 00000000000000000000002B, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000002A = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = "14.8";
+				SDKROOT = "macosx";
+				SWIFT_VERSION = "5.0";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+			};
+			name = Debug;
+		};
+		00000000000000000000002B = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = "14.8";
+				SDKROOT = "macosx";
+				SWIFT_VERSION = "5.0";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Release;
+		};
+	};
+	rootObject = 000000000000000000000010;
+}

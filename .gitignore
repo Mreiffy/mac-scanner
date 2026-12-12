@@ -2,3 +2,6 @@
 __pycache__/
 .DS_Store
 /design-qa.md
+
+xcuserdata/
+*.xcuserstate

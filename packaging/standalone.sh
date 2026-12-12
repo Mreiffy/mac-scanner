@@ -33,7 +33,8 @@ download() {
         mv "$work/download" "$cache/$name"
     fi
 }
-download clamav.pkg 'https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.macos.universal.pkg' b69eecbfc4eba394d7ee44b07abe9d0215801c14819465876b6e5c739205fb51
+source packaging/clamav-package.sh
+clamav_package "$cache" "$work"
 download "python-$arch.tar.gz" "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-$pyarch-apple-darwin-install_only_stripped.tar.gz" "$pyhash"
 SCANNER_BUILD_DIR="$work" ./build-mac.sh
 app="$work/Mac Scanner.app"
@@ -41,11 +42,10 @@ runtime="$app/Contents/Resources/runtime"
 mkdir -p "$runtime/clamav/bin"
 # The vendor engine declares macOS 14.8 as its minimum OS. Source builds retain their existing target.
 /usr/libexec/PlistBuddy -c 'Set :LSMinimumSystemVersion 14.8' "$app/Contents/Info.plist"
-/usr/sbin/pkgutil --expand-full "$cache/clamav.pkg" "$work/pkg"
-program="$work/pkg/clamav-1.5.5.macos.universal-programs.pkg/Payload/usr/local/clamav"
-libs="$work/pkg/clamav-1.5.5.macos.universal-libraries.pkg/Payload/usr/local/clamav"
 cp "$program/bin/freshclam" "$program/sbin/clamd" "$runtime/clamav/bin/"
-cp -R "$program/etc/certs" "$libs/lib" "$runtime/clamav/"
+cp -R "$program/etc/certs" "$runtime/clamav/"
+mkdir "$runtime/clamav/lib"
+cp -RP "$libs"/lib/*.dylib "$runtime/clamav/lib/"
 cp "$work/pkg/Resources/License.txt" "$runtime/clamav/LICENSE.txt"
 cp packaging/Runtime-sources.txt "$runtime/"
 tar -xzf "$cache/python-$arch.tar.gz" -C "$runtime" python/bin/python3.13 python/lib/libpython3.13.dylib python/lib/python3.13

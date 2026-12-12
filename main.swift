@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import SwiftUI
 
 final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
@@ -48,6 +49,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let menu = NSMenu()
         let updates = menu.addItem(withTitle: "Check for Mac Scanner Updates…", action: #selector(checkAppUpdate(_:)), keyEquivalent: "")
         updates.target = self
+        let review = menu.addItem(withTitle:"Local Checks & Privacy…", action:#selector(showLocalChecks), keyEquivalent:"l")
+        review.target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mac Scanner", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = menu
@@ -116,6 +119,17 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func showLocalChecks() {
+        guard window.attachedSheet == nil, !awaitingQuit else { return }
+        let sheet = NSWindow()
+        sheet.styleMask = [.titled]
+        sheet.title = "Local checks"
+        sheet.contentViewController = NSHostingController(rootView: ReviewPanel { [weak sheet] in
+            if let sheet = sheet { sheet.sheetParent?.endSheet(sheet) }
+        })
+        window.beginSheet(sheet)
     }
 
     @objc private func checkAppUpdate(_ sender: NSMenuItem) {
@@ -301,6 +315,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             sendDefinitionHealth()
             send(DailyScan.status())
             if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
+        case "localChecks": showLocalChecks()
         case "scheduleStatus": send(DailyScan.status())
         case "watchDownloads":
             guard let enabled = body["enabled"] as? Bool else { return }

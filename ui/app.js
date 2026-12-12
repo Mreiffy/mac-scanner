@@ -1,5 +1,9 @@
 "use strict";
 const el = id => document.getElementById(id);
+el("local-checks").addEventListener("click", () => {
+  toggleMenu(false);
+  send("localChecks");
+});
 const scopes = {
   quick: ["Quick scan", "Recommended for routine checks. Scan Downloads and common startup locations."],
   full: ["Full scan", "Check accessible files on your Mac’s startup disk. Large disks can take hours. Connected drives are excluded."],

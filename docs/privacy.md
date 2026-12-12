@@ -1,0 +1,31 @@
+# Privacy policy
+
+Updated December 12, 2026
+
+Mac Scanner and Fernwatch inspect files locally. The apps do not send your selected files to us or to an online malware scanner. We do not serve ads, collect analytics or sell personal information. Neither app requires an account with us.
+
+## What stays on your Mac
+
+The scanner reads files and metadata to look for known threats. Local link checks examine the text you paste without visiting the address. Extension checks read only the manifest you select. We do not keep a history of these two checks. A file you select from a cloud provider may be downloaded by macOS.
+
+Fernwatch checks the files and folders you select. Folder watch requires you to choose a folder and stops when you quit or turn it off. Up to 30 reports with file paths and findings stay in memory until you quit. Definitions and quarantined files, including original locations and file information needed for recovery, persist in the app’s private container.
+
+Mac Scanner, the direct edition, also supports broader disk scans, scheduled checks and maintenance. If enabled, Downloads monitoring checks for changes while the app is open. Reports, file paths, action records, maintenance inventories, definitions and quarantine data remain in ~/Library/Application Support/Mac File Scanner until you remove them. The 30 reports shown in history are a display limit. The installation can also keep assistant integrations in locations you approve.
+
+Review quarantine before removing either app. Restore only items you trust. Deleting the associated app data can permanently remove quarantined files. Local data may be included in backups you configure.
+
+## Network connections
+
+FreshClam contacts ClamAV’s update service for official threat definitions before scanning. This can send network information, software and database versions and a client identifier to the service. File contents and findings stay local.
+
+Fernwatch uses Apple’s StoreKit for prices, purchases and subscription status. Apple processes payment and account details under its own privacy policy. The app checks entitlement information locally. We do not receive card details or operate a purchase server. You can manage or cancel subscriptions in the App Store.
+
+Mac Scanner contacts GitHub for app release checks and AI rule updates. If you request an online skill check, the source host and any permitted redirect destination receive the request for that public address. Use public links without private tokens. Homebrew checks and upgrades contact Homebrew and its configured services. Choosing to open an external link opens the destination in your browser.
+
+External providers can receive your IP address and ordinary technical request details. Their privacy policies apply to their services.
+
+## Your choices
+
+You can cancel a scan, turn off monitoring and change permissions in macOS System Settings. You can stop scheduled scans from Mac Scanner. We have no server copy of your scan history to retrieve or erase. Changes to these practices will be described here with an updated date.
+
+For questions, use the public project support page at https://github.com/Mreiffy/mac-scanner/issues. Do not post personal files, full paths, private links or scan reports there.

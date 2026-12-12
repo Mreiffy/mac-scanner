@@ -1,0 +1,5 @@
+ClamAV 1.5.5 (GPL version 2 and accompanying notices)
+https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.tar.gz
+Bundled freshclam and clamd use relative library search paths and inherit the sandbox.
+The preparation script is in store/embed-engine.sh in the Mac Scanner repository.
+https://github.com/Mreiffy/mac-scanner

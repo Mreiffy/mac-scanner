@@ -1,0 +1,87 @@
+{
+  "identifier": "D3B26587-0490-4F01-991F-1F2D10F6B331",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [
+    {
+      "id": "6000001",
+      "localizations": [],
+      "name": "Fernwatch Pro",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "4.99",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "7000001",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Automatic checks in one selected folder while Fernwatch is open.",
+              "displayName": "Fernwatch Pro Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "io.github.mreiffy.fernwatch.pro.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Pro Monthly",
+          "subscriptionGroupID": "6000001",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "39.99",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "7000002",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Automatic checks in one selected folder while Fernwatch is open.",
+              "displayName": "Fernwatch Pro Annual",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "io.github.mreiffy.fernwatch.pro.annual",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Pro Annual",
+          "subscriptionGroupID": "6000001",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "69.99",
+          "familyShareable": true,
+          "groupNumber": 1,
+          "internalID": "7000003",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Automatic checks in one selected folder while Fernwatch is open.",
+              "displayName": "Fernwatch Family Annual",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "io.github.mreiffy.fernwatch.family.annual",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Family Annual",
+          "subscriptionGroupID": "6000001",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

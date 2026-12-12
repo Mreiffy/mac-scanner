@@ -1,0 +1,320 @@
+import SwiftUI
+import StoreKit
+
+@main
+struct Fernwatch: App {
+    @NSApplicationDelegateAdaptor(Lifetime.self) var appDelegate
+
+    var body: some Scene {
+        Window("Fernwatch",id:"main") {
+            WorkspaceView()
+        }.defaultSize(width:930,height:625).windowResizability(.contentMinSize)
+    }
+}
+
+private let pine = Color(red:0.09,green:0.23,blue:0.18)
+private let leaf = Color(red:0.13,green:0.36,blue:0.24)
+private let paper = Color(red:0.965,green:0.974,blue:0.955)
+private let accent = Color(red:0.83,green:0.92,blue:0.71)
+
+struct Card<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) { content() }
+            .padding(22).frame(maxWidth:.infinity,alignment:.leading)
+            .background(.white,in:RoundedRectangle(cornerRadius:18))
+            .overlay(RoundedRectangle(cornerRadius:18).stroke(pine.opacity(0.13)))
+    }
+}
+
+struct WorkspaceView: View {
+    @StateObject private var model = Workspace()
+    @StateObject private var plans = Plans()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var policy = false
+
+    var body: some View {
+        HStack(spacing:0) {
+            sidebar
+            VStack(spacing:0) {
+                HStack {
+                    Text(model.page.rawValue).font(.headline)
+                    Spacer()
+                    if let running = model.running {
+                        Button {
+                            model.page = .scan
+                        } label:{
+                            HStack {
+                                ProgressView().controlSize(.small)
+                                Text(running.status)
+                            }
+                        }.buttonStyle(.plain)
+                    } else if let last = model.results.first {
+                        Button(last.report.summary) { open(last) }.buttonStyle(.link)
+                    } else {
+                        Label("On this Mac",systemImage:"lock").foregroundStyle(leaf)
+                    }
+                }.padding(.horizontal,28).frame(height:52).background(.white)
+                Divider()
+                ScrollView {
+                    VStack(alignment:.leading,spacing:18) {
+                        switch model.page {
+                        case .scan: scanner
+                        case .reports: reports
+                        case .vault: vault
+                        case .pro: monitor
+                        }
+                    }.frame(maxWidth:770,alignment:.leading).padding(28).frame(maxWidth:.infinity)
+                }.id(model.page)
+                Text("Version " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""))
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.trailing)
+                    .padding(.trailing,16).padding(.bottom,8)
+            }.background(paper)
+        }.frame(minWidth:760,minHeight:520).tint(leaf).preferredColorScheme(.light)
+        .sheet(isPresented:$model.showingChecks) { ReviewPanel(privacy:policy) { model.showingChecks = false } }
+        .alert("Move to quarantine?",isPresented:present($model.pendingHold),presenting:model.pendingHold) { item in
+            Button("Cancel",role:.cancel) {}
+            Button("Move to quarantine") { model.hold(item) }
+        } message:{ item in Text("Move this file into private app storage and remove it from its current folder?\n\n" + display(item.url)) }
+        .alert("Restore a detected file?",isPresented:present($model.pendingRestore),presenting:model.pendingRestore) { item in
+            Button("Cancel",role:.cancel) {}
+            Button("Choose original folder…",role:.destructive) { model.restore(item) }
+        } message:{ item in Text("The file may still be harmful. Restore only if you trust it. No existing file will be replaced.\n\n" + display(item.original)) }
+        .alert("Action needs attention",isPresented:present($model.issue)) { Button("OK") {} }
+            message:{ Text(model.issue ?? "") }
+        .onChange(of:plans.active) { _, active in if !active { model.stopWatching() } }
+        .onChange(of:scenePhase) { _, phase in if phase == .active { Task { await plans.refresh() } } }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(60)) } catch { return }
+                if plans.active { await plans.refresh() }
+            }
+        }
+    }
+
+    private func present<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding(get:{ value.wrappedValue != nil },set:{ if !$0 { value.wrappedValue = nil } })
+    }
+
+    private func display(_ url: URL) -> String {
+        url.path.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator:
+                return "\\u{" + String(scalar.value,radix:16) + "}"
+            default: return scalar == "\\" ? "\\\\" : String(scalar)
+            }
+        }.joined()
+    }
+
+    private func open(_ item: Workspace.Record) {
+        model.selected = item
+        model.page = .reports
+    }
+
+    private func local(_ privacy: Bool = false) {
+        policy = privacy
+        model.showingChecks = true
+    }
+
+    private var sidebar: some View {
+        VStack(alignment:.leading,spacing:7) {
+            Label("Fernwatch",systemImage:"leaf.fill").font(.system(size:22,weight:.semibold,design:.serif))
+                .foregroundStyle(accent).padding(.bottom,28).padding(.leading,7)
+            ForEach(Workspace.Page.allCases,id:\.self) { page in
+                Button {
+                    model.page = page
+                    if page == .scan || page == .reports { model.selected = nil }
+                } label:{
+                    HStack {
+                        Image(systemName:page.icon).frame(width:20).foregroundStyle(accent)
+                        Text(page.rawValue)
+                        Spacer()
+                        if page == .vault && !model.held.isEmpty { Text("\(model.held.count)") }
+                        if page == .pro { Text(model.folder != nil ? "On" : "Pro").font(.caption.bold()).foregroundStyle(accent) }
+                    }.padding(10).background(.white.opacity(page == model.page ? 0.14 : 0),in:RoundedRectangle(cornerRadius:9))
+                        .contentShape(Rectangle())
+                }.accessibilityAddTraits(page == model.page ? .isSelected : [])
+            }
+            Divider().overlay(.white.opacity(0.18)).padding(.vertical,8)
+            Button { local() } label:{ Label("Links & extensions",systemImage:"link").padding(9) }
+            Spacer()
+            Button { local(true) } label:{ Label("Privacy & data",systemImage:"hand.raised").padding(9) }
+        }.buttonStyle(.plain).font(.system(size:14,weight:.medium)).frame(width:173)
+            .padding(.horizontal,14).padding(.vertical,28).background(pine).foregroundStyle(.white)
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.system(size:35,weight:.medium,design:.serif)).foregroundStyle(pine)
+    }
+
+    @ViewBuilder private var scanner: some View {
+        if let running = model.running {
+            Card {
+                heading(running.status)
+                ProgressView().accessibilityLabel(running.status)
+                if running.status == "Checking definitions" { Text("FreshClam checks three databases. The first download can take a few minutes.").foregroundStyle(.secondary) }
+                if !running.latest.isEmpty { Text(running.latest).lineLimit(1).truncationMode(.middle) }
+                metrics(running)
+                Button(model.cancelling ? "Cancelling…" : "Cancel scan") {
+                    model.cancelling = true
+                    Lifetime.cancel?()
+                }.disabled(model.cancelling)
+            }
+            Text("You can review earlier scans and check links while this runs.").foregroundStyle(.secondary)
+        } else if let record = model.selected {
+            Button("New scan") { model.selected = nil }.buttonStyle(.link)
+            result(record.report)
+        } else {
+            Card {
+                HStack(spacing:10) {
+                    VStack(alignment:.leading,spacing:14) {
+                        heading("Check your files")
+                        Text("Choose files or folders to scan for known malware. ClamAV updates its definitions first.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        Button { model.choose() } label:{ Label("Choose files or folders…",systemImage:"folder") }
+                            .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut("o")
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    if let url = Bundle.main.url(forResource:"folder",withExtension:"webp"), let art = NSImage(contentsOf:url) {
+                        Image(nsImage:art).resizable().scaledToFit().frame(maxWidth:180,maxHeight:170).accessibilityHidden(true)
+                    }
+                }
+                Divider()
+                Label("Your files stay on this Mac. Nothing is moved without your approval.",systemImage:"lock")
+                    .foregroundStyle(leaf).font(.callout)
+            }
+            Text("Before you install").font(.title3.bold())
+            Card {
+                Label("AI skills & Markdown",systemImage:"sparkles").font(.headline)
+                Text("Choose an unpacked skill folder to check its files. Markdown also gets a separate review for suspicious instructions.").foregroundStyle(.secondary)
+                Button("Choose skill files…") { model.choose() }
+                Divider()
+                Button("Review a link or extension…") { local() }.buttonStyle(.link)
+            }
+            Text("Only selected locations are scanned. These checks can miss threats and do not block access to files.").foregroundStyle(.secondary)
+        }
+    }
+
+    private func metrics(_ report: Report) -> some View {
+        HStack {
+            metric("Checked",report.checked)
+            metric("Detections",report.matches)
+            metric("Review",report.reviews)
+            metric("Skipped",report.skipped)
+        }
+    }
+
+    private func metric(_ label: String, _ amount: Int) -> some View {
+        VStack(alignment:.leading,spacing:2) {
+            Text(amount,format:.number).font(.title2.monospacedDigit().bold()).contentTransition(.numericText())
+            Text(label).font(.callout).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity,alignment:.leading).animation(reduceMotion ? nil : .default,value:amount)
+    }
+
+    @ViewBuilder private func result(_ r: Report) -> some View {
+        Card {
+            heading(r.summary)
+            metrics(r)
+            if !r.daily.isEmpty { Text("ClamAV daily \(r.daily) · Markdown rules bundled with the app").foregroundStyle(.secondary) }
+            if r.skipped > 0 { Text("Some items could not be inspected. Review the reasons below.").foregroundStyle(.orange) }
+        }
+        noteList("Detections",r.findings,r.matches)
+        noteList("Instructions to review",r.warnings,r.reviews)
+        noteList("Skipped items",r.gaps,r.skipped)
+    }
+
+    @ViewBuilder private func noteList(_ title: String, _ items: [ScanNote], _ count: Int) -> some View {
+        if !items.isEmpty {
+            Card {
+                Text(title).font(.headline)
+                ForEach(items) { item in
+                    Text(item.title).bold()
+                    Text(display(item.url)).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
+                    if let stamp = item.identity {
+                        if model.held.contains(where:{ $0.identity == stamp }) { Text("In quarantine") }
+                        else { Button("Quarantine…") { model.pendingHold = item } }
+                    }
+                    Divider()
+                }
+                if count > items.count { Text("Showing \(items.count) of \(count) items.") }
+            }
+        }
+    }
+
+    private var reports: some View {
+        VStack(alignment:.leading,spacing:12) {
+            heading("Recent scans")
+            if let selected = model.selected {
+                Button("All reports") { model.selected = nil }.buttonStyle(.link)
+                result(selected.report)
+            } else {
+            Text("Up to 30 reports stay in memory until you quit.").foregroundStyle(.secondary)
+            if model.results.isEmpty { Card { Text("Your first report will appear here.") } }
+            ForEach(model.results) { item in
+                Card {
+                    Text(item.automatic ? "Folder watch" : "Your selection").foregroundStyle(.secondary)
+                    Text(item.date.formatted())
+                    Button(item.report.summary) { open(item) }.buttonStyle(.link)
+                }
+            }
+            }
+        }
+    }
+
+    private var vault: some View {
+        VStack(alignment:.leading,spacing:14) {
+            heading("Quarantine")
+            Text("Files stay in private app storage on this Mac. Restore anything you need before deleting the app or its data.").foregroundStyle(.secondary)
+            if model.held.isEmpty { Card { Label("No files in quarantine",systemImage:"lock.shield") } }
+            ForEach(model.held) { file in
+                Card {
+                    Text(file.signature).font(.headline)
+                    Text(display(file.original)).textSelection(.enabled)
+                    Button("Restore…") { model.pendingRestore = file }
+                }
+            }
+        }
+    }
+
+    private var monitor: some View {
+        VStack(alignment:.leading,spacing:16) {
+            heading("Folder watch")
+            Card {
+                Label("Fernwatch Pro",systemImage:"folder.badge.gearshape").font(.title3.bold())
+                Text("Automatically scan new and changed files directly inside one folder while Fernwatch is open. Checks begin after two stable observations, about 20 seconds apart.")
+                Text("Existing files, subfolders, hidden files and unfinished downloads are excluded. This does not block files from opening.").foregroundStyle(.secondary)
+                if plans.active {
+                    if let folder = model.folder {
+                        Text(display(folder)).textSelection(.enabled)
+                        if model.waiting > 0 { Text("\(model.waiting) waiting for the current scan") }
+                        Button("Stop watching") { model.stopWatching() }
+                    } else {
+                        Button("Choose folder to watch…") { model.choose(watch:true) }.buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    ForEach(plans.products, id:\.id) { product in
+                        Button {
+                            Task { await plans.buy(product) }
+                        } label:{
+                            HStack {
+                                Text(Plans.names[product.id] ?? product.displayName)
+                                Spacer()
+                                Text(product.displayPrice + (product.id.hasSuffix(".monthly") ? " / month" : " / year"))
+                            }.padding(6)
+                        }.buttonStyle(.borderedProminent).disabled(plans.pending)
+                    }
+                    if plans.products.isEmpty && !plans.pending { Button("Reload plans") { Task { await plans.load() } } }
+                }
+                if plans.pending { ProgressView().controlSize(.small) }
+                if !plans.message.isEmpty { Text(plans.message) }
+            }
+            Text("Payment is charged to your Apple Account. Subscriptions renew automatically unless cancelled at least 24 hours before the end of the current period. Scans, quarantine and restore remain available without a subscription.").font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Button("Restore purchases") { Task { await plans.restore() } }.disabled(plans.pending)
+                Link("Manage",destination:URL(string:"https://apps.apple.com/account/subscriptions")!)
+                Button("Privacy") { local(true) }
+                Link("Terms",destination:URL(string:"https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
+            }.buttonStyle(.link)
+        }.task { await plans.load() }
+    }
+}
