@@ -743,7 +743,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 elif (recent_downloads and stat.S_ISREG(entry.st_mode)
                       and max(entry.st_mtime, entry.st_ctime, getattr(entry, "st_birthtime", 0)) < cutoff):
                     report["olderDownloads"] += 1
-                    progress(item)
+                    progress(path)  # Enumerating this folder, not inspecting the older file.
                 else:
                     inspect(item, entry, fd)
         except RecursionError:

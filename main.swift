@@ -284,6 +284,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 let id = pair.0.deletingPathExtension().lastPathComponent
                 guard let r = self.report(id) else { continue }
                 var row = r.filter { ["id","scope","automatic","state","checked","detections","skipped","finished","actions","actionHistoryUnavailable"].contains($0.key) }
+                if let timing = r["timing"] as? [String:Any], let bytes = timing["bytes"] as? NSNumber {
+                    row["checkedBytes"] = bytes
+                }
                 if r["scope"] as? String == "custom", let roots = r["roots"] as? [String], let first = roots.first {
                     row["first"] = (first as NSString).lastPathComponent
                     row["count"] = roots.count

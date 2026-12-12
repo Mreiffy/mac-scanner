@@ -289,14 +289,16 @@ function showPerformance(e) {
   el("scan-speed").textContent = details.join(" · ");
   const estimate = el("estimate");
   estimate.textContent = "";
-  // Avoid a fake percentage for unknown folder contents. Only compare equivalent
-  // standard scopes and retire the estimate if we outgrow the previous scan.
+  // An early run of tiny files can make a count-only estimate wildly optimistic.
+  // Only estimate comparable scopes when progress by bytes and files agrees.
   if (["custom", "recent"].includes(scanScopeInFlight) || e.seconds < 10 || e.checked < 30) return;
   const last = reports.find(r => r.scope === scanScopeInFlight && r.state === "finished" && r.checked);
-  if (!last) return;
-  const done = e.checked + e.skipped;
-  const left = last.checked + last.skipped - done;
-  if (left > 0) estimate.textContent = "About " + duration(left * e.seconds / done) + " left · based on last scan";
+  if (!last?.checkedBytes || !e.bytes) return;
+  const files = (e.checked + e.skipped) / (last.checked + last.skipped);
+  const bytes = e.bytes / last.checkedBytes;
+  if (Math.max(files, bytes) >= 1 || Math.max(files, bytes) > 1.5 * Math.min(files, bytes)) return;
+  const remaining = e.seconds * (1 / Math.min(files, bytes) - 1);
+  estimate.textContent = "About " + duration(remaining) + " left · based on last scan";
 }
 function stamp(value) {
   const date = new Date(value);

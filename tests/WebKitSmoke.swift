@@ -21,15 +21,20 @@ func verifyScannerWindow() {
               try watcher.changes(in:folder).isEmpty else { exit(1) }
         print("Download monitoring verified on disposable files.")
     } catch { print(error); exit(1) }
-    let deadline = Date().addingTimeInterval(50)
+    // Intel CI sometimes takes most of a minute to open the native panels
+    // and finish the worker handoffs. Check for stalled steps separately.
+    let started = ProcessInfo.processInfo.systemUptime
+    var lastProgress = started
+    var stage = "opening the window"
     var testing = false
     var cancelledUninstall = false
     var checkedPicker = false
     var checkedLocalReview = false
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
-        if Date() > deadline {
-            fputs("The native interface did not complete its bridge check.\n", stderr)
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastProgress > 50 || now - started > 120 {
+            fputs("The native bridge check timed out while \(stage).\n", stderr)
             exit(1)
         }
         let views = NSApp.windows.compactMap(\.contentView).flatMap(\.subviews)
@@ -84,6 +89,23 @@ func verifyScannerWindow() {
             return
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
+        let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
+        let quarantining = FileManager.default.fileExists(atPath:home.appendingPathComponent("quarantine-started").path)
+        let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
+        let next: String
+        if finderTest { next = "checking Finder and shutdown" }
+        else if cancelledUninstall { next = "restoring a finding" }
+        else if ranQueued { next = "checking the cancelled report and Mac care" }
+        else if quarantining { next = "checking concurrent scans and the queue" }
+        else if brewStarted { next = "checking the skill form and starting a scan" }
+        else if checkedPicker { next = "starting the Homebrew check" }
+        else if checkedLocalReview { next = "checking the scan choices and file picker" }
+        else { next = "opening local checks" }
+        if next != stage {
+            print("Bridge check at \(Int(now - started))s, \(next)")
+            stage = next
+            lastProgress = now
+        }
         if finderTest {
             if FileManager.default.fileExists(atPath:home.appendingPathComponent("refresh-running").path) {
                 timer.invalidate()
@@ -92,9 +114,6 @@ func verifyScannerWindow() {
             }
             return
         }
-        let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
-        let quarantining = FileManager.default.fileExists(atPath:home.appendingPathComponent("quarantine-started").path)
-        let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
         testing = true
         let check = """
         (() => {
