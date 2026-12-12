@@ -14,6 +14,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Test the scanner
         run: /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Exercise local StoreKit purchases, expiration and refund
+        run: tests/check-store-billing.sh
       - name: Build and verify the native app
         run: ./build-mac.sh
       - name: Exercise the native window and bridge
@@ -26,5 +28,3 @@ jobs:
         run: tests/check-store-build.sh
       - name: Check sandboxed permissions, plan eligibility, quarantine and recovery
         run: tests/check-store-engine.sh
-      - name: Exercise local StoreKit purchases, expiration and refund
-        run: tests/check-store-billing.sh
