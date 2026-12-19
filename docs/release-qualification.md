@@ -1,4 +1,4 @@
-# Mac Scanner 1.11.0 · build 17
+# Mac Scanner 1.11.0 · build 18
 
 This is a candidate for owner review. The direct Mac app and the sandboxed Fernwatch development build have different capabilities. Neither has independent antivirus certification.
 
@@ -21,6 +21,8 @@ Use disposable macOS accounts for live trials. No customer files or active malwa
 
 | Check | Acceptance |
 | --- | --- |
+| [Scan activity](https://github.com/Mreiffy/mac-scanner/issues/14) | The file sweep appears during inspection, stops on pause or cancellation and stays still with Reduce Motion. Verify live counts, queue controls, concurrent actions and the latest path at normal and minimum window sizes. |
+| [Results](https://github.com/Mreiffy/mac-scanner/issues/15) | Only completed scans with checked files and no matches or skips show a clear result. Confirm the original file index after jumping to an unresolved match on a later page. Check rescan, quarantine, restore, skipped folders and update errors. |
 | Local AI policy 2 and bundled rules 1 | Each of 16 synthetic cases triggers its expected reason. Twelve controls produce no warnings. The ZIP guide triggers review. Duplicate JSON keys cause incomplete coverage. |
 | Remote preflight | A quoted instruction in a helper file stops installation. Failed refreshes, missing members and unsupported archives cannot return a clean verdict. |
 | Downloads | A newly written local file triggers a check before periodic reconciliation. A failed update is retried. Disabling monitoring stops new checks. |
