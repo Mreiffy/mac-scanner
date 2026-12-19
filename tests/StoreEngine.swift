@@ -24,6 +24,9 @@ struct EngineTest {
         }
 
         let now = Date()
+        let cooldown = ScanEngine.cooldown("cool-down until 2026-04-04 01:02:03\nWARNING: Cool-down until after: 2026-06-05 04:03:02")
+        precondition(cooldown == ISO8601DateFormatter().date(from:"2026-06-05T04:03:02Z"))
+        precondition(ScanEngine.cooldown("update failed") == nil)
         for id in Plans.names.keys {
             func eligible(_ time: Double?, _ revoked: Date? = nil, _ upgrade: Bool = false) -> Bool {
                 Plans.permits(id:id,expires:time.map { now.addingTimeInterval($0) },revoked:revoked,upgraded:upgrade,now:now)

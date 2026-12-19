@@ -40,9 +40,15 @@ function updateDownloads(value) {
   setAutomaticControl("watch-downloads", value.enabled);
   if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
   const description = "Check new or changed files directly in Downloads after they settle, while the app is open.";
+  const notices = [];
+  if (value.pending) notices.push(value.pending + (value.pending === 1 ? " file" : " files") +
+    " waiting. Next check around " + stamp(value.retryAt) + ". Keep Mac Scanner open.");
+  if (value.unchecked) notices.push(value.unchecked + (value.unchecked === 1 ? " file" : " files") +
+    " still unchecked after three retries. Scan these files manually.");
   el("download-description").textContent = !value.enabled ? description :
     value.state === "denied" ? "Paused. Allow access to Downloads in System Settings → Privacy & Security." :
-    value.state === "starting" ? "Checking folder access…" : "Watching Downloads while open. Checks begin after files settle.";
+    value.state === "starting" ? "Checking folder access…" :
+    notices.length ? notices.join(" ") : "Watching Downloads while open. Checks begin after files settle.";
 }
 function scheduleControls(box) {
   const section = node("div", "", "detail");

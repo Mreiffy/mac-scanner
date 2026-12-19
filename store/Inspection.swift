@@ -34,6 +34,8 @@ struct Report {
     var latest = ""
     var daily = ""
     var status = "Checking definitions"
+    var definitionFailure = false
+    var retryAfter: Date?
     var ended = false
     var error: String?
     mutating func recordDetection(_ item: ScanNote) {
@@ -141,7 +143,13 @@ final class Inspection: @unchecked Sendable {
         let queue = DispatchQueue.global(qos:.userInitiated)
         do {
             progress(report)
-            report.daily = try engine.update()
+            do {
+                report.daily = try engine.update()
+            } catch {
+                report.definitionFailure = !(error is CancellationError)
+                report.retryAfter = engine.retryAfter
+                throw error
+            }
             report.status = "Loading ClamAV"
             progress(report)
             try engine.prepare()

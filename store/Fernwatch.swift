@@ -327,6 +327,12 @@ struct WorkspaceView: View {
                     if let folder = model.folder {
                         Text(display(folder)).textSelection(.enabled)
                         if model.waiting > 0 { Text("\(model.waiting) waiting for the current scan") }
+                        if !model.retries.pending.isEmpty, let due = model.retries.retryAt {
+                            Text("\(model.retries.pending.count) waiting for a retry. Next check around \(due.formatted(date:.abbreviated,time:.shortened)). Keep Fernwatch open.")
+                        }
+                        if !model.retries.exhausted.isEmpty {
+                            Text("\(model.retries.exhausted.count) still unchecked after three retries. Scan these files manually.").foregroundStyle(.orange)
+                        }
                         Button("Stop watching") { model.stopWatching() }
                     } else {
                         Button("Choose folder to watch…") { model.choose(watch:true) }.buttonStyle(.borderedProminent)

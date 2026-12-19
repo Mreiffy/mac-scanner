@@ -631,6 +631,9 @@ function addRetryControls(box, report) {
   const failure = report.definition_failure;
   const due = Date.parse(failure.retry_after);
   box.append(node("p", retryAdvice(failure), "meta"));
+  if (report.automatic) {
+    box.append(node("p", "See New downloads on the Scanner screen for automatic retries.", "meta"));
+  }
   if (report.saved === false) return;
   const restart = () => {
     if (!el("results").hidden && visibleReport?.id === report.id) {
@@ -641,14 +644,17 @@ function addRetryControls(box, report) {
     box.append(control("Retry this scan", restart, "secondary scan-selection"));
     return;
   }
-  const message = node("p", "", "meta");
-  message.setAttribute("role", "status");
-  let armed = false;
   function waitForRetry() {
     const remaining = due - Date.now();
     if (remaining > 0) retryTimer = window.setTimeout(waitForRetry, Math.min(remaining, 60000));
+    else if (report.automatic) box.append(control("Retry this scan", restart, "secondary scan-selection"));
     else restart();
   }
+  // Only the monitor may automatically resubmit a Downloads check.
+  if (report.automatic) { waitForRetry(); return; }
+  const message = node("p", "", "meta");
+  message.setAttribute("role", "status");
+  let armed = false;
   const button = control("Retry automatically", () => {
     armed = !armed;
     window.clearTimeout(retryTimer);
