@@ -88,9 +88,11 @@ struct UpdateRelease {
     // The running code supplies the publisher boundary, never the release feed.
     static func publisher() throws -> String {
         var code: SecCode?
+        var snapshot: SecStaticCode?
         var attributes: CFDictionary?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let current = code,
-              SecCodeCopySigningInformation(current,SecCSFlags(rawValue:kSecCSSigningInformation),&attributes) == errSecSuccess,
+              SecCodeCopyStaticCode(current,[],&snapshot) == errSecSuccess, let signed = snapshot,
+              SecCodeCopySigningInformation(signed,SecCSFlags(rawValue:kSecCSSigningInformation),&attributes) == errSecSuccess,
               let details = attributes as? [String:Any],
               let team = details[kSecCodeInfoTeamIdentifier as String] as? String,
               team.utf8.count == 10, team.allSatisfy({ "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".contains($0) })

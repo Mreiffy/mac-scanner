@@ -6,6 +6,8 @@ A local malware scanner and maintenance app for macOS, with a native window, a b
 
 This repository contains two editions. **Mac Scanner** is the direct Mac app described below. **Fernwatch** is a separate sandboxed Mac App Store development build with a working name and simulated StoreKit products. It has not been submitted to Apple. See the [Store build and launch checklist](docs/app-store.md), [privacy policy](docs/privacy.md) and [support guide](docs/support.md).
 
+See [release qualification](docs/release-qualification.md) for reproducible checks, scan timings, limitations and the gates before paid distribution.
+
 Both apps include **Links & extensions**. Paste a web address to review its destination and common warning signs without visiting it. Choose an unpacked browser extension’s `manifest.json` to review sensitive permissions and broad site access. These checks do not determine the reputation of a website or certify an extension. In Mac Scanner, open **Local Checks & Privacy** from the app menu to review data practices offline.
 
 ## Install on your Mac
