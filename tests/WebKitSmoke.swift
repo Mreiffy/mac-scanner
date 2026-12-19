@@ -63,6 +63,8 @@ func verifyScannerWindow() {
     var cancelledUninstall = false
     var checkedPicker = false
     var checkedLocalReview = false
+    var testingMonitor = false
+    var watch = DownloadSnapshot()
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         let now = ProcessInfo.processInfo.systemUptime
@@ -127,6 +129,7 @@ func verifyScannerWindow() {
         let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
         let next: String
         if finderTest { next = "checking Finder and shutdown" }
+        else if testingMonitor { next = "retrying a download after an update failure" }
         else if cancelledUninstall { next = "restoring a finding" }
         else if ranQueued { next = "checking the cancelled report and Mac care" }
         else if quarantining { next = "checking concurrent scans and the queue" }
@@ -152,6 +155,27 @@ func verifyScannerWindow() {
         (() => {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
           if (document.title !== 'Mac Scanner') return false;
+          if (\(testingMonitor)) {
+            const toggle = document.querySelector('#watch-downloads');
+            const description = document.querySelector('#download-description').textContent;
+            if (!window.sentDownload) {
+              if (!description.includes("Watching Downloads")) return false;
+              window.sentDownload = true;
+              return "settle-download";
+            }
+            if (!window.retriedDownload) {
+              if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
+              window.retriedDownload = true;
+              return "retry-download";
+            }
+            if (!window.stoppedWatch) {
+              if (!description.includes("Last completed check")) return false;
+              window.stoppedWatch = true;
+              toggle.click();
+              return false;
+            }
+            return toggle.getAttribute("aria-checked") === "false" && !description.includes("waiting");
+          }
           if (!window.requestedLocalReview) {
             window.requestedLocalReview = true;
             document.querySelector('#local-checks').click();
@@ -424,7 +448,30 @@ func verifyScannerWindow() {
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
+            if let marker = result as? String, ["settle-download","retry-download"].contains(marker) {
+                let folder = home.appendingPathComponent("Downloads")
+                let app = NSApp.delegate as? ScannerApp
+                do {
+                    if marker == "settle-download" {
+                        try watch.changes(in:folder)
+                        try Data("Fixture".utf8).write(to:folder.appendingPathComponent("watch-test.txt"),options:.withoutOverwriting)
+                        app?.receiveDownloads(watch.poll(in:folder))
+                        app?.receiveDownloads(watch.poll(in:folder))
+                    } else {
+                        // Advance only the monitor clock. The worker must receive
+                        // the identical automatic file selection a second time.
+                        app?.receiveDownloads(watch.poll(in:folder),now:Date().addingTimeInterval(61))
+                    }
+                } catch { print(error); exit(1) }
+            }
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
+                if !testingMonitor {
+                    testingMonitor = true
+                    web.evaluateJavaScript("document.querySelector('#watch-downloads').click()",completionHandler:nil)
+                    return
+                }
+                guard FileManager.default.fileExists(atPath:home.appendingPathComponent("watch-recovered").path) else { exit(1) }
+                print("Verified an offline download remains pending and recovers after retry.")
                 finderTest = true
                 let board = NSPasteboard.withUniqueName()
                 let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("safe-finding.txt")

@@ -27,6 +27,7 @@ def cancel(*_):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
         (state/"history").mkdir(parents=True)
+        (Path.home()/"Downloads").mkdir(exist_ok=True)
         (state/"definitions").mkdir()
         (state/"definitions/main.cvd").touch()
         (state/"definitions/bytecode.cvd").touch()
@@ -51,6 +52,23 @@ if __name__ == "__main__":
     request = json.loads(sys.stdin.readline())
     scan_id = request.pop("id")
     uuid.UUID(scan_id)
+    if request.get("automatic"):
+        sample = Path.home()/"Downloads"/"watch-test.txt"
+        assert request == {"scope":"custom","paths":[str(sample)],"automatic":True}
+        assert sample.read_text() == "Fixture"
+        marker = Path.home()/"watch-attempted"
+        report = dict(id=str(uuid.uuid4()),scope="custom",automatic=True,roots=request["paths"],
+                      checked=0,detections=0,skipped=0,links=0,findings=[],issues=[],coverage={},
+                      state="failed",finished="2026-01-01T00:02:00Z")
+        if not marker.exists():
+            marker.touch()
+            report.update(definition_failure={"message":"Offline","retry_after":None})
+        else:
+            (Path.home()/"watch-recovered").touch(exist_ok=False)
+            report.update(checked=1,state="finished")
+        (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
+        emit(event="result", report=report)
+        sys.exit(0)
     if request == {"scope":"quick","paths":[]}:
         (Path.home()/"ran-queued-scan").touch()
         report = dict(id=str(uuid.uuid4()),scope="quick",state="finished",checked=1,skipped=0,detections=0,
