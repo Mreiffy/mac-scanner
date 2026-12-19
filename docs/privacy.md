@@ -1,6 +1,6 @@
 # Privacy policy
 
-Updated December 12, 2026
+Updated December 19, 2026
 
 Mac Scanner and Fernwatch inspect files locally. The apps do not send your selected files to us or to an online malware scanner. We do not serve ads, collect analytics or sell personal information. Neither app requires an account with us.
 
@@ -14,6 +14,8 @@ Mac Scanner, the direct edition, also supports broader disk scans, scheduled che
 
 Review quarantine before removing either app. Restore only items you trust. Deleting the associated app data can permanently remove quarantined files. Local data may be included in backups you configure.
 
+The direct app can optionally review startup property lists and installed extension manifests once a minute while open. Saving a comparison keeps the date and hashes of local paths, file contents and modes. The comparison stays on this Mac until replaced or removed with the application support data.
+
 ## Network connections
 
 FreshClam contacts ClamAV’s update service for official threat definitions before scanning. This can send network information, software and database versions and a client identifier to the service. File contents and findings stay local.
@@ -22,7 +24,7 @@ Fernwatch uses Apple’s StoreKit for prices, purchases and subscription status.
 
 Local AI reviews read selected inputs and supported assistant configuration files on this device. The optional monitor repeats installed-location checks while the app is open. Reports in memory contain file references and fixed review reasons. Command arguments, config values and credentials are neither saved in reports nor sent to a service.
 
-Mac Scanner contacts GitHub for app release checks and AI rule updates. If you request an online skill check, the source host and any permitted redirect destination receive the request for that public address. Use public links without private tokens. Homebrew checks and upgrades contact Homebrew and its configured services. Choosing to open an external link opens the destination in your browser.
+Mac Scanner contacts GitHub for manual or opt-in daily app release checks and AI rule updates. If you request an app download, GitHub and its release asset service receive the release version, processor architecture and network request. Apple may be contacted for signature and notarization checks. If you request an online skill check, the source host and any permitted redirect destination receive the request for that public address. Use public links without private tokens. Homebrew checks and upgrades contact Homebrew and its configured services. Choosing to open an external link opens the destination in your browser.
 
 External providers can receive your IP address and ordinary technical request details. Their privacy policies apply to their services.
 

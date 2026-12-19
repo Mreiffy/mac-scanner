@@ -16,7 +16,12 @@ cp Info.plist "$app/Contents/Info.plist"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 xcrun swiftc -swift-version 5 -O CareHelper.swift -framework Cocoa -o "$app/Contents/MacOS/CareHelper"
 codesign --force --sign - "$app/Contents/MacOS/CareHelper"
-xcrun swiftc -swift-version 5 -O main.swift CareController.swift ScanAccess.swift ScanHistory.swift DownloadSnapshot.swift LocalReview.swift -framework Cocoa -framework WebKit -o "$app/Contents/MacOS/MacScanner"
+installer_dir=$(mktemp -d)
+trap 'rm -rf "$installer_dir"' EXIT
+cp packaging/install-local.swift "$installer_dir/main.swift"
+xcrun swiftc -swift-version 5 -O -D SCANNER_UPDATER "$installer_dir/main.swift" UpdateRelease.swift packaging/VerifiedInstaller.swift -framework Cocoa -o "$app/Contents/MacOS/VerifiedInstaller"
+codesign --force --sign - "$app/Contents/MacOS/VerifiedInstaller"
+xcrun swiftc -swift-version 5 -O main.swift CareController.swift AppUpdates.swift UpdateRelease.swift ScanAccess.swift ScanHistory.swift DownloadSnapshot.swift LocalReview.swift -framework Cocoa -framework WebKit -o "$app/Contents/MacOS/MacScanner"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 echo "Built $app"

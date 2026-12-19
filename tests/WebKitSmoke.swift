@@ -8,6 +8,33 @@ func verifyScannerWindow() {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:folder) }
+        let checksum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let metadata = """
+        {"tag_name":"v1.11.0","draft":false,"prerelease":false,
+          "assets":[{"name":"Mac-Scanner-1.11.0-\(UpdateRelease.arch).dmg","size":3,"state":"uploaded","digest":"sha256:\(checksum)"}]}
+        """
+        func candidate(_ text: String, installed: String = "1.9.9") -> UpdateRelease? {
+            try? UpdateRelease.parse(Data(text.utf8),installed:installed)
+        }
+        guard let release = candidate(metadata), candidate(metadata,installed:"1.11.0") == nil,
+              candidate(metadata,installed:"2.0.0") == nil,
+              candidate(metadata.replacingOccurrences(of:"false",with:"true")) == nil,
+              candidate(metadata.replacingOccurrences(of:UpdateRelease.arch,with:"other")) == nil,
+              candidate(metadata.replacingOccurrences(of:"v1.11.0",with:"v1.11.0/extra")) == nil,
+              candidate(metadata.replacingOccurrences(of:"sha256:",with:"md5:")) == nil,
+              candidate(metadata.replacingOccurrences(of:":3,",with:":999999999,")) == nil,
+              (try? UpdateRelease.publisher()) == nil,
+              !UpdateRelease.allowsRedirect(URL(string:"https://github.com.invalid/update")!),
+              !UpdateRelease.allowsRedirect(URL(string:"http://objects.githubusercontent.com/file")!),
+              UpdateRelease.allowsRedirect(URL(string:"https://release-assets.githubusercontent.com/file")!)
+        else { exit(1) }
+        let bytes = folder.appendingPathComponent("update-test")
+        try Data("abc".utf8).write(to:bytes)
+        try release.verifyDigest(bytes)
+        try Data("abd".utf8).write(to:bytes)
+        guard (try? release.verifyDigest(bytes)) == nil else { exit(1) }
+        try FileManager.default.removeItem(at:bytes)
+        print("Release selection, publisher boundary, redirects and digest checks passed.")
         var watcher = DownloadSnapshot()
         let item = folder.appendingPathComponent("example.txt")
         try Data("existing".utf8).write(to:item)
