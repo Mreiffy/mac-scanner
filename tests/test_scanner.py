@@ -359,6 +359,18 @@ class ScannerTests(unittest.TestCase):
             care.execute(self.data, {"source":"vault","id":item["id"]}, "restore", str(target), [])
             self.assertEqual(target.read_text(), target.name)
 
+    def test_longer_retention_needs_consent_and_normal_memory_pressure(self):
+        engine = scanner.WindowEngine()
+        with patch.object(scanner.sys,"platform","darwin"), patch.object(
+                scanner.subprocess, "check_output",side_effect=["1\n","2\n",OSError()]) as status:
+            engine.set_retention(None)
+            engine.set_retention("yes")
+            self.assertEqual(engine.idle_seconds,30)
+            status.assert_not_called()
+            for expected in [300,30,30]:
+                engine.set_retention(True)
+                self.assertEqual(engine.idle_seconds,expected)
+
     def test_quick_rechecks_content_forks_and_versions_even_after_idle(self):
         file = self.files/"sample"
         file.write_text("first")

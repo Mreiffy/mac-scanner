@@ -289,6 +289,20 @@ def engine_key(database, definitions):
 class WindowEngine:
     idle_seconds = 30
 
+    def set_retention(self, requested):
+        # macOS also signals the native app if pressure rises during a scan.
+        self.idle_seconds = 30
+        if requested is not True or sys.platform != "darwin":
+            return
+        try:
+            pressure = subprocess.check_output(
+                ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                timeout=2, stderr=subprocess.DEVNULL, text=True)
+            if int(pressure) == 1:
+                self.idle_seconds = 300
+        except (ValueError, OSError, subprocess.SubprocessError):
+            pass
+
     def __init__(self):
         self.resources = contextlib.ExitStack()
         self.endpoint = None
@@ -1130,6 +1144,7 @@ def window_session(stream, emit):
             def checkpoint(settle, check_cancel):
                 return commands.checkpoint(request["id"], emit, settle, check_cancel)
 
+            engine.set_retention(request.get("keepReady"))
             result = run_scan(scope, roots, emit, window_engine=engine, wait=True, automatic=automatic,
                               checkpoint=checkpoint if request.get("id") else None)
             if result["state"] == "cancelled" and not engine.clean:

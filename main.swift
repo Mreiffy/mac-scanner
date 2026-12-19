@@ -19,6 +19,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var lastDownloadCheck: Date?
     private var downloadAccess: Bool?
     private var watchesDownloads: Bool { UserDefaults.standard.bool(forKey:"watchDownloads") }
+    private var keepReady: Bool { UserDefaults.standard.bool(forKey:"keepReady") }
     private var scanQueue: [ScanRequest] = []
     private var currentScanID = ""
     private var worker: Process? // Non-nil only during a scan.
@@ -264,7 +265,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard message.frameInfo.isMainFrame, message.webView === web,
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","watchDownloads"].contains(action) {
+        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","watchDownloads","keepReady"].contains(action) {
             if action == "care" { send(["event":"careError", "op":body["op"] ?? "", "requestID":body["requestID"] ?? "", "message":"Mac Scanner is closing."]) }
             else { error("Mac Scanner is closing.") }
             return
@@ -274,6 +275,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             if !ready && watchesDownloads { downloads.setEnabled(true) }
             if !ready { care.startProtection() }
             ready = true
+            send(["event":"enginePolicy","enabled":keepReady])
             sendDownloadStatus()
             sendHistory()
             sendDefinitionHealth()
@@ -281,6 +283,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
         case "localChecks": showLocalChecks()
         case "scheduleStatus": send(DailyScan.status())
+        case "keepReady":
+            guard let enabled = body["enabled"] as? Bool else { return }
+            UserDefaults.standard.set(enabled, forKey:"keepReady")
+            if !enabled {
+                if worker == nil { closeSession() } else { retireAfterScan = true }
+            }
+            send(["event":"enginePolicy","enabled":keepReady])
         case "watchDownloads":
             guard let enabled = body["enabled"] as? Bool else { return }
             guard enabled != watchesDownloads else { sendDownloadStatus(); return }
@@ -593,6 +602,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         do {
             var message: [String:Any] = ["id":scan.id, "scope":scan.scope, "paths":scan.paths]
             if scan.automatic { message["automatic"] = true }
+            if keepReady { message["keepReady"] = true }
             var request = try JSONSerialization.data(withJSONObject:message)
             request.append(10)
             if session?.process.isRunning != true {
