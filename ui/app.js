@@ -813,6 +813,16 @@ window.receiveScanner = function(event) {
       el("current-path").textContent = event.path;
       el("recent-item").hidden = !event.path;
       break;
+    case "downloadReport": {
+      const report=event.report;
+      if (!report) break;
+      if (report.saved===false) unsavedReports.set(report.id,report);
+      backgroundReports.set(report.id,report);
+      if (backgroundReports.size>30) backgroundReports.delete(backgroundReports.keys().next().value);
+      el("announce").textContent="New downloads · "+headline(report);
+      refreshControls();
+      break;
+    }
     case "savedReport": showResult(event.report); break;
     case "result": {
       const viewing = !el("working").hidden || !active;

@@ -17,6 +17,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private let downloads = DownloadWatcher()
     private var retries = DownloadRetries()
     private var activeDownloads: [String]?
+    private var priorityDownloads: ScanRequest?
+    private var manualScan = false
+    private var canLendEngine = false
     private var lastDownloadCheck: Date?
     private var downloadAccess: Bool?
     private var watchesDownloads: Bool { UserDefaults.standard.bool(forKey:"watchDownloads") }
@@ -252,6 +255,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard enabled != watchesDownloads else { sendDownloadStatus(); return }
             UserDefaults.standard.set(enabled, forKey:"watchDownloads")
             activeDownloads = nil
+            priorityDownloads = nil
             lastDownloadCheck = nil
             retries = DownloadRetries()
             downloadAccess = nil
@@ -287,6 +291,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
                 let paths = Set(roots)
                 guard paths.isDisjoint(with:retries.pending), paths.isDisjoint(with:activeDownloads ?? []),
+                      paths.isDisjoint(with:priorityDownloads?.paths ?? []),
                       !scanQueue.contains(where:{ $0.automatic && !paths.isDisjoint(with:$0.paths) }) else {
                     error("A check for these downloads is already pending. See New downloads for status."); return
                 }
@@ -395,8 +400,17 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             return
                         }
                         guard self.worker === task else { return }
+                        if event["event"] as? String == "downloadReport" {
+                            self.receivePriority(event)
+                            return
+                        }
+                        if event["event"] as? String == "progress" && self.manualScan {
+                            self.canLendEngine = true
+                            self.prioritizeDownloads()
+                        }
                         self.send(event)
                         if event["event"] as? String == "result" {
+                            self.recoverPriority()
                             self.worker = nil
                             if let report = event["report"] as? [String:Any], report["automatic"] as? Bool == true,
                                (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive {
@@ -419,6 +433,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             DispatchQueue.main.async {
                 if self.session?.process === task { self.closeSession() }
                 if self.worker === task {
+                    self.recoverPriority()
                     self.worker = nil
                     self.finishDownloads(nil)
                     self.scanError(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before saving a result. Start the scan again.")
@@ -454,7 +469,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         var status: [String:Any] = ["event":"downloadStatus", "enabled":watchesDownloads,
               "state":downloadAccess.map { $0 ? "ready" : "denied" } ?? "starting",
               "pending":retries.pending.count, "unchecked":retries.exhausted.count,
-              "checking":activeDownloads?.count ?? 0,
+              "checking":priorityDownloads?.paths.count ?? activeDownloads?.count ?? 0,
+              "priority":priorityDownloads != nil,
               "queued":scanQueue.filter { $0.automatic }.reduce(0) { $0 + $1.paths.count }]
         if let date = lastDownloadCheck { status["lastCheck"] = ISO8601DateFormatter().string(from:date) }
         if let due = retries.retryAt { status["retryAt"] = ISO8601DateFormatter().string(from:due) }
@@ -485,8 +501,52 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         retries.failed(paths, queued:queued, after:cooldown)
     }
 
+    // Reserve a small settled batch. The window worker accepts it only at a
+    // safe checkpoint and uses the existing engine after another definition check.
+    private func prioritizeDownloads() {
+        guard manualScan, canLendEngine, watchesDownloads, !cancelRequested, !awaitingQuit,
+              priorityDownloads == nil, let current = session, worker === current.process,
+              let next = scanQueue.first, next.automatic, next.paths.count <= 8,
+              var data = try? JSONSerialization.data(withJSONObject:[
+                "id":currentScanID, "batch":next.id, "priorityDownloads":next.paths
+              ] as [String:Any]) else { return }
+        priorityDownloads = scanQueue.removeFirst()
+        sendQueue()
+        data.append(10)
+        writeWorker(data, to:current)
+    }
+
+    private func recoverPriority() {
+        // The foreground job can finish or be cancelled before the worker
+        // reads the control. Never lose that batch or run a stale control.
+        manualScan = false
+        canLendEngine = false
+        guard let batch = priorityDownloads else { return }
+        priorityDownloads = nil
+        if watchesDownloads { queueDownloads(batch.paths) }
+    }
+
+    private func receivePriority(_ event: [String:Any]) {
+        guard let report = event["report"] as? [String:Any] else {
+            if let batch = priorityDownloads, event["id"] as? String == batch.id { recoverPriority() }
+            return
+        }
+        if let batch = priorityDownloads, event["id"] as? String == batch.id {
+            priorityDownloads = nil
+            activeDownloads = batch.paths
+            finishDownloads(report)
+        }
+        send(event)
+        if (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive {
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+        sendHistory()
+        sendDefinitionHealth()
+    }
+
     private func queueDownloads(_ paths: [String]) {
         guard watchesDownloads else { return }
+        defer { prioritizeDownloads() }
         if let index = scanQueue.firstIndex(where:{ $0.automatic }) {
             let known = Set(scanQueue[index].paths)
             scanQueue[index].paths.append(contentsOf:paths.filter { !known.contains($0) })
@@ -551,6 +611,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     private func launch(_ scan: ScanRequest, queued: Bool) {
         currentScanID = scan.id
+        manualScan = !scan.automatic
+        canLendEngine = false
         activeDownloads = scan.automatic && watchesDownloads ? scan.paths : nil
         if activeDownloads != nil { sendDownloadStatus() }
         cancelRequested = false

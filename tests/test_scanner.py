@@ -667,6 +667,50 @@ class ScannerTests(unittest.TestCase):
         report = json.loads(next((state/"history").glob("*.json")).read_bytes())
         self.assertEqual(report["state"],"cancelled")
 
+    def test_priority_downloads_recheck_definitions_and_use_only_matching_engine(self):
+        downloads = self.root/"Downloads"
+        downloads.mkdir()
+        sample = downloads/"new"
+        sample.write_text("test data")
+        self.data.mkdir()
+        engine = SimpleNamespace(key="verified",endpoint="socket")
+        def run():
+            return scanner.run_scan("custom",[sample],lambda _:None,self.data,automatic=True,borrowed=engine)
+        with (self.data/"scan.lock").open("a") as foreground, \
+             patch.object(Path,"home",return_value=self.root), \
+             patch.object(scanner,"engine_key",return_value="verified") as key, \
+             patch.object(scanner,"update_definitions",return_value={"versions":{}}) as update, \
+             patch.object(scanner,"private_engine",side_effect=AssertionError("second engine")), \
+             patch.object(scanner,"inspect_file",return_value=("clear","")) as inspect:
+            scanner.fcntl.flock(foreground,scanner.fcntl.LOCK_EX)
+            report = run()
+            self.assertTrue(report["engine_reused"] and report["automatic"] and report["priority"])
+            self.assertEqual((report["state"],report["checked"],report["skipped"]),("finished",1,0))
+            for lock in ("definitions.lock","preflight-scan.lock"):
+                with (self.data/lock).open("a") as held:
+                    scanner.fcntl.flock(held,scanner.fcntl.LOCK_EX)
+                    with self.assertRaises(scanner.DeferDownloads):
+                        run()
+            key.return_value = "updated"
+            with self.assertRaises(scanner.DeferDownloads):
+                run()
+            self.assertEqual((update.call_count,inspect.call_count),(2,1))
+            self.assertEqual(len(list((self.data/"history").glob("*.json"))),1)
+            key.return_value = "verified"
+            update.side_effect = RuntimeError("offline")
+            self.assertIn("definition_failure",run())
+            self.assertEqual(inspect.call_count,1)
+
+    def test_priority_commands_are_scoped_to_the_current_scan_and_downloads(self):
+        commands = scanner.WindowCommands(None)
+        order = []
+        message = {"priorityDownloads":["/elsewhere"],"batch":"batch","id":"running"}
+        with patch.object(commands,"receive",side_effect=[dict(message,id="other"),message,None]), \
+             patch.object(scanner,"run_scan",side_effect=AssertionError("outside Downloads")):
+            commands.checkpoint("running",order.append,lambda:order.append("settled"),
+                                priority=lambda req:scanner.priority_downloads(req,None,order.append))
+        self.assertEqual(order,["settled",{"event":"downloadReport","id":"batch"}])
+
     def test_before_opening_is_independent_and_never_expands_a_selection(self):
         self.data.mkdir()
         item = self.files / "example.txt"

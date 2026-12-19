@@ -401,6 +401,16 @@ func verifyScannerWindow() {
             if (document.querySelector('#work-title').textContent !== 'Scan paused' ||
                 document.querySelector('#activity-state').textContent !== 'Scan paused' ||
                 document.querySelector('#pause').textContent !== 'Resume scan') return false;
+            const monitor = document.querySelector('#watch-downloads');
+            if (!window.prioritySent) {
+              if (monitor.disabled) return false;
+              if (monitor.getAttribute('aria-checked') !== 'true') { monitor.click(); return false; }
+              window.prioritySent=true;
+              return "priority-download";
+            }
+            if (![...backgroundReports.values()].some(report=>report.priority && report.checked===1)) return false;
+            if (monitor.disabled) return false;
+            if (monitor.getAttribute('aria-checked') === 'true') { monitor.click(); return false; }
             window.sentResume = true;
             document.querySelector('#pause').click();
             return false;
@@ -523,11 +533,18 @@ func verifyScannerWindow() {
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
-            if let marker = result as? String, ["settle-download","retry-download"].contains(marker) {
+            if let marker = result as? String, ["settle-download","retry-download","priority-download"].contains(marker) {
                 let folder = home.appendingPathComponent("Downloads")
                 let app = NSApp.delegate as? ScannerApp
                 do {
-                    if marker == "settle-download" {
+                    if marker == "priority-download" {
+                        var snapshot = DownloadSnapshot()
+                        try snapshot.changes(in:folder)
+                        try Data("Fixture".utf8).write(to:folder.appendingPathComponent("priority-test.txt"),options:.withoutOverwriting)
+                        try snapshot.changes(in:folder)
+                        try snapshot.changes(in:folder)
+                        app?.receiveDownloads(snapshot)
+                    } else if marker == "settle-download" {
                         // The actual OS event and second observation must arrive
                         // before the fallback poll. Do not inject a snapshot.
                         try Data("Fixture".utf8).write(to:folder.appendingPathComponent("watch-test.txt"),options:.withoutOverwriting)
