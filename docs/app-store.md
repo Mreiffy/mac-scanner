@@ -20,6 +20,8 @@ Fernwatch is the working name for the sandboxed edition. It has a separate bundl
 
 Manual checks and recovery remain available without a subscription. Folder watch requires an explicit folder selection, including after relaunch. It checks files directly inside the folder at roughly 20-second intervals and waits for two stable observations. It skips common partial download names, links, directories, cloud placeholders and hidden files. Activity while the app is closed is outside its coverage. A file can open before it is inspected. Do not market the app as real-time prevention, a phishing blocker or a guarantee against compromise.
 
+While Folder watch is active, definition failures retry after roughly 1, 5 and 15 minutes, respecting any later FreshClam cooldown. Folder watch shows pending checks and reports files still unchecked after three retries. Stopping Folder watch or quitting clears pending checks. Select the affected files for a manual scan.
+
 ## Build and validate
 
 Use a Mac with full Xcode, the macOS 15 SDK or newer and network access. The deployment target is macOS 14.8 or later. Open `Fernwatch.xcodeproj` and select the shared Fernwatch scheme. For local checks without a distribution identity, run from the repository root.

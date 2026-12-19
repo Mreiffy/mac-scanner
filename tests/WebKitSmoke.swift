@@ -19,7 +19,40 @@ func verifyScannerWindow() {
         try Data("completed".utf8).write(to:item)
         guard try watcher.changes(in:folder).isEmpty, try watcher.changes(in:folder) == [item.path],
               try watcher.changes(in:folder).isEmpty else { exit(1) }
-        print("Download monitoring verified on disposable files.")
+        let now = Date()
+        var retries = DownloadRetries()
+        let cooldown = now.addingTimeInterval(3600)
+        retries.failed([item.path, item.path], queued:[], after:cooldown, now:now)
+        let other = folder.appendingPathComponent("also.txt")
+        try Data("Another file".utf8).write(to:other)
+        try watcher.changes(in:folder)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:now).isEmpty && retries.pending.count == 2)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown.addingTimeInterval(-1)).isEmpty)
+        let recovered = retries.collect(watcher,now:cooldown)
+        precondition(Set(recovered) == [item.path,other.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        retries.forget(recovered)
+        for delay: TimeInterval in [60,300,900] {
+            retries.failed([item.path],queued:[other.path],after:nil,now:now)
+            precondition(retries.retryAt == now.addingTimeInterval(delay))
+            let due = retries.collect(watcher,now:now.addingTimeInterval(delay))
+            precondition(Set(due) == [item.path,other.path])
+        }
+        retries.failed([item.path],queued:[],after:nil,now:now)
+        precondition(retries.exhausted == [item.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        try Data("Replacement".utf8).write(to:item)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown).isEmpty)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown) == [item.path] && retries.exhausted.isEmpty)
+        retries.failed([item.path,other.path],queued:[],after:cooldown,now:now)
+        retries.forget([other.path]) // A cancelled batch stays cancelled.
+        try FileManager.default.removeItem(at:item)
+        try FileManager.default.createSymbolicLink(at:item,withDestinationURL:other)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown).isEmpty && retries.pending.isEmpty)
+        print("Download monitoring, bounded retries, cancellation and replacement verified on disposable files.")
     } catch { print(error); exit(1) }
     // Intel CI sometimes takes most of a minute to open the native panels
     // and finish the worker handoffs. Check for stalled steps separately.
