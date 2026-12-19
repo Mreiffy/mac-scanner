@@ -96,8 +96,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")
-    emit(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
-         seconds=2, reused=0, bytes=4194304, inFlight=3, inFlightBytes=16777216)
+    progress = dict(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
+                    seconds=2, reused=0, bytes=4194304, inFlight=3, inFlightBytes=16777216)
+    emit(**progress)
     for line in sys.stdin:
         control = json.loads(line)
         assert control["id"] == scan_id
@@ -111,3 +112,5 @@ if __name__ == "__main__":
             emit(event="downloadReport",report=report,id=control["batch"])
             continue
         emit(event="scanPaused",paused=control["paused"],id=scan_id)
+        if not control["paused"]:
+            emit(**progress)

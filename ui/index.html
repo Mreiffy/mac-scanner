@@ -141,6 +141,12 @@
           <path d="M91 137Q97 120 100 95" stroke="#d4edaf" stroke-width="2.5" fill="none" stroke-linecap="round"/>
         </g>
         <g class="dial-sweep">
+          <g id="file-lights" fill="#ecffc6" stroke="#92ecac" stroke-width="5" stroke-opacity=".23">
+            <circle cx="100" cy="30" r="3"/><circle cx="100" cy="170" r="3"/>
+            <circle cx="30" cy="100" r="3"/><circle cx="170" cy="100" r="3"/>
+            <circle cx="50.5" cy="50.5" r="3"/><circle cx="149.5" cy="149.5" r="3"/>
+            <circle cx="149.5" cy="50.5" r="3"/><circle cx="50.5" cy="149.5" r="3"/>
+          </g>
           <g clip-path="url(#crest-clip)"><rect class="scan-light" x="55" y="76" width="90" height="48" fill="url(#beam)"/></g>
           <g class="scan-line" stroke="#efffc7" stroke-linecap="round">
             <path d="M47 100H153" stroke-width="5" opacity=".16"/><path d="M47 100H153" stroke-width="1.5"/>
@@ -156,7 +162,7 @@
     </ol>
     <p id="stage-note" class="stage-note"></p>
     <div id="counts" class="metrics"></div>
-    <div id="workload" hidden><span id="scan-speed"></span><span id="estimate"></span></div>
+    <div id="workload" hidden><div><span id="in-flight"></span><span id="scan-speed"></span></div><span id="estimate"></span></div>
     <div id="recent-item" hidden><span>Latest item</span><p class="path" id="current-path" dir="auto"></p></div>
     </div>
     <div class="scan-actions">

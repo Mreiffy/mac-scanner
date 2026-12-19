@@ -145,6 +145,11 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .dial-orbit, .dial-core { transform-origin: center; }
 #working:is([data-paused],[data-cancelling],[data-phase="waiting"]) .scan-dial * { animation-play-state: paused; }
 .dial-sweep, .dial-pause { display: none; }
+#file-lights circle { opacity: 0; }
+#file-lights .active { opacity: 1; }
+#working:is([data-cancelling],[data-paused],[data-stale]) #in-flight { display: none; }
+#working[data-stale] #file-lights { display: none; }
+#in-flight:not(:empty)::after { content: " · "; }
 #working[data-phase="scanning"]:not([data-paused],[data-cancelling]) .dial-sweep,
 #working[data-paused]:not([data-cancelling]) .dial-pause { display: inline; }
 #working[data-paused] .sprig { display: none; }
@@ -353,6 +358,7 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   #working[data-phase="updating"] .dial-orbit { animation-duration: 7s; }
   #working[data-phase="loading"] .dial-core { animation: prepare-engine 1.6s ease-in-out infinite alternate; }
   .scan-light, .scan-line { animation: inspect-crest 2.4s cubic-bezier(.42,0,.58,1) infinite alternate; }
+  #file-lights circle { transition: opacity 380ms ease-out; }
   #outcome-mark[data-outcome="clear"] .check { animation: draw-check 480ms ease-out; }
 }
 @keyframes folder-settle { from { transform: translateY(4px) rotate(-1deg); } to { transform: none; } }
