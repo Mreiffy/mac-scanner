@@ -23,6 +23,7 @@ import struct
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanner
+import ai_policy
 
 ROOT = Path(__file__).resolve().parent
 FEED = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/main/definitions/skill-rules.json"
@@ -150,7 +151,7 @@ def current_rules(state):
         raise Incomplete("rule_refresh_failed") from None
 
 
-def check_text(data, rules, findings):
+def check_text(data, rules, findings, name=""):
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -161,12 +162,18 @@ def check_text(data, rules, findings):
         return
     if any(unicodedata.category(c) == "Cf" for c in text):
         findings.add("hidden-formatting")
+        text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    if name.lower().endswith((".toml", ".json")):
+        findings.update(ai_policy.configuration(data, name))
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
     for rule in rules["rules"]:
         if any(t.casefold() in normalized for t in rule["any"]):
             findings.add(rule["id"])
+    for reason, markers in ai_policy.EXTRA.items():
+        if any(marker in normalized for marker in markers):
+            findings.add(reason)
 
 
 def inspect(data, path, media, rules, require_package):
@@ -175,7 +182,7 @@ def inspect(data, path, media, rules, require_package):
         if require_package: raise Incomplete("complete_skill_zip_required")
         if not path.lower().endswith((".md",".markdown")) or media in ("text/html","application/zip") or not data.strip():
             raise Incomplete("expected_markdown_or_zip")
-        check_text(data,rules,hits)
+        check_text(data,rules,hits,Path(path).name)
         return "document", 1, hits
     count = size = 0
     seen, directories, files = set(), set(), set()
@@ -221,7 +228,7 @@ def inspect(data, path, media, rules, require_package):
             if parts[-1] == "SKILL.md" and content.strip(): manifest = True
             if mode & 0o111 or Path(parts[-1]).suffix.lower() not in TEXT_FILES:
                 hits.add("additional-code-or-binary")
-            check_text(content,rules,hits)
+            check_text(content,rules,hits,parts[-1])
     if not count or (require_package and not manifest): raise Incomplete("skill_manifest_missing")
     return "archive", count, hits
 

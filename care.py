@@ -733,6 +733,10 @@ def execute_checked(state, ref, action, target, expected):
 
 def dispatch(req, state, progress=lambda message: None, reseal=True):
     op = req["op"]
+    if op in ("aiAudit", "aiSelection"):
+        from security_review import review_ai
+        progress("Reviewing local instructions and tool permissions…")
+        return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None)
     if op == "ruleRefresh":
         from skill_preflight import current_rules
         rules = current_rules(state)

@@ -94,6 +94,17 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .secondary { background: white; border-color: #b8c6b8; }
 .secondary:hover:enabled { background: var(--pale); }
 .section-heading { font-size: 17px; margin: 22px 0 9px; }
+.protection-grid { margin-top: 10px; }
+.protection-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 14px; padding: 10px 16px; background: #edf3e9; border-radius: 12px; }
+.protection-link[data-warning=true] { background: #fff0dc; color: #763415; }
+.protection-link .text-button { font-size: 13px; padding: 2px 0; text-align: left; }
+.protection-panel .automatic-option, .protection-result { border-top: 1px solid var(--line); padding: 14px 0 0; margin-top: 16px; }
+.protection-result > strong { color: var(--green); }
+.protection-result[data-warning=true] > strong { color: #8c4316; }
+.risk-entry { border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
+.risk-entry summary { cursor: pointer; color: var(--green); }
+.risk-entry summary span { margin-left: 12px; }
+.risk-entry p { margin: 8px 0; font-size: 14px; }
 .summary-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px; }
 .summary-card, #definition-health summary { display: flex; align-items: center; text-align: left; gap: 11px; padding: 15px; }
 .summary-card { min-width: 0; width: 100%; }
