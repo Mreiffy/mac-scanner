@@ -401,6 +401,9 @@ func verifyScannerWindow() {
             if (document.querySelector('#work-title').textContent !== 'Scan paused' ||
                 document.querySelector('#activity-state').textContent !== 'Scan paused' ||
                 document.querySelector('#pause').textContent !== 'Resume scan') return false;
+            if (getComputedStyle(document.querySelector('.dial-pause')).display === 'none' ||
+                getComputedStyle(document.querySelector('.dial-orbit')).animationPlayState !== 'paused')
+              throw Error("Scan dial did not pause");
             const monitor = document.querySelector('#watch-downloads');
             if (!window.prioritySent) {
               if (monitor.disabled) return false;
@@ -424,11 +427,12 @@ func verifyScannerWindow() {
             return false;
           }
           if (!window.cancelledScan) {
-            const loupe = getComputedStyle(document.querySelector('.loupe'));
+            const sweep = getComputedStyle(document.querySelector('.scan-line'));
             const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
             if (document.querySelector('.stages [aria-current="step"]')?.dataset.phase !== 'scanning' ||
                 document.querySelectorAll('.stages .complete').length !== 2 ||
-                loupe.display === 'none' || loupe.animationName !== (reduced ? 'none' : 'examine') ||
+                getComputedStyle(document.querySelector('.dial-sweep')).display === 'none' ||
+                sweep.animationName !== (reduced ? 'none' : 'inspect-crest') || sweep.animationPlayState !== 'running' ||
                 document.querySelector('#working').hidden || document.querySelector('#work-scope').textContent !== 'Full scan' ||
                 document.querySelector('#activity-state').textContent !== 'Scan running' ||
                 document.querySelector('#show-care').disabled ||
@@ -440,6 +444,9 @@ func verifyScannerWindow() {
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
             window.cancelledScan = true;
             document.querySelector('#cancel').click();
+            if (getComputedStyle(document.querySelector('.dial-sweep')).display !== 'none' ||
+                !document.querySelector('#scan-rate').hidden)
+              throw Error("Activity continued during cancellation");
             return false;
           }
           if (!window.closedReport) {

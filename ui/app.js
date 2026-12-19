@@ -12,11 +12,11 @@ const scopes = {
   custom: ["Files & folders", "Choose files or folders, or drag them here from Finder."]
 };
 const phases = {
-  starting: ["Starting scan", "Opening the local scan worker."],
+  starting: ["Starting scan", "Getting ready to check files on this Mac."],
   waiting: ["Waiting for the scanner", "Another local check is using ClamAV. This scan will start automatically."],
-  updating: ["Updating definitions", "Checking ClamAV’s official databases. The first download can take a few minutes."],
-  loading: ["Preparing the scanner", "The definition check passed. Getting the detection engine ready."],
-  scanning: ["Scanning your files", "You can keep using your Mac while the scan runs."]
+  updating: ["Checking for updates", "Checking ClamAV’s official threat lists. The first download can take a few minutes."],
+  loading: ["Preparing the scanner", "The update check passed. Getting the detection engine ready."],
+  scanning: ["Scanning your files", "You can keep working. We’ll show the results here."]
 };
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
 let scanID, scanQueue = [], scanSubmitting = false, scanFromReview = false;
@@ -102,6 +102,7 @@ function refreshActivity() {
   const taskLabel = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0];
   status.textContent = taskLabel || (pending ? review : skills.length ? skillNotice : localAlerts.length ? "Security review" : unread ? completed : "Idle");
   status.dataset.state = entries.length ? "busy" : pending || skillAlert || localAlerts.length ? "attention" : unread || skills.length ? "new" : "idle";
+  if (active && entries.length === 1 && (el("working").dataset.paused || el("working").dataset.cancelling)) status.dataset.state = "idle";
   const badge = el("review-badge");
   badge.hidden = !pending;
   badge.textContent = pending || "";
@@ -810,7 +811,7 @@ window.receiveScanner = function(event) {
       lastProgressTime = performance.now();
       el("stage-note").hidden = true;
       stats(el("counts"), event);
-      showPerformance(event);
+      if (!el("working").dataset.paused) showPerformance(event);
       el("current-path").textContent = event.path;
       el("recent-item").hidden = !event.path;
       break;
@@ -889,6 +890,8 @@ el("cancel").onclick = () => {
     el("cancel").disabled = true;
     el("pause").hidden = true;
     el("cancel").textContent = "Cancelling…";
+    el("scan-rate").hidden = true;
+    el("estimate").textContent = "";
     refreshActivity();
     el("stage-note").hidden = true;
     el("work-title").textContent = "Cancelling scan";
