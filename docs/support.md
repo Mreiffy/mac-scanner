@@ -1,5 +1,14 @@
 # Mac Scanner and Fernwatch support
 
+## If a local check needs attention
+
+- **AI security** explains what a skill or integration can do. Check the source, restrict its permissions and remove unnecessary tools from your assistant’s settings. A warning alone does not establish malware. If a configuration is incomplete, inspect it manually before enabling it.
+- **Startup & add-ons** shows requested extension permissions and launch definitions. Investigate unexpected changes in the original app or browser. Save a new comparison only after reviewing the items.
+- **Scan before opening** checks a selected file and leaves it closed. New downloads are monitored only while the direct app is running and the setting is enabled. If a report is incomplete, resolve the access or definition problem and check again before use.
+- **Keep scanner ready** can reduce waiting between scans. Turn it off under Scan settings to release idle memory. A first scan still needs to load the databases.
+- **App updates** require the same publisher and Apple verification. If verification fails, keep the current installation. Local builds require a manual rebuild. Never disable Gatekeeper to work around an update error.
+
+
 ## Check a file
 
 Keep the item closed. Choose it in the scanner, or choose its containing folder if you may want to quarantine a detection. A check can take longer on first use while the engine downloads databases. If an update fails, verify internet access and retry later. The malware scan stops when the three databases cannot be confirmed.

@@ -228,7 +228,11 @@ finally:
     print("Inspection benchmark (520 files, warm engine, 5 trials per mode)", json.dumps(comparison),flush=True)
     print("Quick scan phase timings", json.dumps(report["timing"]),flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary: print(measurement, file=summary)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("### Local scan fixtures\n\n"+measurement+"\n",file=summary)
+            print("Quick phases in seconds",json.dumps(report["timing"]),file=summary)
+            print("\n520-file connection comparison in milliseconds",json.dumps(comparison),file=summary)
+            print("\nClamAV database versions",json.dumps(report["definitions"]["versions"]),file=summary)
 
 
 if __name__ == "__main__":

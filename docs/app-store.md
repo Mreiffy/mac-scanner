@@ -10,11 +10,11 @@ Fernwatch is the working name for the sandboxed edition. It has a separate bundl
 | --- | --- | --- |
 | Local file and folder checks | User selects locations in the macOS picker | Quick, full, home and selected scans |
 | Malware signatures | FreshClam checks daily, main and bytecode before each scan | Same three checks |
-| AI skills | Select an unpacked skill folder. Bundled rules check Markdown through 2 MiB. | Preflight public Markdown, repositories and ZIPs with a refreshed rule feed |
+| AI skills | Select an unpacked skill folder. Bundled rules check Markdown through 2 MiB. | Local permission and instruction checks, plus preflight for public Markdown, repositories and ZIPs |
 | Link and extension checks | Offline format and permission review | Same |
 | Remediation | Confirm quarantine and restore in the original folder | Quarantine, restore, Trash and confirmed deletion |
 | Reports | Last 30 in memory until quit | Local history on disk |
-| Monitoring | Optional Pro subscription for one selected folder while open | Optional Downloads checks and scheduled Quick Scan |
+| Monitoring | Optional Pro subscription for one selected folder while open | Optional Downloads events, AI and startup checks while open and scheduled Quick Scan |
 | Maintenance and software management | Excluded | Mac care, cleanup, uninstallation and updates |
 | App updates | Mac App Store for distribution | Direct release checks |
 
@@ -50,8 +50,8 @@ The shared scheme uses local examples in `store/Fernwatch.storekit`. StoreKit su
 | Product ID | Period | Example US price | Sharing |
 | --- | --- | ---: | --- |
 | io.github.mreiffy.fernwatch.pro.monthly | Month | $4.99 | Individual |
-| io.github.mreiffy.fernwatch.pro.annual | Year | $39.99 | Individual |
-| io.github.mreiffy.fernwatch.family.annual | Year | $69.99 | Family Sharing |
+| io.github.mreiffy.fernwatch.pro.annual | Year | $29.99 | Individual |
+| io.github.mreiffy.fernwatch.family.annual | Year | $49.99 | Family Sharing |
 
 The app filters incompatible periods and hides the family product unless Apple reports it as shareable. Verify Apple's implications of enabling Family Sharing before making that decision. Test purchases, decline, pending approval, refunds, upgrades, expiration, sharing, offline behavior and Restore Purchases with an App Store sandbox account and TestFlight before release. Local StoreKit simulations do not establish production billing.
 
