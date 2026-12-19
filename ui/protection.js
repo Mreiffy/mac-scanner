@@ -41,6 +41,28 @@ function reviewHeadline(value) {
   if (value.limited || value.skipped) return "Check incomplete";
   return value.checked ? "No risk rules matched" : "No matching files found";
 }
+function reviewWarning(state) {
+  const value=state.value;
+  return Boolean(state.issue || value?.flagged || value?.skipped || value?.limited || value?.removed);
+}
+function localActivity(entries) {
+  const alerts=[];
+  if (checkingOneFile) entries.push(["Checking file",()=>{
+    showScreen("home");
+    el("before-open").focus();
+  },el("before-open-status").textContent]);
+  for (const [op,state] of Object.entries(securityChecks)) {
+    const open=()=>{
+      goCare(op==="startupAudit" ? "startup" : "skills");
+      const target=el(op+(state.busy ? "-action" : "-result"));
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:"nearest"});
+    };
+    if (state.busy) entries.push([state.label,open,state.progress || "Checking…"]);
+    else if (reviewWarning(state)) alerts.push([state.label,open,state.issue || reviewHeadline(state.value)]);
+  }
+  return alerts;
+}
 function runLocalCheck(op) {
   if (securityChecks[op].busy) return;
   send("care",{op});
@@ -59,8 +81,8 @@ function renderReviewResult(box,op,previousCount) {
   if (state.issue) box.append(node("p",state.issue,"report-warning"));
   if (!value) return;
   const panel=node("section","","protection-result");
-  panel.dataset.warning=String(Boolean(value.flagged || value.limited || value.skipped));
-  panel.append(node("strong",state.label+" · "+reviewHeadline(value)));
+  panel.dataset.warning=String(reviewWarning(state));
+  panel.append(node("strong",(state.issue ? "Previous result · " : "")+state.label+" · "+reviewHeadline(value)));
   const summary=[value.checked+" checked",value.skipped+" incomplete",stamp(value.finished)];
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
@@ -69,7 +91,7 @@ function renderReviewResult(box,op,previousCount) {
         (value.removed==null ? " · Removal check incomplete" : " · "+value.removed+" removed") :
       "No comparison saved. Review this list before saving it on this Mac.";
     panel.append(node("p",comparison,"meta"));
-    if (value.canSave) panel.append(control(value.reference ? "Replace comparison…" : "Save comparison…",
+    if (value.canSave && !state.issue) panel.append(control(value.reference ? "Replace comparison…" : "Save comparison…",
       ()=>send("care",{op,saveReference:true}),"text-button"));
   }
   if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
@@ -102,7 +124,7 @@ function updateSecurity(op) {
     const button=card.querySelector("button");
     button.textContent=state.busy ? "Checking…" : state.issue ? "Check incomplete" :
       state.value ? reviewHeadline(state.value) : op==="startupAudit" ? "Review changes" : "Review tools and permissions";
-    card.dataset.warning=String(Boolean(state.issue || state.value?.flagged || state.value?.skipped || state.value?.limited || state.value?.removed));
+    card.dataset.warning=String(reviewWarning(state));
   }
   const action=el(op+"-action"), result=el(op+"-result");
   if (!action || !result) return;
@@ -147,6 +169,7 @@ function protectionPanel(box, ops, title, description, monitoring) {
   for (const key of ops) {
     const result=node("div","");
     result.id=key+"-result";
+    result.tabIndex=-1;
     result.setAttribute("aria-live","polite");
     card.append(result);
     updateSecurity(key);
@@ -157,12 +180,17 @@ function receiveSecurity(event) {
   if (event.event==="careProtection") state.enabled=event.enabled;
   else {
     state.busy=event.event==="careProgress";
+    state.progress=state.busy ? event.message : "";
     state.issue=event.event==="careError" ? event.message : "";
     if (event.event==="careData") {
       state.value=event.value;
     }
   }
   updateSecurity(event.op);
+  refreshActivity();
+  if (event.op==="aiSelection" && event.event==="careData" && !el("care").hidden && careTab==="skills") {
+    el("aiSelection-result")?.scrollIntoView({block:"nearest"});
+  }
 }
 
 let checkingOneFile=false;
@@ -171,12 +199,15 @@ el("before-open").onclick=()=>send("care",checkingOneFile ?
 function receiveFileCheck(e) {
   const box=el("before-open-status");
   checkingOneFile=e.event==="careProgress";
+  if (!checkingOneFile) refreshActivity();
   el("before-open").textContent=checkingOneFile ? "Cancel file check" : "Scan before opening…";
   if (e.event==="careIdle") return;
   box.hidden=false;
   box.replaceChildren();
   if (checkingOneFile || e.event==="careError") {
     box.textContent=e.message || "Checking file…";
+    box.dataset.warning=String(!checkingOneFile);
+    refreshActivity();
     return;
   }
   const r=e.value;
