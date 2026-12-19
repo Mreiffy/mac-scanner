@@ -76,6 +76,12 @@ Results include signature names, paths, and **Scan coverage**. Expand a category
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
 - For older reports that lack file identity information, run a fresh scan before removal. An older quarantine entry without a content checksum can be restored and rescanned before permanent deletion. Cross-volume quarantine and multiply linked files require separate review.
 
+## Startup & add-ons
+
+Review the plists in your own and shared LaunchAgents folders and shared LaunchDaemons, plus installed extension manifests for Chrome, Chromium, Edge and Brave in Default and numbered profiles. Optional and requested permissions can differ from active grants. Safari, Firefox, login items managed by other mechanisms and the code behind each entry are outside this review. Use **Links & extensions** to check an individual unpacked manifest.
+
+**Save comparison** asks for confirmation, checks the list again and stores only local hashes of paths, file contents and modes with the date. A saved comparison never suppresses permission warnings. Incomplete checks disable saving and removal counts. The optional watch repeats every minute while open. The app can draw attention to new signals. Review changes in the original app or browser before removing anything.
+
 ## AI security
 
 **Check this Mac** reviews supported Claude Code, Claude Desktop, Codex, shared agent, Cursor, VS Code, ChatGPT skills and MCP locations listed in [security_review.py](security_review.py). **Choose files or folders** covers project-specific instructions and manifests, including AGENTS.md, CLAUDE.md and SKILL.md. The optional switch checks the installed locations once per minute while the app stays open. It does not monitor selected folders or conversations.

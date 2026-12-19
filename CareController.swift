@@ -16,12 +16,14 @@ final class CareController {
     private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
-    private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening"]
+    private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
     static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]).union(localChecks)
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
     private var automatic = Set<String>()
-    private let monitors = ["aiAudit"]
+    private let monitors = ["aiAudit", "startupAudit"]
+    private var startupToken: String?
+    private var lastSignals = [String:Set<String>]()
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
@@ -238,24 +240,54 @@ final class CareController {
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
-        case "aiAudit", "aiSelection", "beforeOpening":
+        case "aiAudit", "aiSelection", "beforeOpening", "startupAudit":
+            let saving = op == "startupAudit" && body["saveReference"] as? Bool == true
             func review(_ paths: [String]) {
+                var request: [String:Any] = ["op":op,"paths":paths]
+                if saving {
+                    guard let token = self.startupToken else { fail("Complete another check first."); return }
+                    request["baseline"] = token
+                }
                 self.emit(["event":"careProgress","message":"Reading local files…"], for:key)
-                self.query(["op":op,"paths":paths], key:key) { result in
+                self.query(request, key:key) { result in
                     var value = result
+                    if op == "startupAudit" {
+                        self.startupToken = value.removeValue(forKey:"baselineToken") as? String
+                        value["canSave"] = self.startupToken != nil
+                    }
                     var files = [String:URL]()
+                    var previous = [String:String]()
+                    for (id, file) in self.reviewFiles[key] ?? [:] { previous[file.path] = id }
+                    var signals = Set<String>()
                     value["rows"] = (result["rows"] as? [[String:Any]] ?? []).map { row -> [String:Any] in
                         var entry = row
                         if let path = entry.removeValue(forKey:"path") as? String {
-                            let id = UUID().uuidString
+                            let id = previous[path] ?? UUID().uuidString
                             files[id] = URL(fileURLWithPath:path)
                             entry["id"] = id
+                            for reason in row["reasons"] as? [String] ?? [] where reason != "reference-only" {
+                                signals.insert(id + "/" + reason)
+                            }
                         }
                         return entry
+                    }
+                    if self.monitors.contains(op) {
+                        if self.automatic.contains(op), !NSApp.isActive,
+                           !signals.isSubset(of:self.lastSignals[key] ?? []) {
+                            NSApp.requestUserAttention(.informationalRequest)
+                        }
+                        self.lastSignals[key] = signals
                     }
                     self.reviewFiles[key] = files
                     reply(["event":"careData","value":value])
                 }
+            }
+            if saving {
+                guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }
+                confirm(key:key, title:"Save this list for comparison?",
+                        body:"Replace the local comparison with fingerprints of these startup files and extension manifests. This does not grant trust or suppress permission warnings.",
+                        button:"Save comparison") { review([]) }
+                return
             }
             if op != "aiSelection" && op != "beforeOpening" { review([]); return }
             guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }

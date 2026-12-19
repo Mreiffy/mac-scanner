@@ -9,6 +9,9 @@ import fixture_care_core as care
 
 # The UI test has no network dependency. Live tests exercise both official sources.
 import skill_preflight
+import system_review
+from functools import partial
+system_review.review_startup = partial(system_review.review_startup,library=care.HOME/"test-library")
 def rules(state):
     if (care.HOME / "hold-refresh").exists():
         (care.HOME / "refresh-running").touch()

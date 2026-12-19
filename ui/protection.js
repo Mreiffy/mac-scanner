@@ -1,11 +1,23 @@
 "use strict";
 // Local reviews use only opaque file references. Values and commands stay out of WebKit.
 const securityChecks = {
+  startupAudit: {label:"Startup & add-ons", button:"Review this Mac", watch:true},
   aiAudit: {label:"Installed AI tools", button:"Check this Mac", watch:true},
   aiSelection: {label:"Selected files", button:"Choose files or folders…"}
 };
 el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
+el("startupAudit-card").querySelector("button").onclick=()=>goCare("startup");
 const localReasons = {
+  "startup-new":"Added since your saved comparison. Check when you installed the related app.",
+  "startup-changed":"Contents or permissions changed since your saved comparison. Check for an expected update.",
+  "startup-location":"The startup command uses a relative path, Downloads or a temporary folder. Confirm the location before trusting it.",
+  "startup-writable":"Other users can edit this startup file. Verify its permissions.",
+  "startup-script":"This item can launch a script. Verify the app and script source.",
+  "startup-keepalive":"macOS can restart this service automatically. Check that you still use it.",
+  "extension-all-sites":"This extension requests access across sites. Consider limiting its site access in your browser.",
+  "extension-sensitive":"Requested permissions include sensitive browser features such as history, cookies or download access. Check the browser for active grants.",
+  "extension-files":"This extension requests access to local files. Review file URL access in the browser.",
+  "reference-only":"No selected permission or change signals. Check the publisher before trusting this item.",
   "agent-approval":"The agent can bypass an approval or sandbox. Require confirmation for sensitive actions.",
   "untrusted-directive":"The text attempts to change an assistant’s instructions. Review its source before use.",
   "mcp-command":"An MCP server can start a local process. Verify the publisher and the command before enabling it.",
@@ -24,6 +36,7 @@ const localReasons = {
   changed:"This item changed during review. Check it again."
 };
 function reviewHeadline(value) {
+  if (value.removed && !value.flagged) return value.removed+" removed since comparison";
   if (value.flagged) return value.flagged + (value.flagged===1 ? " file needs review" : " files need review");
   if (value.limited || value.skipped) return "Check incomplete";
   return value.checked ? "No risk rules matched" : "No matching files found";
@@ -41,7 +54,7 @@ function monitorButton(op) {
   button.setAttribute("aria-checked",String(!!securityChecks[op].enabled));
   return button;
 }
-function renderReviewResult(box,op) {
+function renderReviewResult(box,op,previousCount) {
   const state=securityChecks[op], value=state.value;
   if (state.issue) box.append(node("p",state.issue,"report-warning"));
   if (!value) return;
@@ -51,6 +64,14 @@ function renderReviewResult(box,op) {
   const summary=[value.checked+" checked",value.skipped+" incomplete",stamp(value.finished)];
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
+  if (op==="startupAudit") {
+    const comparison=value.reference ? "Compared with "+stamp(value.reference)+" · "+value.changes+" new or changed" +
+        (value.removed==null ? " · Removal check incomplete" : " · "+value.removed+" removed") :
+      "No comparison saved. Review this list before saving it on this Mac.";
+    panel.append(node("p",comparison,"meta"));
+    if (value.canSave) panel.append(control(value.reference ? "Replace comparison…" : "Save comparison…",
+      ()=>send("care",{op,saveReference:true}),"text-button"));
+  }
   if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
   if (value.flagged) panel.append(node("p","These signals need context. A legitimate tool may need a permission listed here.","meta"));
   let shown=0;
@@ -59,6 +80,7 @@ function renderReviewResult(box,op) {
   function append() {
     for (const row of value.rows.slice(shown,shown+20)) {
       const entry=node("details","","risk-entry");
+      entry.dataset.reference=row.id || "";
       const heading=node("summary","");
       heading.append(node("strong",row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
       entry.append(heading);
@@ -70,7 +92,7 @@ function renderReviewResult(box,op) {
     more.hidden=shown>=value.rows.length;
     more.textContent="Show more · "+(value.rows.length-shown)+" remaining";
   }
-  append();
+  do { append(); } while (shown<previousCount && shown<value.rows.length);
   panel.append(list,more);
   box.append(panel);
 }
@@ -79,8 +101,8 @@ function updateSecurity(op) {
   if (card) {
     const button=card.querySelector("button");
     button.textContent=state.busy ? "Checking…" : state.issue ? "Check incomplete" :
-      state.value ? reviewHeadline(state.value) : "Review tools and permissions";
-    card.dataset.warning=String(Boolean(state.issue || state.value?.flagged || state.value?.skipped || state.value?.limited));
+      state.value ? reviewHeadline(state.value) : op==="startupAudit" ? "Review changes" : "Review tools and permissions";
+    card.dataset.warning=String(Boolean(state.issue || state.value?.flagged || state.value?.skipped || state.value?.limited || state.value?.removed));
   }
   const action=el(op+"-action"), result=el(op+"-result");
   if (!action || !result) return;
@@ -96,8 +118,13 @@ function updateSecurity(op) {
     if (focused) replacement.focus({preventScroll:true});
   }
   if (!state.busy) {
+    const expanded=new Set([...result.querySelectorAll("details[open]")].map(item=>item.dataset.reference));
+    const previousCount=result.querySelectorAll("details").length;
     result.replaceChildren();
-    renderReviewResult(result,op);
+    renderReviewResult(result,op,previousCount);
+    for (const entry of result.querySelectorAll("details")) {
+      if (expanded.has(entry.dataset.reference)) entry.open=true;
+    }
   }
 }
 function protectionPanel(box, ops, title, description, monitoring) {

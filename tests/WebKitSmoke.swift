@@ -235,6 +235,19 @@ func verifyScannerWindow() {
             if (review.includes('private-fixture-value') || review.includes('private-server')) throw Error("Leaked config");
             window.audited = true;
           }
+          if (!window.startupChecked) {
+            if (!window.startupStarted) {
+              document.querySelector('[data-destination="startup"]').click();
+              document.querySelector('#startupAudit-action').click();
+              window.startupStarted = true;
+              return false;
+            }
+            const result = document.querySelector('#startupAudit-result')?.textContent || '';
+            if (!result.includes('launch a script') || !result.includes('Save comparison')) return false;
+            if (result.includes('fixture-private-argument') || securityChecks.startupAudit.value.baselineToken)
+              throw Error("Leaked startup details");
+            window.startupChecked = true;
+          }
           if (!window.checkedSkillForm) {
             document.querySelector('[data-destination="skills"]').click();
             const form = document.querySelector('#care-content form');

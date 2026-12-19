@@ -743,6 +743,10 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         report = run_scan("custom", [Path(path) for path in req["paths"]], notify, state,
                           wait=True, before_opening=True)
         return {key:report[key] for key in ("id","state","checked","skipped","detections","saved") if key in report}
+    if op == "startupAudit":
+        from system_review import review_startup
+        progress("Reading startup items and browser permissions…")
+        return review_startup(state, HOME, save_token=req.get("baseline"))
     if op in ("aiAudit", "aiSelection"):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")
@@ -859,6 +863,8 @@ def operation_locks(req, state, progress=lambda message: None):
                 progress("Waiting for the operation using the same resource…")
                 fcntl.flock(lock, mode)
 
+        if op == "startupAudit":
+            acquire("startup-reference", fcntl.LOCK_EX)
         if op in ("inventory", "combined"):
             acquire("catalog", fcntl.LOCK_EX)
         if op == "updates" or (op == "combined" and not req.get("separateUpdates")) or (op == "apply" and action == "upgrade"):

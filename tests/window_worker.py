@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import plistlib
 from pathlib import Path
 import signal
 import sys
@@ -26,6 +27,9 @@ def cancel(*_):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
+        agent = Path.home()/"Library/LaunchAgents/example.plist"
+        agent.parent.mkdir(parents=True,exist_ok=True)
+        agent.write_bytes(plistlib.dumps({"ProgramArguments":["/bin/sh","fixture-private-argument"]}))
         (state/"history").mkdir(parents=True)
         (Path.home()/"Downloads").mkdir(exist_ok=True)
         (Path.home()/".mcp.json").write_text(json.dumps({"mcpServers":{"private-server":{
