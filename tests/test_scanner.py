@@ -3,8 +3,11 @@ import errno
 import json
 import os
 import signal
+import select
 from pathlib import Path
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -559,6 +562,61 @@ class ScannerTests(unittest.TestCase):
             r = scanner.run_scan("custom", [self.files], lambda e: None, self.data)
             update.assert_not_called()
             self.assertIn("already running", r["message"])
+
+    def test_scheduled_scan_waits_then_refreshes_once_even_after_wake(self):
+        self.data.mkdir()
+        waiting = threading.Event()
+        results = []
+        def emit(event):
+            if event.get("phase") == "waiting":
+                waiting.set()
+        def run():
+            results.append(scanner.scheduled_quick(emit, self.data))
+        with patch.object(scanner, "scan_roots", return_value=[self.files]) as resolve, \
+             patch.object(scanner, "update_definitions", return_value={"versions":{}}) as update, \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", return_value=("clear","")):
+            with (self.data/"scan.lock").open("a") as foreground:
+                scanner.fcntl.flock(foreground, scanner.fcntl.LOCK_EX)
+                job = threading.Thread(target=run)
+                job.start()
+                self.assertTrue(waiting.wait(5))
+                (self.files/"arrived").touch()
+                self.assertIsNone(scanner.scheduled_quick(emit,self.data))
+                resolve.assert_not_called()
+                update.assert_not_called()
+            job.join(10)
+            self.assertFalse(job.is_alive())
+            self.assertIsNone(scanner.scheduled_quick(emit,self.data))
+            self.assertEqual(update.call_count,1)
+            self.assertEqual(len(list((self.data/"history").glob("*.json"))),1)
+            self.assertEqual((results[0]["scheduled"],results[0]["state"],results[0]["checked"]),(True,"finished",1))
+            scanner.atomic(self.data/"daily-completed.json", "2000-01-01")
+            update.side_effect = RuntimeError("offline")
+            self.assertEqual(scanner.scheduled_quick(emit,self.data)["state"],"failed")
+            update.side_effect = None
+            self.assertEqual(scanner.scheduled_quick(emit,self.data)["state"],"finished")
+
+    def test_scheduled_command_cancels_while_waiting_and_releases_lock(self):
+        state = self.root/"Library/Application Support/Mac File Scanner"
+        state.mkdir(parents=True)
+        with (state/"scan.lock").open("a") as busy:
+            scanner.fcntl.flock(busy, scanner.fcntl.LOCK_EX)
+            with subprocess.Popen([sys.executable,"-IB",scanner.__file__,"--scheduled-quick"],
+                                  env=dict(os.environ, HOME=str(self.root)),stdout=subprocess.PIPE) as job:
+                try:
+                    self.assertTrue(select.select([job.stdout], [], [], 8)[0])
+                    self.assertEqual(job.stdout.readline(), b"Waiting for the current scan.\n")
+                    job.terminate()
+                    self.assertEqual(job.wait(timeout=5), 2)
+                    self.assertEqual(job.stdout.read(), b"")
+                    with (state/"daily.lock").open("a") as daily:
+                        scanner.fcntl.flock(daily, scanner.fcntl.LOCK_EX | scanner.fcntl.LOCK_NB)
+                finally:
+                    if job.poll() is None: job.kill()
+        self.assertFalse((state/"daily-completed.json").exists())
+        report = json.loads(next((state/"history").glob("*.json")).read_bytes())
+        self.assertEqual(report["state"],"cancelled")
 
     def test_skill_preflight_runs_during_full_scan_and_serializes_definition_loading(self):
         self.data.mkdir()
