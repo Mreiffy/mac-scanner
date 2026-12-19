@@ -641,6 +641,27 @@ class ScannerTests(unittest.TestCase):
         report = json.loads(next((state/"history").glob("*.json")).read_bytes())
         self.assertEqual(report["state"],"cancelled")
 
+    def test_before_opening_is_independent_and_never_expands_a_selection(self):
+        self.data.mkdir()
+        item = self.files / "example.txt"
+        item.write_text("Harmless sample")
+        with (self.data/"scan.lock").open("a") as foreground, \
+             patch.object(scanner, "update_definitions", return_value={"versions":{}}) as update, \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", return_value=("clear","")) as inspect:
+            scanner.fcntl.flock(foreground, scanner.fcntl.LOCK_EX)
+            report=care.dispatch({"op":"beforeOpening","paths":[str(item)]}, self.data)
+            self.assertEqual((report["state"],report["checked"]),("finished",1))
+            stored=json.loads((self.data/"history"/(report["id"]+".json")).read_bytes())
+            self.assertTrue(stored["beforeOpening"])
+            item.unlink()
+            item.mkdir()
+            (item/"inner.txt").write_text("Unselected file")
+            partial=care.dispatch({"op":"beforeOpening","paths":[str(item)]}, self.data)
+            self.assertEqual((partial["checked"],partial["skipped"]),(0,1))
+            self.assertEqual(update.call_count,2)
+            inspect.assert_called_once()
+
     def test_skill_preflight_runs_during_full_scan_and_serializes_definition_loading(self):
         self.data.mkdir()
         def exclusive_available(path):

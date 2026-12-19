@@ -786,6 +786,9 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 continue
             try:
                 info = root.lstat()
+                if report.get("beforeOpening") and not stat.S_ISREG(info.st_mode):
+                    issue(root, "Choose a regular file. This selection changed or is a link.", "changed")
+                    continue
                 if not stat.S_ISLNK(info.st_mode):
                     resolved = root.resolve()
                     if resolved in excluded_paths or excluded_paths.intersection(resolved.parents):
@@ -852,7 +855,7 @@ def check_for_scan(report, database, temp, state):
 
 
 def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
-             checkpoint=None, automatic=False, scheduled=False):
+             checkpoint=None, automatic=False, scheduled=False, before_opening=False):
     report = new_report(scope, roots)
     clean = None
     can_reverify = False
@@ -860,9 +863,13 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
         report["automatic"] = True
     if scheduled:
         report["scheduled"] = True
+    if before_opening:
+        if scope != "custom" or len(roots) != 1 or not roots[0].is_absolute() or preflight or automatic:
+            raise ValueError("Select exactly one local file.")
+        report["beforeOpening"] = True
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
-        lane = "preflight-scan.lock" if preflight else "scan.lock"
+        lane = "preflight-scan.lock" if preflight or before_opening else "scan.lock"
         with (state_dir / lane).open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

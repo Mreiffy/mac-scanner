@@ -697,9 +697,13 @@ function showResult(r) {
   box.replaceChildren();
   if (r.notice) box.append(node("p", r.notice, "meta"));
   if (r.health_notice) box.append(node("p", r.health_notice, "meta"));
-  el("repeat").hidden = Boolean(r.definition_failure) || r.saved === false;
+  el("repeat").hidden = Boolean(r.definition_failure || r.beforeOpening) || r.saved === false;
   el("repeat").onclick = () => repeatScan(r);
-  if (r.definition_failure) addRetryControls(box, r);
+  if (r.beforeOpening) {
+    box.append(node("p","This check covered one selected file and left it closed. Scan again if it has changed.","meta"),
+      control("Choose another file…",()=>{ openScanner(); if (!checkingOneFile) el("before-open").click(); },"secondary"));
+    if (r.definition_failure) box.append(node("p",retryAdvice(r.definition_failure),"meta"));
+  } else if (r.definition_failure) addRetryControls(box, r);
   if (r.coverage?.folder_access) {
     box.append(control("Review skipped folders", () => {
       const group = box.querySelector('[data-category="folder_access"]');

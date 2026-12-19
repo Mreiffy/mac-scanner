@@ -64,7 +64,6 @@ func verifyScannerWindow() {
     var checkedPicker = false
     var checkedLocalReview = false
     var testingMonitor = false
-    var watch = DownloadSnapshot()
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         let now = ProcessInfo.processInfo.systemUptime
@@ -160,11 +159,13 @@ func verifyScannerWindow() {
             const description = document.querySelector('#download-description').textContent;
             if (!window.sentDownload) {
               if (!description.includes("Watching Downloads")) return false;
+              window.downloadTime = performance.now();
               window.sentDownload = true;
               return "settle-download";
             }
             if (!window.retriedDownload) {
               if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
+              if (performance.now() - window.downloadTime > 19000) return false;
               window.retriedDownload = true;
               return "retry-download";
             }
@@ -483,14 +484,14 @@ func verifyScannerWindow() {
                 let app = NSApp.delegate as? ScannerApp
                 do {
                     if marker == "settle-download" {
-                        try watch.changes(in:folder)
+                        // The actual OS event and second observation must arrive
+                        // before the fallback poll. Do not inject a snapshot.
                         try Data("Fixture".utf8).write(to:folder.appendingPathComponent("watch-test.txt"),options:.withoutOverwriting)
-                        app?.receiveDownloads(watch.poll(in:folder))
-                        app?.receiveDownloads(watch.poll(in:folder))
                     } else {
-                        // Advance only the monitor clock. The worker must receive
-                        // the identical automatic file selection a second time.
-                        app?.receiveDownloads(watch.poll(in:folder),now:Date().addingTimeInterval(61))
+                        // Advance only the retry clock after observing the failure.
+                        var snapshot = DownloadSnapshot()
+                        try snapshot.changes(in:folder)
+                        app?.receiveDownloads(snapshot,now:Date().addingTimeInterval(61))
                     }
                 } catch { print(error); exit(1) }
             }

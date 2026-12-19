@@ -309,6 +309,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
                 error("The scan could not restart. Select the items again."); return
             }
+            if saved["beforeOpening"] as? Bool == true {
+                error("Use Scan before opening to select the file again.")
+                return
+            }
             let automatic = saved["automatic"] as? Bool == true
             if automatic {
                 let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
@@ -428,6 +432,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                         self.send(event)
                         if event["event"] as? String == "result" {
                             self.worker = nil
+                            if let report = event["report"] as? [String:Any], report["automatic"] as? Bool == true,
+                               (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive {
+                                NSApp.requestUserAttention(.informationalRequest)
+                            }
                             self.finishDownloads(event["report"] as? [String:Any])
                             let cancelled = (event["report"] as? [String:Any])?["state"] as? String == "cancelled"
                             let keptChecks = cancelled && event["canReverify"] as? Bool == true

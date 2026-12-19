@@ -51,7 +51,7 @@ function updateDownloads(value) {
   el("download-description").textContent = !value.enabled ? description :
     value.state === "denied" ? "Paused. Allow access to Downloads in System Settings → Privacy & Security." :
     value.state === "starting" ? "Checking folder access…" :
-    notices.length ? notices.join(" ") : "Watching Downloads while open. Checks begin after files settle.";
+    notices.length ? notices.join(" ") : "Watching Downloads while open. Files can open before checks finish.";
 }
 function scheduleControls(box) {
   const section = node("div", "", "detail");
@@ -567,6 +567,7 @@ function receiveJob(e) {
   refreshControls();
 }
 function receiveCare(e) {
+  if (e.op==="beforeOpening") { receiveFileCheck(e); return; }
   if (Object.hasOwn(securityChecks,e.op)) { receiveSecurity(e); return; }
   if (Object.hasOwn(jobLabels,e.op)) { receiveJob(e); return; }
   if (e.event === "careNotice") { error(e.message); return; }

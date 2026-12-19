@@ -137,3 +137,29 @@ function receiveSecurity(event) {
   }
   updateSecurity(event.op);
 }
+
+let checkingOneFile=false;
+el("before-open").onclick=()=>send("care",checkingOneFile ?
+  {op:"cancelReview",review:"beforeOpening"} : {op:"beforeOpening"});
+function receiveFileCheck(e) {
+  const box=el("before-open-status");
+  checkingOneFile=e.event==="careProgress";
+  el("before-open").textContent=checkingOneFile ? "Cancel file check" : "Scan before opening…";
+  if (e.event==="careIdle") return;
+  box.hidden=false;
+  box.replaceChildren();
+  if (checkingOneFile || e.event==="careError") {
+    box.textContent=e.message || "Checking file…";
+    return;
+  }
+  const r=e.value;
+  const clear=r.state==="finished" && r.checked===1 && !r.skipped && !r.detections;
+  box.dataset.warning=String(!clear);
+  box.append(node("strong",r.detections ? "Detection found. Keep the file closed." :
+    clear ? "No known matches. The file stayed closed." : "Check incomplete. Keep the file closed."));
+  if (r.saved===false) box.append(node("p","Report could not be saved. Check again to enable actions."));
+  else box.append(control("View report",()=>openReport(r),"text-button"));
+  el("announce").textContent=box.textContent;
+  send("history");
+  send("definitionHealth");
+}
