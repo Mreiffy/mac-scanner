@@ -17,7 +17,9 @@ struct EngineTest {
 
         let now = Date()
         let cooldown = ScanEngine.cooldown("cool-down until 2026-04-04 01:02:03\nWARNING: Cool-down until after: 2026-06-05 04:03:02")
-        precondition(cooldown == ISO8601DateFormatter().date(from:"2026-06-05T04:03:02Z"))
+        precondition(cooldown == ISO8601DateFormatter().date(from:"2026-06-05T04:03:02Z"), "Parsed \(String(describing:cooldown))")
+        let warning = "2026-02-01 01:02:03 WARNING: You are still on cool-down until after: 2030-12-03 08:30:00"
+        precondition(ScanEngine.cooldown(warning) == ISO8601DateFormatter().date(from:"2030-12-03T08:30:00Z"))
         precondition(ScanEngine.cooldown("update failed") == nil)
         for id in Plans.names.keys {
             func eligible(_ time: Double?, _ revoked: Date? = nil, _ upgrade: Bool = false) -> Bool {

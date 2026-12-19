@@ -103,15 +103,14 @@ final class ScanEngine {
 
     // The updater runs with TZ=UTC and LC_ALL=C.
     static func cooldown(_ log: String) -> Date? {
-        let pattern = #"(?i)cool-down until(?: after)?[: ]+[0-9-]{10} [0-9:]{8}"#
-        guard let regex = try? NSRegularExpression(pattern:pattern),
-              let match = regex.matches(in:log, range:NSRange(log.startIndex..., in:log)).last,
-              let range = Range(match.range, in:log) else { return nil }
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier:"en_US_POSIX")
-        parser.timeZone = TimeZone(secondsFromGMT:0)
-        parser.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return parser.date(from:String(log[range].suffix(19)))
+        for line in log.split(whereSeparator:\.isNewline).reversed() {
+            guard let marker = line.range(of:"cool-down until", options:.caseInsensitive),
+                  let range = line[marker.upperBound...].range(of:#"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"#,
+                                                              options:.regularExpression) else { continue }
+            let timestamp = line[range].replacingOccurrences(of:" ",with:"T")
+            return ISO8601DateFormatter().date(from:timestamp + "Z")
+        }
+        return nil
     }
 
     func update() throws -> String {
