@@ -1,5 +1,5 @@
 "use strict";
-const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI security"};
+const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI security","startup":"Startup & add-ons"};
 let latestUpdateIssue = "";
 const recentActions = [];
 const preflightResults = [];
@@ -184,7 +184,7 @@ function goCare(tab="review", jobID=null) {
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
   else if (tab === "skills") requestCare("integrations");
-  else if (tab !== "skills" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
+  else if (tab !== "startup" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
   const section=node("details","","care-group");
@@ -249,6 +249,9 @@ function renderCare() {
   box.replaceChildren();
   el("care-title").textContent = careTabs[careTab];
   if (careTab === "skills") renderSkillChecks(box);
+  else if (careTab==="startup") protectionPanel(box,["startupAudit"],"What can run automatically?",
+    "Review launch agents, daemons and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
+    "Check once a minute while the app is open. The saved comparison stays unchanged until you replace it.");
   else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
@@ -556,7 +559,7 @@ function receiveJob(e) {
       const count = v.items.length;
       el("announce").textContent = count ? count + " Homebrew updates available." : "Homebrew apps are up to date.";
     }
-    if (!el("care").hidden && (e.op === "overview" && careTab !== "skills" ||
+    if (!el("care").hidden && (e.op === "overview" && !["skills","startup"].includes(careTab) ||
         e.op === "performance" && careTab === "performance" ||
         ["combined","inventory"].includes(e.op) && reviewTabs.includes(careTab))) renderCare();
   }

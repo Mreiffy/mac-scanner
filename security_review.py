@@ -63,7 +63,7 @@ class Review:
         return {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
                 "limited": self.limited, "finished": scanner.now()}
 
-    def scan(self, roots, inspect, *, optional=True, include=lambda p: True):
+    def scan(self, roots, inspect, *, optional=True, include=lambda p: True, descend=lambda p: True):
         # Resolve one component at a time. Neither a linked ancestor nor a
         # changed leaf may redirect reads into a different directory.
         for group, path in roots:
@@ -76,7 +76,7 @@ class Review:
                     for part in path.parts[:-1]:
                         parent = os.open(part, FLAGS | os.O_DIRECTORY, dir_fd=parent)
                         stack.callback(os.close, parent)
-                    self._visit(group, path, parent, 0, inspect, include)
+                    self._visit(group, path, parent, 0, inspect, include, descend)
             except FileNotFoundError:
                 if not optional:
                     self.add(group, path, {"unavailable"})
@@ -86,10 +86,12 @@ class Review:
                 self.limited = True
                 break
 
-    def _visit(self, group, path, parent, depth, inspect, include):
+    def _visit(self, group, path, parent, depth, inspect, include, descend):
         self.visited += 1
         if self.visited > MAX_ENTRIES:
             raise Limit
+        if depth and not (include(path) or descend(path)):
+            return
         info = os.stat(path.name, follow_symlinks=False, dir_fd=parent)
         if stat.S_ISLNK(info.st_mode):
             self.add(group, path, {"linked"})
@@ -99,6 +101,8 @@ class Review:
             self.add(group, path, {"unavailable"})
             return
         folder = stat.S_ISDIR(info.st_mode)
+        if folder and depth and not descend(path):
+            return
         if not folder and not include(path):
             return
         if folder and depth >= MAX_DEPTH:
@@ -121,7 +125,7 @@ class Review:
                     for entry in entries:
                         child = path / entry.name
                         try:
-                            self._visit(group, child, fd, depth+1, inspect, include)
+                            self._visit(group, child, fd, depth+1, inspect, include, descend)
                         except OSError:
                             self.add(group, child, {"access"})
             else:
