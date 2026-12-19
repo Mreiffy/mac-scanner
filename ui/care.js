@@ -30,7 +30,7 @@ function setAutomaticControl(id, enabled) {
   button.setAttribute("aria-checked", String(enabled));
   button.textContent = enabled ? "On" : "Off";
 }
-for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchDownloads"]]) {
+for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchDownloads"],["keep-ready","keepReady"]]) {
   const button = el(id);
   button.onclick = () => {
     if (send(action,{enabled:button.getAttribute("aria-checked") !== "true"})) button.disabled = true;

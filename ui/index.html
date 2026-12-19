@@ -87,7 +87,7 @@
       <div class="protection-link" id="aiAudit-card"><strong>AI security</strong><button class="text-button">Review tools and permissions</button></div>
       <div class="protection-link" id="startupAudit-card"><strong>Startup &amp; add-ons</strong><button class="text-button">Review changes</button></div>
     </div>
-    <h2 class="section-heading">Automatic scans</h2>
+    <h2 class="section-heading">Scan settings</h2>
     <div id="automatic-scans">
       <div class="automatic-option"><div><strong>New downloads</strong>
         <p id="download-description" role="status">Check new and changed files in Downloads while Mac Scanner is open.</p></div>
@@ -96,6 +96,10 @@
       <div class="automatic-option"><div><strong>Daily Quick Scan</strong>
         <p id="daily-description">Scan at 9 AM local time while you’re signed in.</p></div>
         <button id="daily-quick" class="secondary" role="switch" aria-label="Daily Quick Scan" aria-describedby="daily-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Keep scanner ready</strong>
+        <p id="engine-description">Start repeat scans faster. Keep ClamAV in memory for up to 5 minutes after a scan instead of 30 seconds. Can use over 1 GB of memory.</p></div>
+        <button id="keep-ready" class="secondary" role="switch" aria-label="Keep scanner ready" aria-describedby="engine-description" aria-checked="false" disabled>Off</button>
       </div>
     </div>
   </section>

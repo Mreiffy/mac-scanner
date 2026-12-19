@@ -749,6 +749,7 @@ window.receiveScanner = function(event) {
   switch (event.event) {
     case "schedule": updateSchedule(event); break;
     case "downloadStatus": updateDownloads(event); break;
+    case "enginePolicy": setAutomaticControl("keep-ready",event.enabled); break;
     case "definitionHealth": renderHealth(event.value); break;
     case "history": setHistory(event.items, event.incomplete); break;
     case "selection":

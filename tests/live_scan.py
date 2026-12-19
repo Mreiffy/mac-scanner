@@ -116,7 +116,7 @@ def check_window_rescan(root, marker):
             phases = []
             acknowledgments = []
             request = json.dumps({"id":scan_id, "scope":"custom", "paths":[str(sample)],
-                                  "automatic":scan_id == "second"}) + "\n"
+                                  "keepReady":True,"automatic":scan_id == "second"}) + "\n"
             if pause:
                 request += json.dumps({"id":scan_id, "paused":True}) + "\n"
             worker.stdin.write(request)
