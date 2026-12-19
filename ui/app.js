@@ -368,7 +368,8 @@ function scopeLabel(r) {
   if (r.scope !== "custom") return label;
   const first = r.first || r.roots?.[0]?.split("/").pop();
   const count = r.count || r.roots?.length;
-  return (r.automatic ? "Downloads · " : "") + (first ? first + (count > 1 ? " + " + (count-1) + " more" : "") : label);
+  const origin = r.beforeOpening ? "Before opening · " : r.priority ? "Priority download · " : r.automatic ? "Downloads · " : "";
+  return origin + (first ? first + (count > 1 ? " + " + (count-1) + " more" : "") : label);
 }
 function headline(r) {
   const hits = r.detections === 1 ? "1 detection" : r.detections + " detections";
