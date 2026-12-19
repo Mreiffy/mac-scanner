@@ -103,7 +103,8 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .protection-result[data-warning=true] > strong { color: #8c4316; }
 .risk-entry { border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
 .risk-entry summary { cursor: pointer; color: var(--green); }
-.risk-entry summary span { margin-left: 12px; }
+.risk-entry summary .meta { margin: 0; font-size: 13px; }
+.risk-entry summary .meta::before { content: " · "; white-space: pre; color: var(--muted); }
 .risk-entry p { margin: 8px 0; font-size: 14px; }
 .summary-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px; }
 .summary-card, #definition-health summary { display: flex; align-items: center; text-align: left; gap: 11px; padding: 15px; }

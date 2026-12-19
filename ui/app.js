@@ -90,6 +90,7 @@ function refreshActivity() {
     }, job.message]);
   }
 
+  const localAlerts = localActivity(entries);
   const status = el("activity-state");
   const pending = historyItems().filter(needsReview).length;
   const review = pending === 1 ? "1 scan needs review" : pending + " scans need review";
@@ -99,8 +100,8 @@ function refreshActivity() {
   const skillAlert = skills.some(r => r.value.verdict !== "no_known_matches");
   const completed = unread === 1 ? "1 new report" : unread + " new reports";
   const taskLabel = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0];
-  status.textContent = taskLabel || (pending ? review : skills.length ? skillNotice : unread ? completed : "Idle");
-  status.dataset.state = entries.length ? "busy" : pending || skillAlert ? "attention" : unread || skills.length ? "new" : "idle";
+  status.textContent = taskLabel || (pending ? review : skills.length ? skillNotice : localAlerts.length ? "Security review" : unread ? completed : "Idle");
+  status.dataset.state = entries.length ? "busy" : pending || skillAlert || localAlerts.length ? "attention" : unread || skills.length ? "new" : "idle";
   const badge = el("review-badge");
   badge.hidden = !pending;
   badge.textContent = pending || "";
@@ -113,7 +114,7 @@ function refreshActivity() {
   const list = el("activity-list");
   list.replaceChildren();
   if (pending) list.append(control(review, () => showHistory("review"), "attention-link"));
-  if (!entries.length && !pending && !unread && !skills.length) list.append(node("p", "No tasks running."));
+  if (!entries.length && !pending && !unread && !skills.length && !localAlerts.length) list.append(node("p", "No tasks running."));
   for (const [label, open, detail] of entries) {
     const button = control(label, open);
     if (detail && label !== detail) button.append(node("small",detail));
@@ -125,6 +126,12 @@ function refreshActivity() {
     const row = node("div", "", "queued-scan");
     row.append(node("span", title + path + " · Queued"), control("Remove", () => send("removeQueued",{id:scan.id}), "text-button"));
     list.append(row);
+  }
+  if (localAlerts.length) list.append(node("h2","Security checks"));
+  for (const [label,open,detail] of localAlerts) {
+    const button=control(label,open,"attention-link");
+    button.append(node("small",detail));
+    list.append(button);
   }
   if (skills.length) list.append(node("h2",skillNotice));
   for (const result of skills) list.append(skillActivityRow(result));

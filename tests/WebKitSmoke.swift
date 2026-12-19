@@ -260,6 +260,8 @@ func verifyScannerWindow() {
             const review = document.querySelector('#aiAudit-result')?.textContent || '';
             if (!review.includes('1 file needs review') || !review.includes('remote MCP server')) return false;
             if (review.includes('private-fixture-value') || review.includes('private-server')) throw Error("Leaked config");
+            if (!document.querySelector('#activity-list').textContent.includes('Installed AI tools'))
+              throw Error("No activity entry for AI warnings");
             window.audited = true;
           }
           if (!window.startupChecked) {

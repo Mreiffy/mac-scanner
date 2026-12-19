@@ -1,6 +1,7 @@
 """Fetch untrusted instructions into private staging and report only structured findings."""
 import argparse
 import hashlib
+from functools import lru_cache
 import http.client
 import ipaddress
 import io
@@ -151,6 +152,13 @@ def current_rules(state):
         raise Incomplete("rule_refresh_failed") from None
 
 
+@lru_cache(maxsize=1)
+def bundled_minimum():
+    # A higher-numbered remote feed can add coverage. It cannot remove a
+    # built-in warning from this build, even by replacing a rule with the same ID.
+    return validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
+
+
 def check_text(data, rules, findings, name=""):
     try:
         text = data.decode("utf-8-sig")
@@ -168,9 +176,11 @@ def check_text(data, rules, findings, name=""):
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
-    for rule in rules["rules"]:
-        if any(t.casefold() in normalized for t in rule["any"]):
-            findings.add(rule["id"])
+    floor = bundled_minimum()
+    for policy in ((floor,) if rules == floor else (floor, rules)):
+        for rule in policy["rules"]:
+            if any(t.casefold() in normalized for t in rule["any"]):
+                findings.add(rule["id"])
     for reason, markers in ai_policy.EXTRA.items():
         if any(marker in normalized for marker in markers):
             findings.add(reason)
