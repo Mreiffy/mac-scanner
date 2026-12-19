@@ -170,9 +170,22 @@
       <button class="back" id="back-results">Back to scan</button>
       <button class="secondary scan-selection" data-operation="scan" id="repeat" hidden>Scan again</button>
     </div>
-    <div class="result-heading"><span id="outcome-mark" class="mark" aria-hidden="true"></span><h1 id="result-title" tabindex="-1"></h1></div>
-    <p id="result-summary" class="intro"></p>
-    <div class="metrics" id="result-counts"></div>
+    <div id="report-card">
+      <div class="result-heading">
+        <svg id="outcome-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <path d="M32 4Q45 11 55 12V30Q55 48 32 60Q9 48 9 30V12Q19 11 32 4Z" fill="currentColor" fill-opacity=".09"/>
+          <path class="check" d="m22 31 7 7 14-15"/>
+          <path class="caution" d="M32 21v12m0 8v.3"/>
+          <path class="stop" d="M24 31h16"/>
+        </svg>
+        <div>
+          <p id="result-context"></p>
+          <h1 id="result-title" tabindex="-1" aria-describedby="result-summary"></h1>
+          <p id="result-summary"></p>
+        </div>
+      </div>
+      <div class="metrics" id="result-counts"></div>
+    </div>
     <div id="details"></div>
   </section>
   <section id="history" class="reading" hidden aria-labelledby="history-title">

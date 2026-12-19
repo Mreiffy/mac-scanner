@@ -228,6 +228,25 @@ func verifyScannerWindow() {
             if (!box.querySelector('[data-ref="finding/fixture/999"]') || box.querySelectorAll('.detail').length !== 25) return false;
             range.value = '0';
             range.dispatchEvent(new Event('change'));
+            const handled = Object.fromEntries(items.slice(0,999).map((_,i)=>[i,"quarantined"]));
+            const pendingReport = {id:'later',findings:items,detections:1000,actions:handled,state:'finished',checked:1000};
+            const later = document.createElement('div');
+            renderFindings(later,pendingReport);
+            later.querySelector('.finding-tools button').click();
+            if (headline(pendingReport) !== '1 file needs review' ||
+                later.querySelector('.primary')?.dataset.ref !== 'finding/later/999' ||
+                later.querySelectorAll('.detail').length !== 25)
+              throw Error("Jumping to an outstanding match changed its identity");
+            range.dispatchEvent(new Event('change'));
+            const normal = {state:'finished',checked:5,detections:0,skipped:0};
+            if (outcome(normal) !== 'clear' || !resultAdvice(normal).includes('No action') ||
+                [{checked:0},{skipped:1},{state:'cancelled'},{state:'failed'},{detections:1}].some(change =>
+                  outcome({...normal,...change}) === 'clear' || resultAdvice({...normal,...change}).includes('No action')))
+              throw Error("Misleading scan coverage");
+            const unsaved = findingRow(items[0],0,{...pendingReport,saved:false});
+            const unknown = findingRow(items[0],0,{...pendingReport,actionHistoryUnavailable:true});
+            if (unsaved.querySelector('button') || unknown.querySelector('.remedy') ||
+                !unknown.textContent.includes('Open Quarantine')) throw Error("Unsafe action on an unverified report");
             document.querySelector('[data-scope="recent"]').click();
             if (!document.querySelector('#description').textContent.includes('24 hours') ||
                 document.querySelector('#start').textContent !== 'Start recent scan') return false;
@@ -349,9 +368,13 @@ func verifyScannerWindow() {
             return false;
           }
           if (!window.finishedBrowsing) {
-            if (document.querySelector('#results').hidden || document.querySelector('#result-title').textContent !== 'One detection') return false;
+            if (document.querySelector('#results').hidden || document.querySelector('#result-title').textContent !== '1 file needs review') return false;
             const action = document.querySelector('#details .remedy');
             if (!action) return false;
+            if (action.textContent !== 'Quarantine' || !action.classList.contains('primary') ||
+                !document.querySelector('#details .signature')?.textContent.includes('Eicar-Test-Signature') ||
+                document.querySelector('#details .scan-details')?.open !== false)
+              throw Error("Missing recommended action or scan details");
             if (!window.sentQuarantine) { if (action.disabled) return false; window.sentQuarantine = true; action.click(); return false; }
             if (!\(quarantining)) return false;
             document.querySelector('[data-destination="performance"]').click();
@@ -483,7 +506,8 @@ func verifyScannerWindow() {
               window.webkit.messageHandlers.scanner.postMessage({action:"report", id:"11111111-1111-4111-8111-111111111111"});
               return false;
             }
-            return status === "Restored" && !document.querySelector('#review-badge').hidden &&
+            return status === "Restored" && document.querySelector('#details').textContent.includes("Select for rescan") &&
+              document.querySelector('#report-card').dataset.outcome === 'detected' && !document.querySelector('#review-badge').hidden &&
               document.querySelector('#review-badge').textContent === '1';
           }
           if (window.checkedBridge) {

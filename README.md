@@ -67,7 +67,11 @@ Open **Threat definitions** on the home screen to see the last successful update
 
 If you leave a scan running in the background, open Activity in the upper-right corner to find each new report. **Scan history** shows the last 30 saved scans plus older reports with unresolved detections. Reopening the app rebuilds this list from local reports. If a report cannot be read, the app warns that history is incomplete. **Needs review** counts reports with unresolved detections, including restored files and reports with missing action records. **Incomplete** includes skipped items, scans with no files checked, cancellations and failures. A scan can appear in both filters. **Scan again** repeats a saved scan, including the original paths for a custom selection.
 
-Results include signature names, paths, and **Scan coverage**. Expand a category to see why items were skipped and what you can do. **Select for rescan** puts a saved path in Files & folders for review. Starting the new scan checks definitions again. **Show in Finder** selects a detected file without opening it. Every removal action has a separate confirmation.
+The report starts with the outcome and what to do next. A clear result applies only to the files checked. Skipped items, empty selections and interrupted scans have separate explanations. **Scan details** includes the selected locations, timing and definition information when available.
+
+The headline counts files that still need review. The totals below it describe the original scan. In a long report use **First file to review** to jump past handled items. Each file shows its path and status. Expand **What did ClamAV find?** for the signature name. **Show in Finder** selects the file without opening it. Every removal action requires separate confirmation. If the action history is unreadable, check Quarantine and rescan the original location before taking action.
+
+Expand a category under **What couldn’t be checked** to see why items were skipped. **Select for rescan** puts a saved path in Files & folders for review. Starting the new scan checks definitions again.
 
 ## Handle a detection
 
