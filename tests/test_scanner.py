@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import scanner
+import care
 
 
 class FakeUpdate:
@@ -318,6 +319,28 @@ class ScannerTests(unittest.TestCase):
             f = Path(hit["path"])
             self.assertEqual(hit["reason"], f.read_text())
             self.assertEqual(hit["parent"][1], str(f.parent.stat().st_ino))
+
+    def test_every_match_remains_actionable_beyond_the_first_250(self):
+        for count in (251, 1000):
+            folder = self.files / str(count)
+            folder.mkdir()
+            for index in range(count):
+                (folder / str(index)).write_text(str(index))
+            report = scanner.new_report("custom", [folder])
+            with patch.object(scanner, "inspect_file", return_value=("detected","Fixture")):
+                scanner.scan_paths("fixture", [folder], report, lambda _:None, set())
+            self.assertEqual((report["detections"], len(report["findings"])), (count,count))
+            scanner.save(report, self.data/"history")
+            ref = {"source":"finding","id":report["id"],"index":count-1}
+            target = Path(report["findings"][-1]["path"])
+            self.assertEqual(care.find_item(self.data, ref)["path"], str(target))
+            care.execute(self.data, ref, "quarantine", str(target), [])
+            self.assertFalse(target.exists())
+            self.assertTrue(Path(report["findings"][0]["path"]).exists())
+            item, = care.vault_list(self.data)
+            self.assertEqual(item["finding"], ref)
+            care.execute(self.data, {"source":"vault","id":item["id"]}, "restore", str(target), [])
+            self.assertEqual(target.read_text(), target.name)
 
     def test_quick_rechecks_content_forks_and_versions_even_after_idle(self):
         file = self.files/"sample"

@@ -192,6 +192,10 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .coverage-group, .care-group { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .coverage-group summary, .care-group summary { font-weight: 600; color: var(--green); }
 .detail, .history-row { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.finding-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; }
+.finding-pages .secondary, .finding-pages select { font: 600 13px/1.5 -apple-system,Arial,sans-serif; padding: 6px 10px; }
+.finding-pages select { border: 1px solid #b8c6b8; border-radius: 8px; color: var(--green); background: white; }
+.report-warning { background: #fff4eb; color: #75371d; border-radius: 8px; padding: 12px; }
 .path, .detail, .meta, .compact-row { overflow-wrap: anywhere; }
 .detail strong { display: block; }
 .meta, .detail-path { color: var(--muted); font-size: 14px; }
