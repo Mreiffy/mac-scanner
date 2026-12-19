@@ -15,21 +15,16 @@ def compare(scanner, home, endpoint):
         with zipfile.ZipFile(folder/f"example-{i}.zip","w",zipfile.ZIP_DEFLATED) as archive:
             archive.write(folder/f"note-{i}.txt","note.txt")
 
-    class PerFile:
-        def __init__(self, path):
-            self.path = path
-
-        def inspect(self, fd):
-            return scanner.inspect_file(self.path,fd)
-
-    modes = {"per_file":PerFile,"session":scanner.WorkerConnections}
+    # Replacing the factory with the raw socket path selects the original
+    # one-connection-per-file path, including the same reply parser.
+    modes = {"per_file":lambda path:path, "session":scanner.WorkerConnections}
     times = {mode:[] for mode in modes}
     workers = scanner.worker_budget()
     for iteration in range(6):
         order = list(modes) if iteration%2 == 0 else list(reversed(modes))
         for mode in order:
             report = scanner.new_report("custom",[folder])
-            with patch.object(scanner,"WorkerConnections",modes[mode]), patch.object(scanner,"worker_budget",lambda:workers):
+            with patch.object(scanner,"connection_pool",modes[mode]), patch.object(scanner,"worker_budget",lambda:workers):
                 start = time.perf_counter()
                 scanner.scan_paths(endpoint,[folder],report,lambda _:None,set())
                 duration = time.perf_counter()-start
