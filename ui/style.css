@@ -65,7 +65,7 @@ h1:focus { outline: none; }
 #activity-state[data-state="attention"] { color: #883b25; }
 #activity-state[data-state="attention"]::before { background: #b64d28; }
 #activity-state[data-state="new"]::before { background: #327058; }
-main { flex: 1; overflow: auto; min-height: 0; padding: clamp(18px, 3vw, 42px); }
+main { --inset: clamp(18px, 3vw, 42px); flex: 1; overflow: auto; min-height: 0; padding: var(--inset); }
 main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .scan-card, .summary-card, .monitor, .care-hero, #history-list, #report-card, .empty-state { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .scan-card { overflow: hidden; box-shadow: 0 4px 12px #163e2710; }
@@ -201,7 +201,10 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 #recent-item > span { color: var(--muted); font-size: 12px; font-weight: 650; }
 .path { margin: 3px 0 0; max-height: 3em; overflow: auto; font: 13px/1.45 ui-monospace, Menlo, monospace; }
 .scan-actions, .report-nav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.scan-actions { margin-top: 16px; }
+.scan-actions {
+  position: sticky; bottom: calc(-1 * var(--inset)); margin-top: 8px;
+  padding: 10px 0; background: var(--paper); box-shadow: 0 -4px 5px var(--paper);
+}
 #another-scan { margin-left: auto; }
 .report-nav { justify-content: space-between; margin-bottom: 14px; }
 .report-nav .back { margin: 0; }
@@ -322,6 +325,19 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   .summary-grid { gap: 8px; }
   .summary-card, #definition-health summary { padding: 12px; }
   #definition-health { padding: 0; }
+}
+@media (max-height: 540px) {
+  #working { margin-top: -8px; }
+  #working .scan-dial { max-width: 85px; }
+  #working .work-heading > div { padding: 9px 0; }
+  #work-title { font-size: 29px; }
+  #working .work-context, #working .intro { margin: 0; }
+  #working .work-heading { margin-bottom: 10px; }
+  #working .monitor { padding: 9px 15px; }
+  #working .stages { margin: 0 0 6px; }
+  #counts:not(:empty) { padding: 6px 0; }
+  #counts .metric strong { font-size: 20px; }
+  #working .scan-actions { margin-top: 0; padding: 7px 0; }
 }
 @media (max-width: 530px), (min-width: 741px) and (max-width: 800px) {
   .scope { grid-template-columns: 1fr 1fr; }

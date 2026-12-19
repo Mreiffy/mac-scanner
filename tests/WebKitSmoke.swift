@@ -416,6 +416,11 @@ func verifyScannerWindow() {
           }
           if (!window.sentPause) {
             if (document.querySelector('#pause').hidden) return false;
+            for (const id of ['pause','cancel','another-scan']) {
+              const rect = document.getElementById(id).getBoundingClientRect();
+              if (!rect.height || rect.bottom > innerHeight || rect.top < 0)
+                throw Error("Scan control outside the compact window: "+id);
+            }
             window.sentPause = true;
             document.querySelector('#pause').click();
             return false;
