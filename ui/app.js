@@ -25,6 +25,7 @@ let elapsedTimer, retryTimer, lastProgressTime, combinedReportID;
 const backgroundReports = new Map();
 const unsavedReports = new Map();
 let historyFilter = "all";
+let historyIncomplete = false;
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -104,8 +105,11 @@ function refreshActivity() {
   badge.hidden = !pending;
   badge.textContent = pending || "";
   badge.setAttribute("aria-label", review);
-  el("review-prompt").hidden = !pending;
-  el("review-count").textContent = review;
+  el("review-prompt").hidden = !pending && !historyIncomplete;
+  el("review-count").textContent = pending ? review : "Scan history incomplete";
+  el("review-description").textContent = historyIncomplete
+    ? "Some saved reports couldn’t be read. Additional findings may need review."
+    : "Review outstanding findings, including earlier scans.";
   const list = el("activity-list");
   list.replaceChildren();
   if (pending) list.append(control(review, () => showHistory("review"), "attention-link"));
@@ -375,13 +379,16 @@ function headline(r) {
   if (r.skipped) return "Some items need review";
   return "No threats detected";
 }
-function setHistory(list) {
-  reports = list.filter(r => r && r.id && Object.hasOwn(scopes,r.scope));
-  for (const r of reports) {
+function setHistory(list, incomplete = false) {
+  historyIncomplete = incomplete;
+  const rows = list.filter(r => r && r.id && Object.hasOwn(scopes,r.scope));
+  for (const r of rows) {
     if (backgroundReports.has(r.id)) backgroundReports.set(r.id,r);
   }
+  reports = rows.filter(r => !r.older || needsReview(r));
   const recent = historyItems()[0];
-  el("last").textContent = recent ? headline(recent) + " · " + stamp(recent.finished) : "No scans yet";
+  el("last").textContent = recent ? headline(recent) + " · " + stamp(recent.finished) :
+    incomplete ? "History unavailable" : "No scans yet";
   if (!el("history").hidden) renderHistory();
   refreshActivity();
 }
@@ -419,7 +426,7 @@ function showHistory(filter = "all") {
   el("history-title").focus();
   send("history");
 }
-el("review-prompt").onclick = () => showHistory("review");
+el("review-prompt").onclick = () => showHistory(historyItems().some(needsReview) ? "review" : "all");
 for (const button of el("history-filters").children) {
   button.onclick = () => { historyFilter = button.dataset.filter; renderHistory(); };
 }
@@ -434,16 +441,18 @@ function renderHistory() {
     button.setAttribute("aria-pressed", String(key === historyFilter));
     button.textContent = labels[key] + " · " + filters[key].length;
   }
-  el("history-caption").hidden = !all.length;
-  el("history-caption").textContent = "Shows up to 30 recent saved scans. A restored file needs review again.";
+  el("history-caption").hidden = !all.length && !historyIncomplete;
+  el("history-caption").textContent = historyIncomplete
+    ? "Some saved reports couldn’t be read. Reopen Scan history to try again."
+    : "Shows the last 30 saved scans and older reports with unresolved findings. Restored files need review again.";
   const selected = filters[historyFilter];
   const focused = document.activeElement?.dataset.reportId;
   list.replaceChildren();
   if (!all.length) {
-    list.append(node("strong", "No scans yet"), node("p", "Completed, stopped, and cancelled scans appear here.", "meta"),
+    list.append(node("strong", historyIncomplete ? "History unavailable" : "No scans yet"), node("p", "Completed, stopped, and cancelled scans appear here.", "meta"),
       control("Choose a scan", openScanner));
   } else if (!selected.length) {
-    list.append(node("strong",historyFilter === "review" ? "No recent detections need review." : "No incomplete scans here."));
+    list.append(node("strong",historyFilter === "review" ? "No detections need review in these reports." : "No incomplete scans here."));
   }
   for (const r of selected) {
     const b = node("button", "", "history-row");
@@ -663,7 +672,7 @@ window.receiveScanner = function(event) {
     case "schedule": updateSchedule(event); break;
     case "downloadStatus": updateDownloads(event); break;
     case "definitionHealth": renderHealth(event.value); break;
-    case "history": setHistory(event.items); break;
+    case "history": setHistory(event.items, event.incomplete); break;
     case "selection":
       if (el("home").hidden) { returnToHistory = false; showScreen("home"); }
       selection = event.items;

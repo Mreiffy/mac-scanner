@@ -33,8 +33,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var readingHealth = false
     private var refreshHealthAgain = false
     private let assets = Bundle.main.resourceURL!
-    private let history = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Mac File Scanner/history")
+    private let history = ScanHistory(directory:FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Mac File Scanner/history"))
     private var index: URL { assets.appendingPathComponent("ui/index.html") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -246,23 +246,6 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
-    private func report(_ id: String) -> [String: Any]? {
-        guard UUID(uuidString: id) != nil, id.count == 36 else { return nil }
-        let url = history.appendingPathComponent(id).appendingPathExtension("json")
-        guard let data = try? Data(contentsOf: url),
-              var value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              value["id"] as? String == id else { return nil }
-        let ledger = history.deletingLastPathComponent().appendingPathComponent("finding-actions")
-            .appendingPathComponent(id).appendingPathExtension("json")
-        if FileManager.default.fileExists(atPath: ledger.path) {
-            if let data = try? Data(contentsOf: ledger),
-               let statuses = try? JSONDecoder().decode([String:String].self, from: data) {
-                value["actions"] = statuses
-            } else { value["actionHistoryUnavailable"] = true }
-        }
-        return value
-    }
-
     func applicationDidBecomeActive(_ notification: Notification) {
         guard ready else { return }
         sendHistory()
@@ -272,31 +255,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private func sendHistory() {
         historyGeneration += 1
         let generation = historyGeneration
-        let directory = history
         historyQueue.async {
-            let keys: Set<URLResourceKey> = [.contentModificationDateKey]
-            let files = (try? FileManager.default.contentsOfDirectory(at:directory, includingPropertiesForKeys:Array(keys))) ?? []
-            let dated = files.filter { $0.pathExtension == "json" }.map { url in
-                (url, (try? url.resourceValues(forKeys:keys).contentModificationDate) ?? Date.distantPast)
-            }
-            var rows = [[String:Any]]()
-            for pair in dated.sorted(by: { $0.1 > $1.1 }) {
-                let id = pair.0.deletingPathExtension().lastPathComponent
-                guard let r = self.report(id) else { continue }
-                var row = r.filter { ["id","scope","automatic","state","checked","detections","skipped","finished","actions","actionHistoryUnavailable"].contains($0.key) }
-                if let timing = r["timing"] as? [String:Any], let bytes = timing["bytes"] as? NSNumber {
-                    row["checkedBytes"] = bytes
-                }
-                if r["scope"] as? String == "custom", let roots = r["roots"] as? [String], let first = roots.first {
-                    row["first"] = (first as NSString).lastPathComponent
-                    row["count"] = roots.count
-                }
-                rows.append(row)
-                if rows.count == 30 { break }
-            }
-            let items = rows
+            let snapshot = try? self.history.summaries()
             DispatchQueue.main.async {
-                if self.historyGeneration == generation { self.send(["event":"history", "items":items]) }
+                guard self.historyGeneration == generation else { return }
+                self.send(["event":"history", "items":snapshot?.rows ?? [],
+                           "incomplete":snapshot?.incomplete ?? true])
             }
         }
     }
@@ -339,7 +303,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             send(DailyScan.status())
         case "history": sendHistory()
         case "retryReport":
-            guard let id = body["id"] as? String, let saved = report(id),
+            guard let id = body["id"] as? String, let saved = history.report(id),
                   let scope = saved["scope"] as? String,
                   ["quick","recent","full","home","custom"].contains(scope), let roots = saved["roots"] as? [String],
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
@@ -383,11 +347,11 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard !awaitingQuit, body["id"] as? String == currentScanID, let paused = body["paused"] as? Bool else { return }
             setPaused(paused)
         case "report":
-            if let id = body["id"] as? String, let r = report(id) { send(["event": "savedReport", "report": r]) }
+            if let id = body["id"] as? String, let r = history.report(id) { send(["event": "savedReport", "report": r]) }
             else { error("This report is no longer available.") }
         case "selectIssue", "selectFinding":
             guard let id = body["id"] as? String, let i = body["index"] as? Int,
-                  let issues = report(id)?[action == "selectIssue" ? "issues" : "findings"] as? [[String: Any]], issues.indices.contains(i),
+                  let issues = history.report(id)?[action == "selectIssue" ? "issues" : "findings"] as? [[String: Any]], issues.indices.contains(i),
                   let path = issues[i]["path"] as? String, path.hasPrefix("/") else {
                 error("The saved item is unavailable. Choose its current location in Files & folders.")
                 return
@@ -396,7 +360,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             send(["event": "selection", "items": [path]])
         case "reveal":
             guard let id = body["id"] as? String, let i = body["index"] as? Int,
-                  let matches = report(id)?["findings"] as? [[String: Any]], matches.indices.contains(i),
+                  let matches = history.report(id)?["findings"] as? [[String: Any]], matches.indices.contains(i),
                   let path = matches[i]["path"] as? String else { return }
             if FileManager.default.fileExists(atPath: path) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])

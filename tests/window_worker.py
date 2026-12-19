@@ -46,6 +46,13 @@ if __name__ == "__main__":
                       findings=[dict(path=str(sample),reason="Eicar-Test-Signature",identity=signature,
                                      parent=[str(parent.st_dev),str(parent.st_ino)])],finished="2026-01-01T00:00:00Z")
         (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
+        # The unresolved report predates 100 normal checks and the window
+        # process. Quarantine and restore should update it outside the latest 30.
+        os.utime(state/"history"/(report["id"]+".json"), (100,100))
+        for i in range(100):
+            recent = dict(report,id=str(uuid.uuid4()),scope="quick",detections=0,findings=[],
+                          finished="2026-01-02T00:00:00Z")
+            (state/"history"/(recent["id"]+".json")).write_text(json.dumps(recent))
         sys.exit(0)
     assert sys.argv[1:] == ["--window-session"]
     request = json.loads(sys.stdin.readline())
