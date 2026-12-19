@@ -717,6 +717,13 @@ function showResult(r) {
   if (r.timing) {
     const t = r.timing;
     box.append(node("p", sizeText(t.bytes) + " checked · " + duration(t.seconds) + " inspecting files · Up to " + t.workers + " at once", "meta"));
+    if (Number.isFinite(t.load)) {
+      const elapsed=seconds=>seconds<1 ? Math.round(seconds*1000)+" ms" : seconds.toFixed(1)+" s";
+      const phases=["Definitions "+elapsed(t.update), "Engine "+elapsed(t.load)];
+      if (t.wait>=0.1) phases.unshift("Waiting "+elapsed(t.wait));
+      if (Number.isFinite(t.firstResult)) phases.push("First result "+elapsed(t.wait+t.update+t.load+t.firstResult));
+      box.append(node("p", phases.join(" · "), "meta"));
+    }
     if (t.reused) box.append(node("p", t.reused.toLocaleString() + " unchanged files matched a previously clean SHA-256 digest with the same engine and definitions. Use Files & folders for a fresh inspection.", "meta"));
     if (t.slowest?.length) {
       const slow = node("details","","coverage-group");

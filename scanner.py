@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import select
 import shutil
@@ -335,13 +336,74 @@ def reply(client):
     raise RuntimeError("ClamAV returned an incomplete response.")
 
 
+def send_descriptor(client, fd):
+    client.sendall(b"zFILDES\0")
+    if client.sendmsg([b"\0"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))]) != 1:
+        raise RuntimeError("The engine did not accept the file descriptor.")
+
+
+class ClamSession:
+    """One numbered request at a time per worker. No replies cross file boundaries."""
+    def __init__(self, endpoint):
+        self.socket = socket.socket(socket.AF_UNIX)
+        try:
+            self.socket.settimeout(155)
+            self.socket.connect(endpoint)
+            self.socket.sendall(b"zIDSESSION\0")
+        except BaseException:
+            self.socket.close()
+            raise
+        self.sequence = 0
+        self.last = time.monotonic()
+
+    def check(self, fd):
+        send_descriptor(self.socket, fd)
+        self.sequence += 1
+        raw = reply(self.socket)
+        prefix = str(self.sequence) + ": "
+        if not raw.startswith(prefix) or "\0" in raw:
+            raise RuntimeError("ClamAV returned an unexpected session reply. Repeat the check.")
+        self.last = time.monotonic()
+        return raw[len(prefix):]
+
+    def __del__(self):
+        # Thread-local objects retire when the pool worker exits, including
+        # cancellation while the daemon is being stopped.
+        if hasattr(self, "socket"):
+            self.socket.close()
+
+    def close(self):
+        try:
+            self.socket.sendall(b"zEND\0")
+        except OSError:
+            pass
+        self.socket.close()
+
+
+class WorkerConnections(threading.local):
+    """The executor tears down each worker's connection when its thread exits."""
+    def __init__(self, endpoint):
+        self.endpoint = endpoint
+        self.session = None
+
+    def inspect(self, fd):
+        if self.session and time.monotonic() - self.session.last > 3:
+            self.session.close()
+            self.session = None
+        if not self.session:
+            self.session = ClamSession(self.endpoint)
+        return self.session.check(fd)
+
+
 def inspect_file(endpoint, fd):
-    with socket.socket(socket.AF_UNIX) as client:
-        client.settimeout(155)
-        client.connect(endpoint)
-        client.sendall(b"zFILDES\0")
-        client.sendmsg([b"\0"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))])
-        result = reply(client)
+    if isinstance(endpoint, WorkerConnections):
+        result = endpoint.inspect(fd)
+    else:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(155)
+            client.connect(endpoint)
+            send_descriptor(client, fd)
+            result = reply(client)
     match = re.fullmatch(r"fd\[\d+\]: (.+)", result)
     if not match:
         raise RuntimeError("Unexpected reply from ClamAV: " + result[:150])
@@ -538,6 +600,28 @@ def inspection_cancellation():
             signal.signal(sig, handler)
 
 
+def next_completed(completed, timeout):
+    try:
+        first = completed.get(timeout=timeout)
+    except queue.Empty:
+        return []
+    ready = [first]
+    while True:
+        try:
+            ready.append(completed.get_nowait())
+        except queue.Empty:
+            return ready
+
+
+def directory_names(fd, on_error):
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                yield entry.name
+    except OSError as exc:
+        on_error(exc)
+
+
 def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None):
     selected = set(roots)
     visited = set()
@@ -568,6 +652,8 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     workers = worker_budget()
     pool = futures.ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="file-check")
     pending = {}
+    connections = WorkerConnections(endpoint)
+    completed = queue.SimpleQueue()
     previous = frozenset(clean) if clean is not None else None
     started = time.monotonic()
     next_budget = started + 30
@@ -585,11 +671,13 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     def collect(timeout):
         if not pending:
             return
-        ready, _ = futures.wait(pending, timeout=timeout, return_when=futures.FIRST_COMPLETED)
+        ready = next_completed(completed, timeout)
         # Preserve already completed matches even if another connection failed.
         failure = None
         for task in ready:
             path, size, _ = pending.pop(task)
+            if "firstResult" not in timing:
+                timing["firstResult"] = round(time.monotonic() - started - paused_time, 3)
             try:
                 result, seconds = task.result()
             except (RuntimeError, OSError) as exc:
@@ -657,7 +745,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             # worker_budget. A second semaphore here left threads idle behind
             # large downloads while smaller items waited for a slot.
             start = time.monotonic()
-            result = inspect_candidate(endpoint, path, meta, parent, previous)
+            result = inspect_candidate(connections, path, meta, parent, previous)
             return result, time.monotonic() - start
         finally:
             if parent is not None:
@@ -693,6 +781,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 os.close(parent)
             raise
         pending[task] = (path, meta.st_size, time.monotonic())
+        task.add_done_callback(completed.put)
 
     def walk(path, meta, parent_fd=None, recent_downloads=False):
         name = path if parent_fd is None else path.name
@@ -721,12 +810,9 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 visited.add(path)
             # Enumerate using the verified directory descriptor. Even a directory
             # that opens successfully may deny listing under macOS privacy rules.
-            try:
-                names = os.listdir(fd)
-            except OSError as exc:
+            def listing_error(exc):
                 issue(path, exc.strerror, access_category(exc, directory=True))
-                return
-            for name in names:
+            for name in directory_names(fd, listing_error):
                 check_cancel()
                 item = path / name
                 if item in excluded or item in mount_points:
@@ -857,6 +943,7 @@ def check_for_scan(report, database, temp, state):
 def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
              checkpoint=None, automatic=False, scheduled=False, before_opening=False):
     report = new_report(scope, roots)
+    requested = time.monotonic()
     clean = None
     can_reverify = False
     if automatic:
@@ -886,15 +973,18 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
             with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
                 temp = Path(scratch)
                 with contextlib.ExitStack() as scan:
+                    updating = time.monotonic()
                     emit({"event": "phase", "phase": "updating", "scope": scope})
                     with (state_dir / "definitions.lock").open("a") as definitions_lock:
                         fcntl.flock(definitions_lock, fcntl.LOCK_EX)
                         report["definitions"] = check_for_scan(report, database, temp, state_dir)
+                        loading = time.monotonic()
                         emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
                         if window_engine is None:
                             endpoint = scan.enter_context(private_engine(database, temp))
                         else:
                             endpoint, report["engine_reused"] = window_engine.acquire(database, report["definitions"])
+                    scanning = time.monotonic()
                     emit({"event": "phase", "phase": "scanning"})
                     excluded = {state_dir, temp, temp.resolve()}
                     if window_engine is not None:
@@ -903,6 +993,8 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                     if scope in ("quick", "recent") and window_engine is not None and window_engine.key is not None:
                         clean = window_engine.clean
                     scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint)
+                    report.setdefault("timing", {}).update(wait=round(updating-requested,3), update=round(loading-updating,3),
+                                            load=round(scanning-loading,3))
                     report["state"] = "finished"
     except KeyboardInterrupt:
         report.update(state="cancelled", message="Scan cancelled.")

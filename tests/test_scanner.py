@@ -216,7 +216,7 @@ class ScannerTests(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.touch()
         denied = (self.files/"denied").stat()
-        real_list, real_stat = os.listdir, os.stat
+        real_list, real_stat = os.scandir, os.stat
         def listing(fd):
             if os.path.samestat(os.fstat(fd), denied):
                 raise PermissionError(errno.EACCES, "Permission denied")
@@ -230,7 +230,7 @@ class ScannerTests(unittest.TestCase):
                     return SimpleNamespace(st_dev=info.st_dev, st_mode=info.st_mode, st_flags=scanner.SF_DATALESS)
             return info
         r = scanner.new_report("full", [self.files])
-        with patch.object(os, "listdir", side_effect=listing), patch.object(os, "stat", side_effect=metadata), \
+        with patch.object(os, "scandir", side_effect=listing), patch.object(os, "stat", side_effect=metadata), \
              patch.object(scanner, "inspect_file", return_value=("clear", "")):
             scanner.scan_paths("fixture", [self.files], r, lambda e: None, set())
         self.assertEqual((r["checked"], r["skipped"]), (1, 3))
@@ -287,6 +287,20 @@ class ScannerTests(unittest.TestCase):
             scanner.scan_paths("fixture", roots, r, lambda e: None, set())
         inspect.assert_called_once()
         self.assertEqual(r["checked"], 1)
+
+    def test_session_keeps_request_numbers_and_rejects_mismatches(self):
+        with patch.object(scanner.socket,"socket") as make:
+            socket = make.return_value
+            socket.sendmsg.return_value = 1
+            socket.recv.side_effect = [b"1: fd[1]: OK\0", b"2: fd[1]: Fixture FOUND\0",
+                                       b"2: fd[1]: OK\0"]
+            session = scanner.WorkerConnections("fixture")
+            self.assertEqual(scanner.inspect_file(session,1), ("clear",""))
+            self.assertEqual(scanner.inspect_file(session,1), ("detected","Fixture"))
+            with self.assertRaises(RuntimeError):
+                scanner.inspect_file(session,1)
+            self.assertEqual(socket.connect.call_count,1)
+            self.assertEqual(socket.sendmsg.call_count,3)
 
     def test_bounded_parallel_workers_return_every_finding_once(self):
         rendezvous = threading.Barrier(3, timeout=5)
@@ -517,7 +531,7 @@ class ScannerTests(unittest.TestCase):
     def test_cancel_does_not_interrupt_future_locks_or_leave_signals_changed(self):
         prior = signal.getsignal(signal.SIGTERM)
         reached = []
-        real_wait = scanner.futures.wait
+        real_wait = scanner.next_completed
         def during_wait(*args, **kwargs):
             signal.raise_signal(signal.SIGTERM)
             reached.append(True)
@@ -526,7 +540,7 @@ class ScannerTests(unittest.TestCase):
         with patch.object(scanner, "update_definitions", return_value={}), \
              patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
              patch.object(scanner, "inspect_file", return_value=("clear","")), \
-             patch.object(scanner.futures,"wait",side_effect=during_wait):
+             patch.object(scanner,"next_completed",side_effect=during_wait):
             report = scanner.run_scan("custom",[self.files],lambda _:None,self.data)
         self.assertTrue(reached)
         self.assertEqual(report["state"],"cancelled")
