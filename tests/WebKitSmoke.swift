@@ -131,6 +131,18 @@ func verifyScannerWindow() {
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
+            const box = document.createElement('div');
+            const items = Array.from({length:1000}, (_,i) => ({
+              path:'/fixture/' + i, reason:'Test', identity:['fixture'], parent:['folder']
+            }));
+            renderFindings(box,{findings:items,detections:1000,id:'fixture'});
+            const range = box.querySelector('.finding-pages select');
+            if (!range || box.querySelectorAll('.detail').length !== 25) return false;
+            range.value = '39';
+            range.dispatchEvent(new Event('change'));
+            if (!box.querySelector('[data-ref="finding/fixture/999"]') || box.querySelectorAll('.detail').length !== 25) return false;
+            range.value = '0';
+            range.dispatchEvent(new Event('change'));
             document.querySelector('[data-scope="recent"]').click();
             if (!document.querySelector('#description').textContent.includes('24 hours') ||
                 document.querySelector('#start').textContent !== 'Start recent scan') return false;
@@ -388,7 +400,11 @@ func verifyScannerWindow() {
           return false;
         })()
         """
-        web.evaluateJavaScript(check) { result, _ in
+        web.evaluateJavaScript(check) { result, error in
+            if let error = error {
+                print("Bridge script failed during \(stage): \(error)")
+                exit(1)
+            }
             testing = false
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())

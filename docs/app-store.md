@@ -18,7 +18,7 @@ Fernwatch is the working name for the sandboxed edition. It has a separate bundl
 | Maintenance and software management | Excluded | Mac care, cleanup, uninstallation and updates |
 | App updates | Mac App Store for distribution | Direct release checks |
 
-Manual checks and recovery remain available without a subscription. Folder watch requires an explicit folder selection, including after relaunch. It checks files directly inside the folder at roughly 20-second intervals and waits for two stable observations. It skips common partial download names, links, directories, cloud placeholders and hidden files. Activity while the app is closed is outside its coverage. A file can open before it is inspected. Do not market the app as real-time prevention, a phishing blocker or a guarantee against compromise.
+Manual checks and recovery remain available without a subscription. All detections and Markdown warnings in a report are available in groups of 25. The list of skipped items includes up to 50 examples. Folder watch requires an explicit folder selection, including after relaunch. It checks files directly inside the folder at roughly 20-second intervals and waits for two stable observations. It skips common partial download names, links, directories, cloud placeholders and hidden files. Activity while the app is closed is outside its coverage. A file can open before it is inspected. Do not market the app as real-time prevention, a phishing blocker or a guarantee against compromise.
 
 ## Build and validate
 

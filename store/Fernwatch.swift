@@ -39,6 +39,33 @@ struct Card<Content: View>: View {
     }
 }
 
+private struct NotePages<Content: View>: View {
+    let items: [ScanNote]
+    @ViewBuilder let row: (ScanNote) -> Content
+    @State private var page = 0
+    private let size = 25
+
+    @ViewBuilder private var controls: some View {
+        if items.count > size {
+            HStack {
+                Button("Previous") { page -= 1 }.disabled(page == 0)
+                Picker("Show",selection:$page) {
+                    ForEach(0..<((items.count + size - 1) / size),id:\.self) { i in
+                        Text("\(i * size + 1)–\(min(items.count,(i + 1) * size)) of \(items.count)").tag(i)
+                    }
+                }.fixedSize()
+                Button("Next") { page += 1 }.disabled((page + 1) * size >= items.count)
+            }
+        }
+    }
+
+    var body: some View {
+        controls
+        ForEach(items.dropFirst(page * size).prefix(size)) { item in row(item) }
+        controls
+    }
+}
+
 struct WorkspaceView: View {
     @StateObject private var model = Workspace()
     @StateObject private var plans = Plans()
@@ -240,7 +267,7 @@ struct WorkspaceView: View {
         if !items.isEmpty {
             Card {
                 Text(title).font(.headline)
-                ForEach(items) { item in
+                NotePages(items:items) { item in
                     Text(item.title).bold()
                     Text(display(item.url)).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
                     if let stamp = item.identity {
@@ -248,7 +275,7 @@ struct WorkspaceView: View {
                         else { Button("Quarantine…") { model.pendingHold = item }.disabled(model.verifying) }
                     }
                     Divider()
-                }
+                }.id(items.first?.id)
                 if count > items.count { Text("Showing \(items.count) of \(count) items.") }
             }
         }

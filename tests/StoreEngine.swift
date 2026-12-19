@@ -14,6 +14,14 @@ struct EngineTest {
         defer { try? fm.removeItem(at:samples); try? fm.removeItem(at:state) }
         let sample = samples.appendingPathComponent("note.txt")
         try Data("Hello, Fernwatch!".utf8).write(to:sample)
+        var many = Report()
+        for index in 1...1000 {
+            many.recordDetection(ScanNote(url:sample,title:"Test \(index)"))
+            if index == 251 || index == 1000 {
+                precondition(many.matches == index && many.findings.count == index &&
+                             many.findings.last?.title == "Test \(index)")
+            }
+        }
 
         let now = Date()
         for id in Plans.names.keys {

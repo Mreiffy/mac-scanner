@@ -36,6 +36,10 @@ struct Report {
     var status = "Checking definitions"
     var ended = false
     var error: String?
+    mutating func recordDetection(_ item: ScanNote) {
+        findings.append(item)
+        matches = findings.count
+    }
     var summary: String {
         if let error = error { return error }
         if !ended { return status }
@@ -110,7 +114,13 @@ final class Inspection: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastUpdate > 0.20 {
             lastUpdate = now
-            progress(report)
+            // The progress view needs totals only. Keep the growing arrays
+            // private to the worker until it hands back the final report.
+            var snapshot = report
+            snapshot.findings = []
+            snapshot.warnings = []
+            snapshot.gaps = []
+            progress(snapshot)
         }
     }
 
@@ -246,15 +256,12 @@ final class Inspection: @unchecked Sendable {
         update { r in
             if gaps.isEmpty || !matches.isEmpty { r.checked += 1 }
             if !matches.isEmpty {
-                r.matches += 1
-                if r.findings.count < 250 {
-                    r.findings.append(ScanNote(url:url,title:matches.joined(separator:", "),
-                        identity:actionable ? original : nil,parent:actionable ? FileStamp(parent) : nil))
-                }
+                r.recordDetection(ScanNote(url:url,title:matches.joined(separator:", "),
+                    identity:actionable ? original : nil,parent:actionable ? FileStamp(parent) : nil))
             }
             if let review = review {
                 r.reviews += 1
-                if r.warnings.count < 50 { r.warnings.append(ScanNote(url:url,title:review)) }
+                r.warnings.append(ScanNote(url:url,title:review))
             }
         }
     }

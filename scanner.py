@@ -35,7 +35,6 @@ RECENT_SECONDS = 24 * 60 * 60
 MAX_CLEAN = 20000
 BUNDLED_ENGINE = Path(__file__).resolve().parent / "runtime" / "clamav"
 DATABASES = ("daily", "main", "bytecode")
-MAX_DETAIL = 250
 MAX_COVERAGE_EXAMPLES = 25
 DATA_VOLUME = Path("/System/Volumes/Data")
 # These directories can mount other disks, network shares, or virtual devices.
@@ -603,8 +602,9 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 timing["bytes"] += size
             if result.finding:
                 report["detections"] += 1
-                if len(report["findings"]) < MAX_DETAIL:
-                    report["findings"].append(result.finding)
+                # The position is the durable reference used for file actions.
+                # Pagination belongs in the report view, not in this ledger.
+                report["findings"].append(result.finding)
             if result.clean_key is not None:
                 if len(clean) >= MAX_CLEAN and result.clean_key not in clean:
                     clean.pop(next(iter(clean)))
