@@ -183,13 +183,16 @@ try:
     changed = run()
     assert changed["state"] == "finished" and changed["detections"] == 1, changed
     assert changed["findings"][0]["path"] == str(sample)
-    print(json.dumps([first, repeat["timing"]]))
+    sys.path.insert(0,sys.argv[2])
+    import inspection_benchmark
+    comparison = inspection_benchmark.compare(scanner, home, engine.endpoint)
+    print(json.dumps([first, repeat["timing"], comparison]))
 finally:
     engine.close()
 """
     started = time.monotonic()
     with tempfile.TemporaryFile(mode="w+") as output:
-        worker = subprocess.Popen([sys.executable, "-I", "-B", "-c", command, str(resources)],
+        worker = subprocess.Popen([sys.executable, "-I", "-B", "-c", command, str(resources), str(Path(__file__).resolve().parent)],
                                   env=dict(os.environ, HOME=str(root)), stdout=output, stdin=subprocess.PIPE)
         worker.stdin.write(marker)
         worker.stdin.close()
@@ -211,7 +214,7 @@ finally:
                 worker.terminate()
                 worker.wait()
         output.seek(0)
-        report, repeat = json.load(output)
+        report, repeat, comparison = json.load(output)
     assert worker.returncode == 0 and report["state"] == "finished" and report["checked"] == 67, report
     assert report["detections"] == report["skipped"] == 0, report
     model = subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
@@ -222,6 +225,8 @@ finally:
                    f"sampled peak worker + engine RSS {peak_kib / 1024:.0f} MiB. "
                    f"Daily definitions {report['definitions']['versions']['daily']}.")
     print(measurement, flush=True)
+    print("Inspection benchmark (520 files, warm engine, 5 trials per mode)", json.dumps(comparison),flush=True)
+    print("Quick scan phase timings", json.dumps(report["timing"]),flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary: print(measurement, file=summary)
 
