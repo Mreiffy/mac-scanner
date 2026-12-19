@@ -34,7 +34,7 @@ func build(at app: URL) throws -> Int {
 
 func running(at app: URL) -> [NSRunningApplication] {
     NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
-        $0.bundleURL?.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path && !$0.isTerminated
+        $0.processIdentifier != getpid() && $0.bundleURL?.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path && !$0.isTerminated
     }
 }
 
@@ -44,7 +44,7 @@ func exchange(_ a: URL, _ b: URL) throws {
     }
 }
 
-func install(_ source: URL, at target: URL) throws {
+func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = nil) throws {
     guard target.lastPathComponent == "Mac Scanner.app", source.resolvingSymlinksInPath() != target.resolvingSymlinksInPath() else {
         throw problem("Choose the prepared build and a separate Mac Scanner installation.")
     }
@@ -64,7 +64,7 @@ func install(_ source: URL, at target: URL) throws {
     try fm.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     var locks: [Int32] = []
     defer { for fd in locks { close(fd) } }
-    for name in ["care.lock", "scan.lock"] {
+    for name in ["care.lock", "scan.lock", "preflight-scan.lock"] {
         let lock = open(state.appendingPathComponent(name).path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard lock >= 0 else { throw problem("Could not check whether the scanner is busy.") }
         locks.append(lock)
@@ -88,6 +88,7 @@ func install(_ source: URL, at target: URL) throws {
         break
     }
 
+    try verify?(staged)
     let replacing = fm.fileExists(atPath: target.path)
     let installed = target.appendingPathComponent("Contents")
     let replacement = staged.appendingPathComponent("Contents")
@@ -99,6 +100,7 @@ func install(_ source: URL, at target: URL) throws {
             while !app.isTerminated && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             guard app.isTerminated else { throw problem("Finish the open operation and quit Mac Scanner to update it.") }
         }
+        try verify?(staged)
         try exchange(installed, replacement)
         keepStaging = true // The previous build remains recoverable through launch verification.
     } else {
@@ -128,6 +130,25 @@ func install(_ source: URL, at target: URL) throws {
     print("Installed and opened Mac Scanner build \(number) at " + target.path)
 }
 
+#if SCANNER_UPDATER
+// A local build has no publisher identity. Refuse before any network or UI.
+guard (try? UpdateRelease.publisher()) != nil else {
+    fputs("Developer ID required for app updates.\n", stderr)
+    exit(1)
+}
+_ = NSApplication.shared
+NSApp.setActivationPolicy(.accessory)
+do {
+    try VerifiedInstaller().perform()
+} catch {
+    let alert = NSAlert()
+    alert.messageText = "The update could not be completed"
+    alert.informativeText = error.localizedDescription
+    NSApp.activate(ignoringOtherApps:true)
+    alert.runModal()
+    exit(1)
+}
+#else
 do {
     guard CommandLine.arguments.count == 3 else { throw problem("Usage: install-local.swift SOURCE DESTINATION") }
     try install(URL(fileURLWithPath: CommandLine.arguments[1]), at: URL(fileURLWithPath: CommandLine.arguments[2]))
@@ -135,3 +156,4 @@ do {
     fputs(error.localizedDescription + "\n", stderr)
     exit(1)
 }
+#endif

@@ -10,7 +10,7 @@ Both apps include **Links & extensions**. Paste a web address to review its dest
 
 ## Install on your Mac
 
-The standalone app for macOS 14.8 or later includes ClamAV 1.5.5 and Python 3.13.18. Once a notarized disk image is published, open the image for your Mac’s architecture and drag **Mac Scanner** into Applications. **Mac Scanner → Check for Mac Scanner Updates…** checks the public release and offers the matching disk image. Quit the running app before replacing it. Your scan data stays in your Library. [Public releases](https://github.com/Mreiffy/mac-scanner/releases)
+The standalone app for macOS 14.8 or later includes ClamAV 1.5.5 and Python 3.13.18. Once a notarized disk image is published, open the image for your Mac’s architecture and drag **Mac Scanner** into Applications. **Mac Scanner → Check for Mac Scanner Updates…** checks GitHub for a newer stable release. **Check Daily for App Updates** is optional and off by default. In a notarized build, approve the download first. The installer checks the architecture, expected size, GitHub SHA-256 digest, newer version and build, same Developer ID team and Apple notarization. It verifies both the read-only disk image and app, asks before restarting, waits for active operations and keeps the previous copy for rollback through launch. Only writable installations named Mac Scanner.app are supported. Local builds require a manual rebuild. Your scan data stays in your Library. [Public releases](https://github.com/Mreiffy/mac-scanner/releases)
 
 ### Build from source
 

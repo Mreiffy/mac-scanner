@@ -62,6 +62,7 @@ if [[ $mode == --release ]]; then sign+=(--options runtime --timestamp); fi
 find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -name clamd -o -name freshclam -o -name python3.13 \) -print0 |
     while IFS= read -r -d '' binary; do codesign "${sign[@]}" "$binary"; done
 codesign "${sign[@]}" "$app/Contents/MacOS/CareHelper"
+codesign "${sign[@]}" "$app/Contents/MacOS/VerifiedInstaller"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
 "$runtime/clamav/bin/clamd" --config-file=/dev/null --version

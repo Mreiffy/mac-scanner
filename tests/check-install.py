@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory() as tmp:
     state.mkdir(parents=True)
     sentinel = state / "history-fixture"
     sentinel.write_text("keep")
+    unsigned = subprocess.run([target / "Contents/MacOS/VerifiedInstaller", "2.0.0", "1", "f"*64],
+                              env=env,capture_output=True,text=True,timeout=10)
+    assert unsigned.returncode != 0 and "Developer ID required" in unsigned.stderr
+    assert (target / "Contents").stat().st_ino == contents_identity
     command = ["/usr/bin/xcrun", "swift", "packaging/install-local.swift"]
     with (state / "scan.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
