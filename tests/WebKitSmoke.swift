@@ -424,7 +424,8 @@ func verifyScannerWindow() {
             if (document.querySelector('#work-title').textContent !== 'Scan paused' ||
                 document.querySelector('#activity-state').textContent !== 'Scan paused' ||
                 document.querySelector('#pause').textContent !== 'Resume scan') return false;
-            if (getComputedStyle(document.querySelector('.dial-pause')).display === 'none' ||
+            if (document.querySelectorAll('#file-lights .active').length ||
+                getComputedStyle(document.querySelector('.dial-pause')).display === 'none' ||
                 getComputedStyle(document.querySelector('.dial-orbit')).animationPlayState !== 'paused')
               throw Error("Scan dial did not pause");
             const monitor = document.querySelector('#watch-downloads');
@@ -461,7 +462,8 @@ func verifyScannerWindow() {
                 document.querySelector('#show-care').disabled ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
                 !document.querySelector('#workload').textContent.includes('4 MiB checked') ||
-                !document.querySelector('#workload').textContent.includes('16 MiB in progress') ||
+                document.querySelectorAll('#file-lights .active').length !== 3 ||
+                !document.querySelector('#workload').textContent.includes('3 files in progress (16 MiB)') ||
                 !document.querySelector('#scan-rate').textContent.includes('2 MiB/sec') ||
                 !document.querySelector('#scan-rate').textContent.includes('files/sec') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;

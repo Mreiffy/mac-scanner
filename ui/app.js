@@ -225,6 +225,8 @@ function showPhase(phase, scanScope, reveal=true) {
     el("counts").replaceChildren();
     el("scan-rate").hidden = true;
     el("workload").hidden = true;
+    showInFlight(0);
+    delete el("working").dataset.stale;
     el("current-path").textContent = "";
     el("recent-item").hidden = true;
     delete el("working").dataset.cancelling;
@@ -242,6 +244,9 @@ function showPhase(phase, scanScope, reveal=true) {
       if (lastProgressTime !== null && !el("working").dataset.cancelling && !el("working").dataset.paused) {
         const since = Math.floor((performance.now() - lastProgressTime) / 1000);
         if (since >= 10) {
+          el("working").dataset.stale = "true";
+          el("scan-rate").hidden = true;
+          el("estimate").textContent = "";
           el("stage-note").hidden = false;
           el("stage-note").textContent = "Last file update " + since + "s ago. Large items can take longer to inspect.";
         }
@@ -284,8 +289,18 @@ function duration(seconds) {
   if (minutes < 60) return minutes + " min";
   return Math.floor(minutes / 60) + " hr" + (minutes % 60 ? " " + minutes % 60 + " min" : "");
 }
+// One light per outstanding file in the worker's most recent progress event.
+// The worker caps parallel inspections at eight, independent of total scan size.
+function showInFlight(count, bytes) {
+  const lights = el("file-lights").children;
+  for (let i = 0; i < lights.length; i++) lights[i].classList.toggle("active", i < count);
+  const size = bytes >= 1024 * 1024 ? " (" + sizeText(bytes) + ")" : "";
+  const label = count ? count + (count === 1 ? " file" : " files") + " in progress" + size : "";
+  if (el("in-flight").textContent !== label) el("in-flight").textContent = label;
+}
 function showPerformance(e) {
   if (!e.workers) return;
+  showInFlight(e.inFlight, e.inFlightBytes);
   const speed = e.seconds >= 1 && e.checked ? e.checked / e.seconds : 0;
   const rate = el("scan-rate");
   rate.hidden = false;
@@ -293,9 +308,6 @@ function showPerformance(e) {
   if (speed && e.bytes > 0) rate.textContent += " · " + sizeText(Math.round(e.bytes / e.seconds)) + "/sec";
   el("workload").hidden = false;
   const details = [sizeText(e.bytes) + " checked"];
-  if (e.inFlight && e.inFlightBytes >= 1024 * 1024) {
-    details.push(sizeText(e.inFlightBytes) + " in progress");
-  }
   details.push("Up to " + e.workers + " at once");
   if (e.reused) details.push(e.reused.toLocaleString() + " reverified");
   el("scan-speed").textContent = details.join(" · ");
@@ -856,7 +868,10 @@ window.receiveScanner = function(event) {
       break;
     case "scanPaused":
       if (!active || event.id !== scanID || el("working").dataset.cancelling) break;
-      if (event.paused) el("working").dataset.paused = "true";
+      if (event.paused) {
+        el("working").dataset.paused = "true";
+        showInFlight(0);
+      }
       else delete el("working").dataset.paused;
       el("pause").disabled = false;
       el("pause").textContent = event.paused ? "Resume scan" : "Pause scan";
@@ -871,6 +886,7 @@ window.receiveScanner = function(event) {
       break;
     case "progress":
       if (!active || el("working").dataset.cancelling) break;
+      delete el("working").dataset.stale;
       lastProgressTime = performance.now();
       el("stage-note").hidden = true;
       stats(el("counts"), event);
