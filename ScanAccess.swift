@@ -37,7 +37,7 @@ enum DailyScan {
     static func run() -> Int32 {
         let task = Process()
         task.executableURL = WorkerRuntime.python
-        task.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("scanner.py").path, "quick"]
+        task.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("scanner.py").path, "--scheduled-quick"]
         do { try task.run(); task.waitUntilExit(); return task.terminationStatus }
         catch { return 2 }
     }
@@ -48,7 +48,7 @@ final class DownloadWatcher {
     private var snapshot = DownloadSnapshot()
     private var timer: DispatchSourceTimer?
     private var generation = 0
-    var onChange: (([String]?) -> Void)?
+    var onChange: ((DownloadSnapshot?) -> Void)?
 
     func setEnabled(_ enabled: Bool) {
         generation += 1
@@ -62,10 +62,10 @@ final class DownloadWatcher {
         timer.schedule(deadline:.now(), repeating:20, leeway:.seconds(2))
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }
-            let paths = try? self.snapshot.changes(in:folder)
+            let poll = self.snapshot.poll(in:folder)
             DispatchQueue.main.async {
                 guard current == self.generation else { return }
-                self.onChange?(paths)
+                self.onChange?(poll)
             }
         }
         self.timer = timer

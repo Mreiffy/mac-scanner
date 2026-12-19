@@ -19,7 +19,40 @@ func verifyScannerWindow() {
         try Data("completed".utf8).write(to:item)
         guard try watcher.changes(in:folder).isEmpty, try watcher.changes(in:folder) == [item.path],
               try watcher.changes(in:folder).isEmpty else { exit(1) }
-        print("Download monitoring verified on disposable files.")
+        let now = Date()
+        var retries = DownloadRetries()
+        let cooldown = now.addingTimeInterval(3600)
+        retries.failed([item.path, item.path], queued:[], after:cooldown, now:now)
+        let other = folder.appendingPathComponent("also.txt")
+        try Data("Another file".utf8).write(to:other)
+        try watcher.changes(in:folder)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:now).isEmpty && retries.pending.count == 2)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown.addingTimeInterval(-1)).isEmpty)
+        let recovered = retries.collect(watcher,now:cooldown)
+        precondition(Set(recovered) == [item.path,other.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        retries.forget(recovered)
+        for delay: TimeInterval in [60,300,900] {
+            retries.failed([item.path],queued:[other.path],after:nil,now:now)
+            precondition(retries.retryAt == now.addingTimeInterval(delay))
+            let due = retries.collect(watcher,now:now.addingTimeInterval(delay))
+            precondition(Set(due) == [item.path,other.path])
+        }
+        retries.failed([item.path],queued:[],after:nil,now:now)
+        precondition(retries.exhausted == [item.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        try Data("Replacement".utf8).write(to:item)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown).isEmpty)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown) == [item.path] && retries.exhausted.isEmpty)
+        retries.failed([item.path,other.path],queued:[],after:cooldown,now:now)
+        retries.forget([other.path]) // A cancelled batch stays cancelled.
+        try FileManager.default.removeItem(at:item)
+        try FileManager.default.createSymbolicLink(at:item,withDestinationURL:other)
+        try watcher.changes(in:folder)
+        precondition(retries.collect(watcher,now:cooldown).isEmpty && retries.pending.isEmpty)
+        print("Download monitoring, bounded retries, cancellation and replacement verified on disposable files.")
     } catch { print(error); exit(1) }
     // Intel CI sometimes takes most of a minute to open the native panels
     // and finish the worker handoffs. Check for stalled steps separately.
@@ -30,6 +63,8 @@ func verifyScannerWindow() {
     var cancelledUninstall = false
     var checkedPicker = false
     var checkedLocalReview = false
+    var testingMonitor = false
+    var watch = DownloadSnapshot()
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         let now = ProcessInfo.processInfo.systemUptime
@@ -94,6 +129,7 @@ func verifyScannerWindow() {
         let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
         let next: String
         if finderTest { next = "checking Finder and shutdown" }
+        else if testingMonitor { next = "retrying a download after an update failure" }
         else if cancelledUninstall { next = "restoring a finding" }
         else if ranQueued { next = "checking the cancelled report and Mac care" }
         else if quarantining { next = "checking concurrent scans and the queue" }
@@ -119,6 +155,27 @@ func verifyScannerWindow() {
         (() => {
           if (typeof window.receiveScanner !== 'function' || !document.querySelector('.folder').naturalWidth) return false;
           if (document.title !== 'Mac Scanner') return false;
+          if (\(testingMonitor)) {
+            const toggle = document.querySelector('#watch-downloads');
+            const description = document.querySelector('#download-description').textContent;
+            if (!window.sentDownload) {
+              if (!description.includes("Watching Downloads")) return false;
+              window.sentDownload = true;
+              return "settle-download";
+            }
+            if (!window.retriedDownload) {
+              if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
+              window.retriedDownload = true;
+              return "retry-download";
+            }
+            if (!window.stoppedWatch) {
+              if (!description.includes("Last completed check")) return false;
+              window.stoppedWatch = true;
+              toggle.click();
+              return false;
+            }
+            return toggle.getAttribute("aria-checked") === "false" && !description.includes("waiting");
+          }
           if (!window.requestedLocalReview) {
             window.requestedLocalReview = true;
             document.querySelector('#local-checks').click();
@@ -131,6 +188,18 @@ func verifyScannerWindow() {
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
+            const box = document.createElement('div');
+            const items = Array.from({length:1000}, (_,i) => ({
+              path:'/fixture/' + i, reason:'Test', identity:['fixture'], parent:['folder']
+            }));
+            renderFindings(box,{findings:items,detections:1000,id:'fixture'});
+            const range = box.querySelector('.finding-pages select');
+            if (!range || box.querySelectorAll('.detail').length !== 25) return false;
+            range.value = '39';
+            range.dispatchEvent(new Event('change'));
+            if (!box.querySelector('[data-ref="finding/fixture/999"]') || box.querySelectorAll('.detail').length !== 25) return false;
+            range.value = '0';
+            range.dispatchEvent(new Event('change'));
             document.querySelector('[data-scope="recent"]').click();
             if (!document.querySelector('#description').textContent.includes('24 hours') ||
                 document.querySelector('#start').textContent !== 'Start recent scan') return false;
@@ -215,6 +284,7 @@ func verifyScannerWindow() {
             if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
                 document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
             document.querySelector('#show-history').click();
+            if (document.querySelectorAll('.history-row').length !== 31) return false;
             document.querySelector('[data-filter=review]').click();
             if (!document.querySelector('.history-row')?.textContent.includes('safe-finding.txt')) return false;
             document.querySelector('.history-row').click();
@@ -331,7 +401,8 @@ func verifyScannerWindow() {
               window.webkit.messageHandlers.scanner.postMessage({action:"report", id:"11111111-1111-4111-8111-111111111111"});
               return false;
             }
-            return status === "Restored" && !document.querySelector('#review-badge').hidden;
+            return status === "Restored" && !document.querySelector('#review-badge').hidden &&
+              document.querySelector('#review-badge').textContent === '1';
           }
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
@@ -386,12 +457,39 @@ func verifyScannerWindow() {
           return false;
         })()
         """
-        web.evaluateJavaScript(check) { result, _ in
+        web.evaluateJavaScript(check) { result, error in
+            if let error = error {
+                print("Bridge script failed during \(stage): \(error)")
+                exit(1)
+            }
             testing = false
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
+            if let marker = result as? String, ["settle-download","retry-download"].contains(marker) {
+                let folder = home.appendingPathComponent("Downloads")
+                let app = NSApp.delegate as? ScannerApp
+                do {
+                    if marker == "settle-download" {
+                        try watch.changes(in:folder)
+                        try Data("Fixture".utf8).write(to:folder.appendingPathComponent("watch-test.txt"),options:.withoutOverwriting)
+                        app?.receiveDownloads(watch.poll(in:folder))
+                        app?.receiveDownloads(watch.poll(in:folder))
+                    } else {
+                        // Advance only the monitor clock. The worker must receive
+                        // the identical automatic file selection a second time.
+                        app?.receiveDownloads(watch.poll(in:folder),now:Date().addingTimeInterval(61))
+                    }
+                } catch { print(error); exit(1) }
+            }
             if result as? Bool == true && cancelledUninstall && FileManager.default.fileExists(atPath:Bundle.main.bundlePath) {
+                if !testingMonitor {
+                    testingMonitor = true
+                    web.evaluateJavaScript("document.querySelector('#watch-downloads').click()",completionHandler:nil)
+                    return
+                }
+                guard FileManager.default.fileExists(atPath:home.appendingPathComponent("watch-recovered").path) else { exit(1) }
+                print("Verified an offline download remains pending and recovers after retry.")
                 finderTest = true
                 let board = NSPasteboard.withUniqueName()
                 let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("safe-finding.txt")

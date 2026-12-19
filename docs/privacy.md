@@ -10,7 +10,7 @@ The scanner reads files and metadata to look for known threats. Local link check
 
 Fernwatch checks the files and folders you select. Folder watch requires you to choose a folder and stops when you quit or turn it off. Up to 30 reports with file paths and findings stay in memory until you quit. Definitions and quarantined files, including original locations and file information needed for recovery, persist in the app’s private container.
 
-Mac Scanner, the direct edition, also supports broader disk scans, scheduled checks and maintenance. If enabled, Downloads monitoring checks for changes while the app is open. Reports, file paths, action records, maintenance inventories, definitions and quarantine data remain in ~/Library/Application Support/Mac File Scanner until you remove them. The 30 reports shown in history are a display limit. The installation can also keep assistant integrations in locations you approve.
+Mac Scanner, the direct edition, also supports broader disk scans, scheduled checks and maintenance. If enabled, Downloads monitoring checks for changes while the app is open. Reports, file paths, action records, maintenance inventories, definitions and quarantine data remain in ~/Library/Application Support/Mac File Scanner until you remove them. History shows the 30 latest reports and older unresolved detections. Hiding an older report from the list does not erase it. The installation can also keep assistant integrations in locations you approve.
 
 Review quarantine before removing either app. Restore only items you trust. Deleting the associated app data can permanently remove quarantined files. Local data may be included in backups you configure.
 

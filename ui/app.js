@@ -25,6 +25,7 @@ let elapsedTimer, retryTimer, lastProgressTime, combinedReportID;
 const backgroundReports = new Map();
 const unsavedReports = new Map();
 let historyFilter = "all";
+let historyIncomplete = false;
 function node(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -104,8 +105,11 @@ function refreshActivity() {
   badge.hidden = !pending;
   badge.textContent = pending || "";
   badge.setAttribute("aria-label", review);
-  el("review-prompt").hidden = !pending;
-  el("review-count").textContent = review;
+  el("review-prompt").hidden = !pending && !historyIncomplete;
+  el("review-count").textContent = pending ? review : "Scan history incomplete";
+  el("review-description").textContent = historyIncomplete
+    ? "Some saved reports couldn’t be read. Additional findings may need review."
+    : "Review outstanding findings, including earlier scans.";
   const list = el("activity-list");
   list.replaceChildren();
   if (pending) list.append(control(review, () => showHistory("review"), "attention-link"));
@@ -375,13 +379,16 @@ function headline(r) {
   if (r.skipped) return "Some items need review";
   return "No threats detected";
 }
-function setHistory(list) {
-  reports = list.filter(r => r && r.id && Object.hasOwn(scopes,r.scope));
-  for (const r of reports) {
+function setHistory(list, incomplete = false) {
+  historyIncomplete = incomplete;
+  const rows = list.filter(r => r && r.id && Object.hasOwn(scopes,r.scope));
+  for (const r of rows) {
     if (backgroundReports.has(r.id)) backgroundReports.set(r.id,r);
   }
+  reports = rows.filter(r => !r.older || needsReview(r));
   const recent = historyItems()[0];
-  el("last").textContent = recent ? headline(recent) + " · " + stamp(recent.finished) : "No scans yet";
+  el("last").textContent = recent ? headline(recent) + " · " + stamp(recent.finished) :
+    incomplete ? "History unavailable" : "No scans yet";
   if (!el("history").hidden) renderHistory();
   refreshActivity();
 }
@@ -419,7 +426,7 @@ function showHistory(filter = "all") {
   el("history-title").focus();
   send("history");
 }
-el("review-prompt").onclick = () => showHistory("review");
+el("review-prompt").onclick = () => showHistory(historyItems().some(needsReview) ? "review" : "all");
 for (const button of el("history-filters").children) {
   button.onclick = () => { historyFilter = button.dataset.filter; renderHistory(); };
 }
@@ -434,16 +441,18 @@ function renderHistory() {
     button.setAttribute("aria-pressed", String(key === historyFilter));
     button.textContent = labels[key] + " · " + filters[key].length;
   }
-  el("history-caption").hidden = !all.length;
-  el("history-caption").textContent = "Shows up to 30 recent saved scans. A restored file needs review again.";
+  el("history-caption").hidden = !all.length && !historyIncomplete;
+  el("history-caption").textContent = historyIncomplete
+    ? "Some saved reports couldn’t be read. Reopen Scan history to try again."
+    : "Shows the last 30 saved scans and older reports with unresolved findings. Restored files need review again.";
   const selected = filters[historyFilter];
   const focused = document.activeElement?.dataset.reportId;
   list.replaceChildren();
   if (!all.length) {
-    list.append(node("strong", "No scans yet"), node("p", "Completed, stopped, and cancelled scans appear here.", "meta"),
+    list.append(node("strong", historyIncomplete ? "History unavailable" : "No scans yet"), node("p", "Completed, stopped, and cancelled scans appear here.", "meta"),
       control("Choose a scan", openScanner));
   } else if (!selected.length) {
-    list.append(node("strong",historyFilter === "review" ? "No recent detections need review." : "No incomplete scans here."));
+    list.append(node("strong",historyFilter === "review" ? "No detections need review in these reports." : "No incomplete scans here."));
   }
   for (const r of selected) {
     const b = node("button", "", "history-row");
@@ -467,52 +476,105 @@ function renderHistory() {
   }
 }
 let visibleReport;
+let findingPage = 0;
+const findingsPerPage = 25;
 const dispositions = {quarantined:"Quarantined", restored:"Restored", deleted:"Deleted from quarantine",
   trashed:"Moved to Trash", uninstalled:"App moved to Trash", review:"Check action in Quarantine"};
 
-function details(container, title, entries, total, reportID, reveal) {
+function renderFindings(container, report) {
+  const {findings:entries, detections:total} = report;
   if (!total) return;
-  container.append(node("h2", title));
-  for (const [index, item] of entries.entries()) {
-    const row = node("div", "", "detail");
-    const status = reveal && visibleReport?.actions?.[index];
-    if (reveal) {
-      row.append(node("strong", item.path.split("/").pop()), node("p", dispositions[status] ||
-        (visibleReport.actionHistoryUnavailable || !visibleReport.action_tracking ? "No recorded action" : "Needs review"), "finding-status"));
-      const inApp = /\.app\//i.test(item.path);
-      let advice = inApp ? "This match is inside an app. Review the whole app before removing it."
-        : "Keep the file closed. Quarantine isolates it and lets you restore it later.";
-      if (/eicar/i.test(item.reason)) advice = "ClamAV recognized the harmless antivirus test signature.";
-      if (status === "restored") advice = "This file was returned to its original location. Scan it again before opening it.";
-      if (status === "quarantined") advice = "The file was isolated. You can review or restore it in Quarantine.";
-      row.append(node("p", (status && !["quarantined","restored"].includes(status)) ? "This report records the original detection." : advice),
-        node("div", item.reason, "meta"), node("div", item.path));
-    } else { row.append(node("strong", item.reason), node("div", item.path)); }
-    if (reveal) {
-      const b = node("button", "Show in Finder", "text-button");
-      b.onclick = () => send("reveal", {id: reportID, index});
-      const actions = node("div", "", "row-actions");
-      actions.append(b);
-      const ref = {source:"finding", id:reportID, index};
-      if (status === "quarantined" || status === "review") {
-        actions.replaceChildren(control("Open Quarantine", () => goCare("vault"), "text-button"));
-        if (status === "review") actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button scan-selection"));
-      } else if (status === "restored") {
-        actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button scan-selection"));
-      } else if (status) {
-        actions.replaceChildren();
-      } else if (item.identity && item.parent) {
-        if (/\.app\//i.test(item.path)) {
-          actions.append(careAction("Review app removal", ref, "uninstall", item.path));
-        } else {
-          actions.append(careAction("Quarantine", ref, "quarantine", item.path), careAction("Move to Trash", ref, "trash", item.path));
-        }
-      } else { actions.append(node("span","Rescan to enable safe removal.", "meta")); }
-      row.append(actions);
-    }
-    container.append(row);
+  const heading = node("h2", "Detected files");
+  heading.tabIndex = -1;
+  container.append(heading);
+  if (total > entries.length) {
+    container.append(node("p", "This older report saved details for " + entries.length + " of " + total +
+      " detections. Scan the same locations again to review any remaining matches.", "report-warning"));
   }
-  if (total > entries.length) container.append(node("p", "Showing the first " + entries.length + " of " + total + "."));
+  const last = Math.max(0, Math.ceil(entries.length / findingsPerPage) - 1);
+  findingPage = Math.min(findingPage, last);
+  const list = node("div", "", "finding-list");
+  const pages = [];
+  function navigate(page) {
+    findingPage = Math.max(0, Math.min(last, page));
+    const start = findingPage * findingsPerPage;
+    const end = Math.min(start + findingsPerPage, entries.length);
+    list.replaceChildren();
+    for (let index = start; index < end; index++) {
+      list.append(findingRow(entries[index], index, report));
+    }
+    for (const {prev,range,next} of pages) {
+      prev.disabled = findingPage === 0;
+      next.disabled = findingPage === last;
+      range.value = String(findingPage);
+    }
+  }
+  function pagination() {
+    const bar = node("div", "", "finding-pages");
+    const change = page => {
+      navigate(page);
+      refreshControls();
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:"start"});
+    };
+    const prev = control("Previous", () => change(findingPage - 1));
+    const next = control("Next", () => change(findingPage + 1));
+    const range = document.createElement("select");
+    range.setAttribute("aria-label", "Detections to display");
+    for (let page = 0; page <= last; page++) {
+      const start = page * findingsPerPage;
+      const end = Math.min(entries.length, start + findingsPerPage);
+      range.add(new Option((start + 1) + "–" + end + " of " + entries.length, String(page)));
+    }
+    range.onchange = () => change(Number(range.value));
+    bar.append(prev, range, next);
+    pages.push({prev,range,next});
+    return bar;
+  }
+  if (last) container.append(pagination());
+  container.append(list);
+  if (last) container.append(pagination());
+  navigate(findingPage);
+}
+function findingRow(item, index, report) {
+  const reportID = report.id, reveal = report.saved !== false;
+  const row = node("div", "", "detail");
+  const status = reveal && report.actions?.[index];
+  if (reveal) {
+    row.append(node("strong", item.path.split("/").pop()), node("p", dispositions[status] ||
+      (report.actionHistoryUnavailable || !report.action_tracking ? "No recorded action" : "Needs review"), "finding-status"));
+    const inApp = /\.app\//i.test(item.path);
+    let advice = inApp ? "This match is inside an app. Review the whole app before removing it."
+      : "Keep the file closed. Quarantine isolates it and lets you restore it later.";
+    if (/eicar/i.test(item.reason)) advice = "ClamAV recognized the harmless antivirus test signature.";
+    if (status === "restored") advice = "This file was returned to its original location. Scan it again before opening it.";
+    if (status === "quarantined") advice = "The file was isolated. You can review or restore it in Quarantine.";
+    row.append(node("p", (status && !["quarantined","restored"].includes(status)) ? "This report records the original detection." : advice),
+      node("div", item.reason, "meta"), node("div", item.path));
+  } else { row.append(node("strong", item.reason), node("div", item.path)); }
+  if (reveal) {
+    const b = node("button", "Show in Finder", "text-button");
+    b.onclick = () => send("reveal", {id: reportID, index});
+    const actions = node("div", "", "row-actions");
+    actions.append(b);
+    const ref = {source:"finding", id:reportID, index};
+    if (status === "quarantined" || status === "review") {
+      actions.replaceChildren(control("Open Quarantine", () => goCare("vault"), "text-button"));
+      if (status === "review") actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button scan-selection"));
+    } else if (status === "restored") {
+      actions.append(control("Select for rescan", () => send("selectFinding",{id:reportID,index}), "text-button scan-selection"));
+    } else if (status) {
+      actions.replaceChildren();
+    } else if (item.identity && item.parent) {
+      if (/\.app\//i.test(item.path)) {
+        actions.append(careAction("Review app removal", ref, "uninstall", item.path));
+      } else {
+        actions.append(careAction("Quarantine", ref, "quarantine", item.path), careAction("Move to Trash", ref, "trash", item.path));
+      }
+    } else { actions.append(node("span","Rescan to enable safe removal.", "meta")); }
+    row.append(actions);
+  }
+  return row;
 }
 const coverageGroups = {
   folder_access: ["Folders with restricted access", "macOS denied access to these folders. Their contents could not be counted. Retry after reviewing access in System Settings.", true],
@@ -530,7 +592,14 @@ const coverageGroups = {
 };
 function coverageDetails(box, r) {
   if (!r.coverage) {
-    details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
+    if (!r.skipped) return;
+    box.append(node("h2", "Skipped or partly inspected"));
+    for (const item of r.issues) {
+      const row = node("div", "", "detail");
+      row.append(node("strong", item.reason), node("div", item.path));
+      box.append(row);
+    }
+    if (r.issues.length < r.skipped) box.append(node("p", "Showing " + r.issues.length + " of " + r.skipped + " items.", "meta"));
     return;
   }
   if (!r.skipped) return;
@@ -562,6 +631,9 @@ function addRetryControls(box, report) {
   const failure = report.definition_failure;
   const due = Date.parse(failure.retry_after);
   box.append(node("p", retryAdvice(failure), "meta"));
+  if (report.automatic) {
+    box.append(node("p", "See New downloads on the Scanner screen for automatic retries.", "meta"));
+  }
   if (report.saved === false) return;
   const restart = () => {
     if (!el("results").hidden && visibleReport?.id === report.id) {
@@ -572,14 +644,17 @@ function addRetryControls(box, report) {
     box.append(control("Retry this scan", restart, "secondary scan-selection"));
     return;
   }
-  const message = node("p", "", "meta");
-  message.setAttribute("role", "status");
-  let armed = false;
   function waitForRetry() {
     const remaining = due - Date.now();
     if (remaining > 0) retryTimer = window.setTimeout(waitForRetry, Math.min(remaining, 60000));
+    else if (report.automatic) box.append(control("Retry this scan", restart, "secondary scan-selection"));
     else restart();
   }
+  // Only the monitor may automatically resubmit a Downloads check.
+  if (report.automatic) { waitForRetry(); return; }
+  const message = node("p", "", "meta");
+  message.setAttribute("role", "status");
+  let armed = false;
   const button = control("Retry automatically", () => {
     armed = !armed;
     window.clearTimeout(retryTimer);
@@ -597,6 +672,7 @@ function repeatScan(report) {
 }
 function showResult(r) {
   backgroundReports.delete(r.id);
+  if (visibleReport?.id !== r.id) findingPage = 0;
   visibleReport = r;
   showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
@@ -630,7 +706,7 @@ function showResult(r) {
       if (group) { group.open = true; group.querySelector("summary").focus(); group.scrollIntoView({block:"center"}); }
     }, "secondary"));
   }
-  details(box, "Detected files", r.findings, r.detections, r.id, r.saved !== false);
+  renderFindings(box, r);
   coverageDetails(box, r);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", (r.automatic ? "Automatic download check" : scopes[r.scope][0]) + " · " + stamp(r.finished), "meta"));
@@ -663,7 +739,7 @@ window.receiveScanner = function(event) {
     case "schedule": updateSchedule(event); break;
     case "downloadStatus": updateDownloads(event); break;
     case "definitionHealth": renderHealth(event.value); break;
-    case "history": setHistory(event.items); break;
+    case "history": setHistory(event.items, event.incomplete); break;
     case "selection":
       if (el("home").hidden) { returnToHistory = false; showScreen("home"); }
       selection = event.items;

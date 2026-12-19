@@ -18,6 +18,7 @@ final class ScanEngine {
     private let lock = NSLock()
     private var cancelled = false
     private var active: Process?
+    private(set) var retryAfter: Date?
 
     init(state: URL) throws {
         database = state.appendingPathComponent("definitions", isDirectory: true)
@@ -100,6 +101,18 @@ final class ScanEngine {
         return result.count == 3 ? result : nil
     }
 
+    // The updater runs with TZ=UTC and LC_ALL=C.
+    static func cooldown(_ log: String) -> Date? {
+        for line in log.split(whereSeparator:\.isNewline).reversed() {
+            guard let marker = line.range(of:"cool-down until", options:.caseInsensitive),
+                  let range = line[marker.upperBound...].range(of:#"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"#,
+                                                              options:.regularExpression) else { continue }
+            let timestamp = line[range].replacingOccurrences(of:" ",with:"T")
+            return ISO8601DateFormatter().date(from:timestamp + "Z")
+        }
+        return nil
+    }
+
     func update() throws -> String {
         let proc = try launch("freshclam", """
         DatabaseMirror database.clamav.net
@@ -122,6 +135,7 @@ final class ScanEngine {
                       FileManager.default.fileExists(atPath:database.appendingPathComponent(name + "." + ext).path)
                   }
               }) else {
+            retryAfter = Self.cooldown(log)
             throw failure("freshclam","Couldn’t confirm the three ClamAV databases. Check your connection and try again later. No files were scanned.")
         }
         return versions["daily"]!

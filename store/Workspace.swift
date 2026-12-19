@@ -31,7 +31,7 @@ final class Monitor {
         timer = nil
     }
 
-    func start(folder: URL, changed: @escaping ([URL]?) -> Void) {
+    func start(folder: URL, changed: @escaping (DownloadSnapshot?) -> Void) {
         stop()
         let current = generation
         let timer = DispatchSource.makeTimerSource(queue:queue)
@@ -39,9 +39,9 @@ final class Monitor {
         timer.schedule(deadline:.now(),repeating:20,leeway:.seconds(2))
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }
-            let paths = try? self.snapshot.changes(in:folder).map { URL(fileURLWithPath:$0) }
+            let poll = self.snapshot.poll(in:folder)
             DispatchQueue.main.async {
-                if self.generation == current { changed(paths) }
+                if self.generation == current { changed(poll) }
             }
         }
         self.timer = timer
@@ -83,7 +83,9 @@ final class Workspace: ObservableObject {
     @Published var waiting = 0
     @Published var cancelling = false
     @Published var verifying = false
-    private var changed = Set<URL>()
+    @Published private(set) var retries = DownloadRetries()
+    private var changed = Set<String>()
+    private var watchGeneration = 0
     private let monitor = Monitor()
     let state: URL
     var vault: Quarantine { Quarantine(state:state) }
@@ -146,13 +148,14 @@ final class Workspace: ObservableObject {
         if watch {
             stopWatching()
             folder = first
-            monitor.start(folder:first) { [weak self] items in
+            monitor.start(folder:first) { [weak self] snapshot in
                 guard let self = self else { return }
-                guard let items = items else {
+                guard let snapshot = snapshot else {
                     self.stopWatching()
                     self.issue = "Lost folder access. Choose the folder again to resume."
                     return
                 }
+                let items = self.retries.collect(snapshot)
                 if items.isEmpty { return }
                 self.changed.formUnion(items)
                 self.waiting = self.changed.count
@@ -165,6 +168,8 @@ final class Workspace: ObservableObject {
 
     func stopWatching() {
         monitor.stop()
+        watchGeneration += 1
+        retries = DownloadRetries()
         folder = nil
         changed.removeAll()
         waiting = 0
@@ -172,7 +177,7 @@ final class Workspace: ObservableObject {
 
     private func drain() {
         guard running == nil, !changed.isEmpty, folder != nil, !Lifetime.quitting else { return }
-        let items = Array(changed)
+        let items = changed.sorted().map { URL(fileURLWithPath:$0) }
         changed.removeAll()
         waiting = 0
         start(items,automatic:true)
@@ -180,6 +185,7 @@ final class Workspace: ObservableObject {
 
     func start(_ urls: [URL], automatic: Bool = false) {
         guard running == nil, !urls.isEmpty, !Lifetime.quitting else { return }
+        let generation = watchGeneration
         do {
             let job = try Inspection(state:state) { [weak self] update in
                 DispatchQueue.main.async { self?.running = update }
@@ -192,6 +198,7 @@ final class Workspace: ObservableObject {
                 DispatchQueue.main.async {
                     Lifetime.cancel = nil
                     self.running = nil
+                    let cancelled = self.cancelling
                     self.cancelling = false
                     if Lifetime.quitting {
                         Lifetime.finishQuit()
@@ -201,9 +208,25 @@ final class Workspace: ObservableObject {
                     self.results.insert(record,at:0)
                     self.results = Array(self.results.prefix(30))
                     if !automatic || self.selected == nil { self.selected = record }
+                    if automatic && generation == self.watchGeneration {
+                        if report.definitionFailure && !cancelled {
+                            self.deferChecks(urls, until:report.retryAfter)
+                        } else {
+                            self.retries.forget(urls.map(\.path))
+                        }
+                    }
                     self.drain()
                 }
             }
-        } catch { issue = error.localizedDescription }
+        } catch {
+            if automatic { deferChecks(urls, until:nil) }
+            issue = error.localizedDescription
+        }
+    }
+
+    private func deferChecks(_ urls: [URL], until cooldown: Date?) {
+        retries.failed(urls.map(\.path), queued:Array(changed), after:cooldown)
+        changed.removeAll()
+        waiting = 0
     }
 }
