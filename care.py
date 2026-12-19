@@ -1,5 +1,5 @@
 """Local inventory and guarded file actions used by the Mac care window."""
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 import ctypes
 import errno
 import fcntl
@@ -637,12 +637,47 @@ def record_disposition(state, ref, status):
 
 
 @contextmanager
+def action_lock(path, exclusive):
+    # A previous holder may have retired this inode after we opened it.
+    # Only proceed after acquiring the lock AND confirming the name still
+    # maps to this descriptor. The last holder can then remove the empty file.
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    while True:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+        try:
+            fcntl.flock(fd, mode)
+            info = os.fstat(fd)
+            if info.st_nlink == 0:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size or info.st_uid != os.getuid():
+                raise ValueError("Unexpected action lock. No files were changed.")
+            try:
+                if not os.path.samestat(info,path.lstat()):
+                    continue
+            except FileNotFoundError:
+                continue
+            try:
+                yield
+            finally:
+                # A nonblocking conversion can drop the shared lock. Recheck
+                # identity after it and leave cleanup to any remaining holder.
+                with suppress(OSError):
+                    if not exclusive:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if os.path.samestat(info,path.lstat()):
+                        path.unlink()
+            return
+        finally:
+            os.close(fd)
+
+
+@contextmanager
 def target_locks(state, target, item):
     # Shared ancestor locks also protect a file when another action removes
     # its containing directory. Inode keys cover alternate hard-link names.
     modes = {}
     def include(key, exclusive):
-        bucket = hashlib.sha256(os.fsencode(key)).hexdigest()[:3]
+        bucket = hashlib.sha256(os.fsencode(key)).hexdigest()
         modes[bucket] = modes.get(bucket, False) or exclusive
 
     def include_path(name, exclusive):
@@ -663,8 +698,7 @@ def target_locks(state, target, item):
     directory.mkdir(mode=0o700, exist_ok=True)
     with ExitStack() as opened:
         for bucket, exclusive in sorted(modes.items()):
-            lock = opened.enter_context((directory / bucket).open("a"))
-            fcntl.flock(lock, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            opened.enter_context(action_lock(directory / bucket, exclusive))
         yield
 
 

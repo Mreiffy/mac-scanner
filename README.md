@@ -78,6 +78,8 @@ Results include signature names, paths, and **Scan coverage**. Expand a category
 - **Move to Trash** uses the macOS Trash. **Review app removal** handles a detection inside an eligible app bundle as a whole. Quit the app first. Apple system apps are protected.
 - For older reports that lack file identity information, run a fresh scan before removal. An older quarantine entry without a content checksum can be restored and rescanned before permanent deletion. Cross-volume quarantine and multiply linked files require separate review.
 
+File actions on separate targets can run concurrently. Mac Scanner coordinates changes to the same file, a parent folder, a hard link or a retained duplicate. It removes idle per-item locks after an action finishes.
+
 ## Startup & add-ons
 
 Review the plists in your own and shared LaunchAgents folders and shared LaunchDaemons, plus installed extension manifests for Chrome, Chromium, Edge and Brave in Default and numbered profiles. Optional and requested permissions can differ from active grants. Safari, Firefox, login items managed by other mechanisms and the code behind each entry are outside this review. Use **Links & extensions** to check an individual unpacked manifest.
