@@ -958,12 +958,18 @@ def check_for_scan(report, database, temp, state):
     return success
 
 
+class DeferDownloads(Exception):
+    """Retry through the normal queue with a freshly loaded engine."""
+
+
 def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
-             checkpoint=None, automatic=False, scheduled=False, before_opening=False):
+             checkpoint=None, automatic=False, scheduled=False, before_opening=False, borrowed=None):
     report = new_report(scope, roots)
     requested = time.monotonic()
     clean = None
     can_reverify = False
+    if borrowed is not None and (not automatic or scope != "custom" or window_engine is not None):
+        raise ValueError("Only interrupted window scans can lend the engine to Downloads.")
     if automatic:
         report["automatic"] = True
     if scheduled:
@@ -974,11 +980,14 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
         report["beforeOpening"] = True
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
-        lane = "preflight-scan.lock" if preflight or before_opening else "scan.lock"
+        # A priority batch runs inside the active window scan with its scan.lock
+        # already held. Never wait here on an independent preflight or reload its engine.
+        lane = "preflight-scan.lock" if preflight or before_opening or borrowed is not None else "scan.lock"
         with (state_dir / lane).open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if borrowed is not None: raise DeferDownloads from None
                 if not wait: raise RuntimeError("Another scan is already running.") from None
                 emit({"event":"phase","phase":"waiting","scope":scope})
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -994,11 +1003,20 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                     updating = time.monotonic()
                     emit({"event": "phase", "phase": "updating", "scope": scope})
                     with (state_dir / "definitions.lock").open("a") as definitions_lock:
-                        fcntl.flock(definitions_lock, fcntl.LOCK_EX)
+                        try:
+                            fcntl.flock(definitions_lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if borrowed is not None else 0))
+                        except BlockingIOError:
+                            raise DeferDownloads from None
                         report["definitions"] = check_for_scan(report, database, temp, state_dir)
                         loading = time.monotonic()
                         emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
-                        if window_engine is None:
+                        if borrowed is not None:
+                            if not borrowed.endpoint or not borrowed.key or engine_key(database, report["definitions"]) != borrowed.key:
+                                raise DeferDownloads
+                            endpoint = borrowed.endpoint
+                            report["engine_reused"] = True
+                            report["priority"] = True
+                        elif window_engine is None:
                             endpoint = scan.enter_context(private_engine(database, temp))
                         else:
                             endpoint, report["engine_reused"] = window_engine.acquire(database, report["definitions"])
@@ -1015,6 +1033,8 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                                             load=round(scanning-loading,3))
                     report["state"] = "finished"
     except KeyboardInterrupt:
+        if borrowed is not None:
+            raise  # The parent handles cancellation and requeues the outstanding download.
         report.update(state="cancelled", message="Scan cancelled.")
         # Only the coordinator records complete, stable, clean results. Active
         # workers cannot add a result after the scan stops. Always discard the
@@ -1088,7 +1108,7 @@ class WindowCommands:
         line, _, self.pending = self.pending.partition(b"\n")
         return json.loads(line)
 
-    def checkpoint(self, scan_id, emit, settle=None, check_cancel=lambda:None):
+    def checkpoint(self, scan_id, emit, settle=None, check_cancel=lambda:None, priority=None):
         # Pause between inspections, never during an engine request or an update.
         paused = False
         duration = 0.0
@@ -1102,7 +1122,18 @@ class WindowCommands:
                 if paused:
                     continue
                 return duration
-            if command.get("id") != scan_id or type(command.get("paused")) is not bool:
+            if command.get("id") != scan_id:
+                continue
+            if "priorityDownloads" in command and priority:
+                if not paused and settle:
+                    settle()
+                check_cancel()
+                started = time.monotonic()
+                priority(command)
+                if not paused:
+                    duration += time.monotonic() - started
+                continue
+            if type(command.get("paused")) is not bool:
                 continue
             if command["paused"] and not paused:
                 if settle:
@@ -1112,6 +1143,20 @@ class WindowCommands:
                 duration += time.monotonic() - start
             paused = command["paused"]
             emit({"event": "scanPaused", "paused": paused, "id": scan_id})
+
+
+def priority_downloads(command, engine, emit):
+    paths = command.get("priorityDownloads")
+    result = {"event":"downloadReport","id":command.get("batch")}
+    if isinstance(paths,list) and 0 < len(paths) <= 8 and all(
+            isinstance(path,str) and Path(path).parent == Path.home()/"Downloads" and
+            Path(path).name not in ("", ".", "..") for path in paths):
+        try:
+            result["report"] = run_scan("custom",list(map(Path,paths)),lambda _:None,
+                                        borrowed=engine,automatic=True)
+        except DeferDownloads:
+            pass
+    emit(result)
 
 
 def window_session(stream, emit):
@@ -1128,7 +1173,7 @@ def window_session(stream, emit):
                 engine.close()
                 emit({"event": "idle"})
                 continue
-            if "paused" in request:
+            if "paused" in request or "priorityDownloads" in request:
                 continue  # Late control for a scan that has already finished.
             scope, paths = request["scope"], request["paths"]
             if scope not in ("quick", "recent", "full", "home", "custom") or not isinstance(paths, list):
@@ -1142,7 +1187,8 @@ def window_session(stream, emit):
             # Only an acknowledged cancellation with completed clean checks
             # can retain this session. A late interrupt still ends the worker.
             def checkpoint(settle, check_cancel):
-                return commands.checkpoint(request["id"], emit, settle, check_cancel)
+                priority = None if automatic else lambda msg: priority_downloads(msg,engine,emit)
+                return commands.checkpoint(request["id"], emit, settle, check_cancel, priority)
 
             engine.set_retention(request.get("keepReady"))
             result = run_scan(scope, roots, emit, window_engine=engine, wait=True, automatic=automatic,

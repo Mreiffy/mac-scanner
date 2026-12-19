@@ -41,7 +41,8 @@ function updateDownloads(value) {
   if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
   const description = "Check new or changed files directly in Downloads after they settle, while the app is open.";
   const notices = [];
-  if (value.checking) notices.push("Checking " + value.checking + (value.checking === 1 ? " file." : " files."));
+  if (value.priority) notices.push("Checking new downloads between files in the current scan.");
+  else if (value.checking) notices.push("Checking " + value.checking + (value.checking === 1 ? " file." : " files."));
   if (value.queued) notices.push(value.queued + (value.queued === 1 ? " file queued." : " files queued."));
   if (value.pending) notices.push(value.pending + (value.pending === 1 ? " file" : " files") +
     " waiting. Next check around " + stamp(value.retryAt) + ". Keep Mac Scanner open.");

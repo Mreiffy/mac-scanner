@@ -115,6 +115,7 @@ def check_window_rescan(root, marker):
         def scan(scan_id, pause=False):
             phases = []
             acknowledgments = []
+            prioritized = False
             request = json.dumps({"id":scan_id, "scope":"custom", "paths":[str(sample)],
                                   "keepReady":True,"automatic":scan_id == "second"}) + "\n"
             if pause:
@@ -129,9 +130,22 @@ def check_window_rescan(root, marker):
                     assert event["id"] == scan_id
                     acknowledgments.append(event["paused"])
                     if event["paused"]:
+                        download = root/"Downloads/newly-arrived.txt"
+                        download.write_bytes(marker)
+                        worker.stdin.write(json.dumps({"id":scan_id, "batch":"new", "priorityDownloads":[str(download)]}) + "\n")
                         worker.stdin.write(json.dumps({"id":scan_id, "paused":False}) + "\n")
                         worker.stdin.flush()
+                if event["event"] == "downloadReport":
+                    assert not prioritized and acknowledgments == [True] and event["id"] == "new", event
+                    priority = event["report"]
+                    assert priority["automatic"] and priority["priority"] and priority["engine_reused"],priority
+                    assert priority["detections"] == priority["checked"] == 1 and priority["skipped"] == 0
+                    assert priority["findings"][0]["path"] == str(download)
+                    assert priority["definitions"] and priority["state"] == "finished"
+                    prioritized = True
+                    print("Detected a new EICAR download on the loaded engine before resuming the foreground check.",flush=True)
                 if event["event"] == "result":
+                    assert prioritized == pause
                     assert acknowledgments == ([True, False] if pause else [])
                     assert phases == ["updating","loading","scanning"], phases
                     r = event["report"]
