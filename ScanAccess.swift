@@ -37,7 +37,7 @@ enum DailyScan {
     static func run() -> Int32 {
         let task = Process()
         task.executableURL = WorkerRuntime.python
-        task.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("scanner.py").path, "quick"]
+        task.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("scanner.py").path, "--scheduled-quick"]
         do { try task.run(); task.waitUntilExit(); return task.terminationStatus }
         catch { return 2 }
     }

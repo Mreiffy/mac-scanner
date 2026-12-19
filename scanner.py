@@ -852,12 +852,14 @@ def check_for_scan(report, database, temp, state):
 
 
 def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
-             checkpoint=None, automatic=False):
+             checkpoint=None, automatic=False, scheduled=False):
     report = new_report(scope, roots)
     clean = None
     can_reverify = False
     if automatic:
         report["automatic"] = True
+    if scheduled:
+        report["scheduled"] = True
     try:
         state_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
         lane = "preflight-scan.lock" if preflight else "scan.lock"
@@ -868,6 +870,10 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                 if not wait: raise RuntimeError("Another scan is already running.") from None
                 emit({"event":"phase","phase":"waiting","scope":scope})
                 fcntl.flock(lock, fcntl.LOCK_EX)
+            if scheduled:
+                # A long wait can outlive a change to the startup folders.
+                roots = scan_roots("quick", [], Path.home())
+                report["roots"] = list(map(str, roots))
             database = state_dir / "definitions"
             database.mkdir(mode=0o700, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
@@ -1031,6 +1037,26 @@ def window_session(stream, emit):
         engine.close()
 
 
+def scheduled_quick(emit, state_dir=APP_DATA):
+    """Keep a single daily request across simultaneous or delayed wake events."""
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state_dir / "daily.lock").open("a") as daily:
+        try:
+            fcntl.flock(daily, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        marker = state_dir / "daily-completed.json"
+        try:
+            if json.loads(marker.read_bytes()) == datetime.date.today().isoformat():
+                return None
+        except (ValueError, OSError):
+            pass
+        report = run_scan("quick", [], emit, state_dir, wait=True, scheduled=True)
+        if report["state"] == "finished" and report.get("saved") is not False:
+            atomic(marker, datetime.date.today().isoformat())
+        return report
+
+
 def main():
     def cancel(_signum, _frame):
         raise KeyboardInterrupt
@@ -1038,6 +1064,14 @@ def main():
     os.umask(0o077)
     if sys.argv[1:] == ["--window-session"]:
         return window_session(sys.stdin.buffer, lambda event: print(json.dumps(event, ensure_ascii=True), flush=True))
+    if sys.argv[1:] == ["--scheduled-quick"]:
+        # A background job writes the usual private report. Avoid printing
+        # paths or findings to the launch agent's output.
+        def status(event):
+            if event.get("phase") == "waiting":
+                print("Waiting for the current scan.", flush=True)
+        result = scheduled_quick(status)
+        return scan_exit_status(result) if result is not None else 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=("quick", "recent", "full", "home", "custom", "health"))
     parser.add_argument("paths", nargs="*")
@@ -1054,7 +1088,10 @@ def main():
             print(json.dumps(event, ensure_ascii=True), flush=True)
         elif event["event"] == "phase":
             print(event["phase"].capitalize() + "…", file=sys.stderr, flush=True)
-    result = run_scan(args.scope, roots, emit)
+    return scan_exit_status(run_scan(args.scope, roots, emit))
+
+
+def scan_exit_status(result):
     if result["state"] != "finished" or result["skipped"] or result.get("saved") is False:
         return 2
     return 1 if result["detections"] else 0

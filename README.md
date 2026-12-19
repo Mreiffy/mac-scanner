@@ -40,7 +40,7 @@ In Finder, select files or folders and use **Services → Scan with Mac Scanner*
 Both settings are opt-in. You can change them under **Scanner → Automatic scans**.
 
 - **New downloads** checks new or changed files directly inside Downloads while the app is open. It starts with a snapshot of existing files. It compares metadata about every 20 seconds and waits for two consecutive matching observations before queuing a scan. It ignores directories, hidden files, links, cloud placeholders and common temporary download names. Turning it off clears queued automatic checks. An active check can be cancelled separately.
-- **Daily Quick Scan** checks the usual locations at 9 AM local time while signed in. macOS can request approval in Login Items. A sleeping Mac can run the job after waking. Scheduled results use the same definition checks and history as manual scans.
+- **Daily Quick Scan** checks the usual locations at 9 AM local time while signed in. macOS can request approval in Login Items. A sleeping Mac can run the job after waking. A busy scanner delays the daily check until it is free. Repeated triggers share one pending check and a completed daily scan suppresses duplicate triggers that day. Definitions are checked after the wait. The result appears in Scan history.
 
 These checks do not block access while a file is downloading. A stalled download can look complete, and a file can arrive and disappear between observations. For an immediate decision, keep the item closed and scan it directly. Review **Activity** or **Scan history** for incomplete checks, including failed definition updates.
 
