@@ -20,6 +20,8 @@ FreshClam contacts ClamAV’s update service for official threat definitions bef
 
 Fernwatch uses Apple’s StoreKit for prices, purchases and subscription status. Apple processes payment and account details under its own privacy policy. The app checks entitlement information locally. We do not receive card details or operate a purchase server. You can manage or cancel subscriptions in the App Store.
 
+Local AI reviews read selected inputs and supported assistant configuration files on this device. The optional monitor repeats installed-location checks while the app is open. Reports in memory contain file references and fixed review reasons. Command arguments, config values and credentials are neither saved in reports nor sent to a service.
+
 Mac Scanner contacts GitHub for app release checks and AI rule updates. If you request an online skill check, the source host and any permitted redirect destination receive the request for that public address. Use public links without private tokens. Homebrew checks and upgrades contact Homebrew and its configured services. Choosing to open an external link opens the destination in your browser.
 
 External providers can receive your IP address and ordinary technical request details. Their privacy policies apply to their services.

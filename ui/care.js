@@ -1,5 +1,5 @@
 "use strict";
-const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI skill checks"};
+const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI security"};
 let latestUpdateIssue = "";
 const recentActions = [];
 const preflightResults = [];
@@ -344,6 +344,7 @@ function renderCare() {
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
+  ...localReasons,
   "override-instructions":"The text asks an assistant to ignore earlier instructions.",
   "hidden-instructions":"The text asks an assistant to hide actions from the user.",
   "credential-access":"The text refers to reading credentials or private keys.",
@@ -375,7 +376,10 @@ const checkReasons = {
   download_unavailable:"The download failed. Check the source link and try again."
 };
 function renderSkillChecks(box) {
-  box.append(node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","intro"));
+  protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
+    "Review local instructions, hooks and MCP servers for Claude, Codex, Cursor and other tools. Only file names and review signals are shown. Nothing is run or uploaded.",
+    "Recheck installed AI locations every minute while open. Selected folders are checked once.");
+  box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
   const form = node("form","","review-card skill-form");
   const url = document.createElement("input");
   url.type = "url";
@@ -563,6 +567,7 @@ function receiveJob(e) {
   refreshControls();
 }
 function receiveCare(e) {
+  if (Object.hasOwn(securityChecks,e.op)) { receiveSecurity(e); return; }
   if (Object.hasOwn(jobLabels,e.op)) { receiveJob(e); return; }
   if (e.event === "careNotice") { error(e.message); return; }
   const job = careJobs.get(e.requestID);

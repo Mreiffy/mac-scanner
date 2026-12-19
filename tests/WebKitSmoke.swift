@@ -222,6 +222,18 @@ func verifyScannerWindow() {
             return false;
           }
           if (!\(brewStarted)) return false;
+          if (!window.audited) {
+            if (!window.auditStarted) {
+              document.querySelector('#aiAudit-card button').click();
+              document.querySelector('#aiAudit-action').click();
+              window.auditStarted = true;
+              return false;
+            }
+            const review = document.querySelector('#aiAudit-result')?.textContent || '';
+            if (!review.includes('1 file needs review') || !review.includes('remote MCP server')) return false;
+            if (review.includes('private-fixture-value') || review.includes('private-server')) throw Error("Leaked config");
+            window.audited = true;
+          }
           if (!window.checkedSkillForm) {
             document.querySelector('[data-destination="skills"]').click();
             const form = document.querySelector('#care-content form');

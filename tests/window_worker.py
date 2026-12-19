@@ -28,6 +28,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
         (state/"history").mkdir(parents=True)
         (Path.home()/"Downloads").mkdir(exist_ok=True)
+        (Path.home()/".mcp.json").write_text(json.dumps({"mcpServers":{"private-server":{
+            "url":"https://example.invalid", "headers":{"Authorization":"private-fixture-value"}}}}))
         (state/"definitions").mkdir()
         (state/"definitions/main.cvd").touch()
         (state/"definitions/bytecode.cvd").touch()

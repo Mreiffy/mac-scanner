@@ -16,7 +16,12 @@ final class CareController {
     private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
-    static let checks: Set<String> = ["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]
+    private static let localChecks: Set<String> = ["aiAudit", "aiSelection"]
+    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]).union(localChecks)
+    private var reviewFiles = [String:[String:URL]]()
+    private var protectionTimer: Timer?
+    private var automatic = Set<String>()
+    private let monitors = ["aiAudit"]
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
@@ -26,10 +31,32 @@ final class CareController {
     var busy: Bool { !pending.isEmpty }
     // These are automatic refreshes. They can stop without a decision from the user.
     private let refreshes: Set<String> = ["ruleRefresh", "integrations"]
-    var hasUserTasks: Bool { !pending.isSubset(of:refreshes) }
+    var hasUserTasks: Bool { !pending.isSubset(of:refreshes.union(automatic)) }
+
+    func startProtection() {
+        protectionTimer?.invalidate()
+        for op in monitors {
+            let enabled = UserDefaults.standard.bool(forKey:"watch-" + op)
+            send(["event":"careProtection", "op":op, "enabled":enabled])
+            if enabled { runMonitor(op) }
+        }
+        protectionTimer = Timer.scheduledTimer(withTimeInterval:60, repeats:true) { [weak self] _ in
+            guard let self = self else { return }
+            for op in self.monitors where UserDefaults.standard.bool(forKey:"watch-" + op) {
+                self.runMonitor(op)
+            }
+        }
+    }
+
+    private func runMonitor(_ op: String) {
+        guard !pending.contains(op), !removingSelf else { return }
+        automatic.insert(op)
+        handle(["op":op], scanning:false) {}
+    }
 
     func stopRefreshes() {
-        for key in refreshes {
+        protectionTimer?.invalidate()
+        for key in refreshes.union(automatic) {
             if let process = jobs[key], process.isRunning { process.terminate() }
         }
     }
@@ -48,6 +75,7 @@ final class CareController {
         let finished = event["event"] as? String != "careProgress"
         if finished {
             pending.remove(key)
+            automatic.remove(key)
             skillChecks.remove(key)
             if removalID == key { removalID = nil }
         }
@@ -167,9 +195,30 @@ final class CareController {
 
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
+        if op == "watchProtection" {
+            guard let key = body["review"] as? String, monitors.contains(key),
+                  let enabled = body["enabled"] as? Bool else { return }
+            UserDefaults.standard.set(enabled, forKey:"watch-" + key)
+            send(["event":"careProtection", "op":key, "enabled":enabled])
+            if enabled { runMonitor(key) }
+            else if automatic.contains(key), let job = jobs[key], job.isRunning {
+                cancelledJobs.insert(key)
+                job.terminate()
+            }
+            return
+        }
+        if op == "revealReview" {
+            guard let key = body["review"] as? String, let id = body["id"] as? String,
+                  let file = reviewFiles[key]?[id], FileManager.default.fileExists(atPath:file.path) else {
+                send(["event":"careNotice","message":"That result has changed. Check again to locate it."])
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+            return
+        }
         if op == "cancelReview" || op == "cancelSkill" {
             if let review = body["review"] as? String,
-               (op == "cancelReview" ? ["inventory", "combined"].contains(review) : skillChecks.contains(review)),
+               (op == "cancelReview" ? ["inventory", "combined"].contains(review) || Self.localChecks.contains(review) : skillChecks.contains(review)),
                let process = jobs[review], process.isRunning, cancelledJobs.insert(review).inserted {
                 process.terminate()
             }
@@ -189,6 +238,37 @@ final class CareController {
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
+        case "aiAudit", "aiSelection":
+            func review(_ paths: [String]) {
+                self.emit(["event":"careProgress","message":"Reading local files…"], for:key)
+                self.query(["op":op,"paths":paths], key:key) { result in
+                    var value = result
+                    var files = [String:URL]()
+                    value["rows"] = (result["rows"] as? [[String:Any]] ?? []).map { row -> [String:Any] in
+                        var entry = row
+                        if let path = entry.removeValue(forKey:"path") as? String {
+                            let id = UUID().uuidString
+                            files[id] = URL(fileURLWithPath:path)
+                            entry["id"] = id
+                        }
+                        return entry
+                    }
+                    self.reviewFiles[key] = files
+                    reply(["event":"careData","value":value])
+                }
+            }
+            if op != "aiSelection" { review([]); return }
+            guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = true
+            panel.resolvesAliases = false
+            panel.prompt = "Check permissions"
+            panel.message = "Select AI skills, Markdown, MCP configuration files or a project folder for local review."
+            panel.beginSheetModal(for:window) { response in
+                if response == .OK { review(panel.urls.map(\.path)) }
+                else { reply(["event":"careIdle"]) }
+            }
         case "overview", "inventory", "performance", "updates", "combined", "ruleRefresh", "integrations":
             query(["op":op, "separateUpdates":op == "combined"], key:key) { result in
                 var value = result

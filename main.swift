@@ -272,6 +272,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         switch action {
         case "ready":
             if !ready && watchesDownloads { downloads.setEnabled(true) }
+            if !ready { care.startProtection() }
             ready = true
             sendDownloadStatus()
             sendHistory()

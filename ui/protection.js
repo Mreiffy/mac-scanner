@@ -1,0 +1,139 @@
+"use strict";
+// Local reviews use only opaque file references. Values and commands stay out of WebKit.
+const securityChecks = {
+  aiAudit: {label:"Installed AI tools", button:"Check this Mac", watch:true},
+  aiSelection: {label:"Selected files", button:"Choose files or folders…"}
+};
+el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
+const localReasons = {
+  "agent-approval":"The agent can bypass an approval or sandbox. Require confirmation for sensitive actions.",
+  "untrusted-directive":"The text attempts to change an assistant’s instructions. Review its source before use.",
+  "mcp-command":"An MCP server can start a local process. Verify the publisher and the command before enabling it.",
+  "mcp-remote":"A remote MCP server may receive tool inputs. Confirm who runs it and what it needs.",
+  "mcp-insecure":"A remote server uses unencrypted HTTP. Use a trusted HTTPS endpoint instead.",
+  "mcp-credentials":"This integration passes headers, environment variables or URL parameters. Limit credentials to this tool.",
+  "mcp-wide-files":"A server argument covers a whole home folder or disk. Limit access to a single project.",
+  "config-unreadable":"The configuration could not be fully interpreted. Inspect it manually before enabling it.",
+  "config-parser-unavailable":"TOML review requires Python 3.11 or later. Use the standalone app.",
+  "size-limit":"This file exceeds the 2 MiB review limit.",
+  "depth-limit":"This folder exceeds the nesting limit. Choose a smaller folder.",
+  "archive-incomplete":"The archive could not be reviewed completely. Keep it closed.",
+  linked:"Symbolic links are excluded. Check the original file directly.",
+  unavailable:"This item is missing, offline or unsupported. Check its location.",
+  access:"Access was denied. Review the folder permissions before retrying.",
+  changed:"This item changed during review. Check it again."
+};
+function reviewHeadline(value) {
+  if (value.flagged) return value.flagged + (value.flagged===1 ? " file needs review" : " files need review");
+  if (value.limited || value.skipped) return "Check incomplete";
+  return value.checked ? "No risk rules matched" : "No matching files found";
+}
+function runLocalCheck(op) {
+  if (securityChecks[op].busy) return;
+  send("care",{op});
+}
+function monitorButton(op) {
+  const button=control(securityChecks[op].enabled ? "On" : "Off",()=>send("care",{
+    op:"watchProtection",review:op,enabled:!securityChecks[op].enabled
+  }));
+  button.setAttribute("role","switch");
+  button.setAttribute("aria-label","Watch "+securityChecks[op].label);
+  button.setAttribute("aria-checked",String(!!securityChecks[op].enabled));
+  return button;
+}
+function renderReviewResult(box,op) {
+  const state=securityChecks[op], value=state.value;
+  if (state.issue) box.append(node("p",state.issue,"report-warning"));
+  if (!value) return;
+  const panel=node("section","","protection-result");
+  panel.dataset.warning=String(Boolean(value.flagged || value.limited || value.skipped));
+  panel.append(node("strong",state.label+" · "+reviewHeadline(value)));
+  const summary=[value.checked+" checked",value.skipped+" incomplete",stamp(value.finished)];
+  if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
+  panel.append(node("p",summary.join(" · "),"meta"));
+  if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
+  if (value.flagged) panel.append(node("p","These signals need context. A legitimate tool may need a permission listed here.","meta"));
+  let shown=0;
+  const more=control("Show more",()=>append(),"text-button");
+  const list=node("div","");
+  function append() {
+    for (const row of value.rows.slice(shown,shown+20)) {
+      const entry=node("details","","risk-entry");
+      const heading=node("summary","");
+      heading.append(node("strong",row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
+      entry.append(heading);
+      for (const code of row.reasons) entry.append(node("p",localReasons[code] || checkReasons[code] || "Review this item manually."));
+      if (row.id) entry.append(control("Show in Finder",()=>send("care",{op:"revealReview",review:op,id:row.id}),"text-button"));
+      list.append(entry);
+      shown++;
+    }
+    more.hidden=shown>=value.rows.length;
+    more.textContent="Show more · "+(value.rows.length-shown)+" remaining";
+  }
+  append();
+  panel.append(list,more);
+  box.append(panel);
+}
+function updateSecurity(op) {
+  const state=securityChecks[op], card=el(op+"-card");
+  if (card) {
+    const button=card.querySelector("button");
+    button.textContent=state.busy ? "Checking…" : state.issue ? "Check incomplete" :
+      state.value ? reviewHeadline(state.value) : "Review tools and permissions";
+    card.dataset.warning=String(Boolean(state.issue || state.value?.flagged || state.value?.skipped || state.value?.limited));
+  }
+  const action=el(op+"-action"), result=el(op+"-result");
+  if (!action || !result) return;
+  action.textContent=state.busy ? "Cancel check" : state.button;
+  action.onclick=()=>state.busy ? send("care",{op:"cancelReview",review:op}) : runLocalCheck(op);
+  action.setAttribute("aria-busy",String(!!state.busy));
+  const toggle=el(op+"-watch");
+  if (toggle && state.watch) {
+    const replacement=monitorButton(op);
+    replacement.id=toggle.id;
+    const focused=document.activeElement===toggle;
+    toggle.replaceWith(replacement);
+    if (focused) replacement.focus({preventScroll:true});
+  }
+  if (!state.busy) {
+    result.replaceChildren();
+    renderReviewResult(result,op);
+  }
+}
+function protectionPanel(box, ops, title, description, monitoring) {
+  const card=node("section","","review-card protection-panel");
+  card.append(node("h2",title), node("p",description,"meta"));
+  const actions=node("div","","row-actions");
+  card.append(actions);
+  for (const op of ops) {
+    const action=control(securityChecks[op].button,()=>runLocalCheck(op),op===ops[0]?"care-primary":"secondary");
+    action.id=op+"-action";
+    actions.append(action);
+  }
+  const op=ops[0], row=node("div","","automatic-option"), copy=node("div","");
+  const button=monitorButton(op);
+  button.id=op+"-watch";
+  copy.append(node("strong","Watch for changes"),node("p",monitoring));
+  row.append(copy,button);
+  card.append(row);
+  box.append(card);
+  for (const key of ops) {
+    const result=node("div","");
+    result.id=key+"-result";
+    result.setAttribute("aria-live","polite");
+    card.append(result);
+    updateSecurity(key);
+  }
+}
+function receiveSecurity(event) {
+  const state=securityChecks[event.op];
+  if (event.event==="careProtection") state.enabled=event.enabled;
+  else {
+    state.busy=event.event==="careProgress";
+    state.issue=event.event==="careError" ? event.message : "";
+    if (event.event==="careData") {
+      state.value=event.value;
+    }
+  }
+  updateSecurity(event.op);
+}

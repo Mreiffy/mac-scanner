@@ -1,0 +1,181 @@
+"""Read-only local security checks. Never run or transmit the inspected content."""
+import contextlib
+import os
+from pathlib import Path
+import stat
+import struct
+import unicodedata
+import zipfile
+import zlib
+
+import ai_policy
+import scanner
+import skill_preflight as sp
+
+AI_LOCATIONS = {
+    "Claude Code": (".claude/skills", ".claude/commands", ".claude/agents", ".claude/settings.json",
+                    ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude.json"),
+    "Claude Desktop": ("Library/Application Support/Claude/claude_desktop_config.json",),
+    "Codex": (".codex/config.toml", ".codex/AGENTS.md", ".codex/skills", ".codex/hooks.json",
+              ".codex/rules", ".agents/skills"),
+    "ChatGPT": ("Library/Application Support/com.openai.chat/skills",),
+    "Cursor": (".cursor/mcp.json", ".cursor/rules", ".cursor/skills"),
+    "VS Code": ("Library/Application Support/Code/User/mcp.json",),
+    "MCP": (".mcp.json", ".config/claude/claude_desktop_config.json")
+}
+MAX_ENTRIES = 3000
+MAX_BYTES = 32 * 1024 * 1024
+MAX_FILE = 2 * 1024 * 1024
+MAX_DEPTH = 10
+FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+INCOMPLETE = {"config-unreadable", "config-parser-unavailable", "opaque-content", "access", "unavailable",
+              "size-limit", "linked", "archive-incomplete", "depth-limit", "changed", "unsupported"}
+
+
+class Limit(Exception):
+    pass
+
+
+def label(text):
+    return "".join("�" if unicodedata.category(c).startswith("C") else c for c in text)[:200]
+
+
+def stamp(info):
+    return (info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size, info.st_mode)
+
+
+class Review:
+    def __init__(self):
+        self.rows = []
+        self.visited = self.total = self.checked = self.skipped = self.flagged = 0
+        self.limited = False
+
+    def add(self, group, path, reasons):
+        partial = bool(INCOMPLETE.intersection(reasons))
+        self.skipped += int(partial)
+        self.checked += int(not partial)
+        self.flagged += int(bool(set(reasons) - INCOMPLETE))
+        if reasons:
+            self.rows.append({"group": group, "name": label(path.name), "path": str(path),
+                              "reasons": sorted(reasons), "partial": partial})
+
+    def result(self):
+        return {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
+                "limited": self.limited, "finished": scanner.now()}
+
+    def scan(self, roots, inspect, *, optional=True, include=lambda p: True):
+        # Resolve one component at a time. Neither a linked ancestor nor a
+        # changed leaf may redirect reads into a different directory.
+        for group, path in roots:
+            try:
+                with contextlib.ExitStack() as stack:
+                    if not path.is_absolute() or ".." in path.parts or not path.name:
+                        self.add(group, path, {"unavailable"})
+                        continue
+                    parent = None
+                    for part in path.parts[:-1]:
+                        parent = os.open(part, FLAGS | os.O_DIRECTORY, dir_fd=parent)
+                        stack.callback(os.close, parent)
+                    self._visit(group, path, parent, 0, inspect, include)
+            except FileNotFoundError:
+                if not optional:
+                    self.add(group, path, {"unavailable"})
+            except OSError:
+                self.add(group, path, {"access"})
+            except Limit:
+                self.limited = True
+                break
+
+    def _visit(self, group, path, parent, depth, inspect, include):
+        self.visited += 1
+        if self.visited > MAX_ENTRIES:
+            raise Limit
+        info = os.stat(path.name, follow_symlinks=False, dir_fd=parent)
+        if stat.S_ISLNK(info.st_mode):
+            self.add(group, path, {"linked"})
+            return
+        if getattr(info, "st_flags", 0) & scanner.SF_DATALESS or not (
+                stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            self.add(group, path, {"unavailable"})
+            return
+        folder = stat.S_ISDIR(info.st_mode)
+        if not folder and not include(path):
+            return
+        if folder and depth >= MAX_DEPTH:
+            self.add(group, path, {"depth-limit"})
+            return
+        if not folder:
+            if info.st_size > MAX_FILE:
+                self.add(group, path, {"size-limit"})
+                return
+            self.total += info.st_size
+            if self.total > MAX_BYTES:
+                raise Limit
+        fd = os.open(path.name, FLAGS | (os.O_DIRECTORY if folder else 0), dir_fd=parent)
+        try:
+            if stamp(info) != stamp(os.fstat(fd)):
+                self.add(group, path, {"changed"})
+                return
+            if folder:
+                with os.scandir(fd) as entries:
+                    for entry in entries:
+                        child = path / entry.name
+                        try:
+                            self._visit(group, child, fd, depth+1, inspect, include)
+                        except OSError:
+                            self.add(group, child, {"access"})
+            else:
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    data = stream.read(info.st_size+1)
+            if (stamp(info) != stamp(os.fstat(fd)) or
+                    stamp(info) != stamp(os.stat(path.name, follow_symlinks=False, dir_fd=parent)) or
+                    (not folder and len(data) != info.st_size)):
+                self.add(group, path, {"changed"})
+                return
+            if not folder:
+                self.add(group, path, inspect(path, data, info))
+        finally:
+            os.close(fd)
+
+
+def local_rules(state):
+    floor = sp.validate_rules((sp.ROOT/"definitions/skill-rules.json").read_bytes())
+    try:
+        with (state/"skill-rules.json").open("rb") as stream:
+            raw = stream.read(sp.POLICY_LIMIT+1)
+        if len(raw) <= sp.POLICY_LIMIT:
+            cache = sp.validate_rules(raw)
+            if cache["version"] > floor["version"] or cache == floor:
+                return cache, "cached"
+    except (OSError, ValueError, RecursionError):
+        pass
+    return floor, "bundled"
+
+
+def review_ai(state, home, selection=None):
+    rules, source = local_rules(state)
+    review = Review()
+
+    def inspect(path, data, info):
+        ext = path.suffix.casefold()
+        reasons = set()
+        if ext == ".zip":
+            try:
+                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False)
+                return hits
+            except (ValueError, OSError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error, OverflowError):
+                return {"archive-incomplete"}
+        if ext not in sp.TEXT_FILES | {".mdc", ".rules", ".instructions"} or info.st_mode & 0o111:
+            reasons.add("additional-code-or-binary")
+        if not data.strip():
+            reasons.add("opaque-content")
+        sp.check_text(data, rules, reasons, path.name)
+        return reasons
+
+    if selection is None:
+        home = home.resolve()
+        roots = [(group, home/path) for group, paths in AI_LOCATIONS.items() for path in paths]
+    else:
+        roots = [("Selection", Path(path)) for path in selection]
+    review.scan(roots, inspect, optional=selection is None)
+    return dict(review.result(), ruleVersion=rules["version"], source=source, policy=ai_policy.VERSION)
