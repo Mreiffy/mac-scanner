@@ -19,38 +19,6 @@ final class Lifetime: NSObject, NSApplicationDelegate {
     }
 }
 
-final class Monitor {
-    private let queue = DispatchQueue(label:"Fernwatch.folder",qos:.utility)
-    private var snapshot = DownloadSnapshot()
-    private var timer: DispatchSourceTimer?
-    private var generation = 0
-
-    func stop() {
-        generation += 1
-        timer?.cancel()
-        timer = nil
-    }
-
-    func start(folder: URL, changed: @escaping (DownloadSnapshot?) -> Void) {
-        stop()
-        let current = generation
-        let timer = DispatchSource.makeTimerSource(queue:queue)
-        queue.async { self.snapshot = DownloadSnapshot() }
-        timer.schedule(deadline:.now(),repeating:20,leeway:.seconds(2))
-        timer.setEventHandler { [weak self] in
-            guard let self = self else { return }
-            let poll = self.snapshot.poll(in:folder)
-            DispatchQueue.main.async {
-                if self.generation == current { changed(poll) }
-            }
-        }
-        self.timer = timer
-        timer.resume()
-    }
-
-    deinit { timer?.cancel() }
-}
-
 @MainActor
 final class Workspace: ObservableObject {
     enum Page: String, CaseIterable {
@@ -86,7 +54,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var retries = DownloadRetries()
     private var changed = Set<String>()
     private var watchGeneration = 0
-    private let monitor = Monitor()
+    private let monitor = FolderMonitor()
     let state: URL
     var vault: Quarantine { Quarantine(state:state) }
 

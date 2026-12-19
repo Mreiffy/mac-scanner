@@ -341,3 +341,9 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .integration-ready::before { content: "✓"; }
 #care-status { overflow-wrap: anywhere; min-width: 0; }
 #preflight-results { overflow-wrap: anywhere; }
+
+#before-open { font-size: 14px; padding: 10px 0; margin-left: 14px; }
+#before-open-status { margin-top: 12px; font-size: 14px; color: var(--green); }
+#before-open-status[data-warning=true] { color: #8c4316; }
+#before-open-status button { display: block; padding: 5px 0; }
+@media (max-width: 580px) { #before-open { display: block; margin: 4px 0 0; } }

@@ -16,7 +16,7 @@ final class CareController {
     private let launchedBundle = CareController.bundleIdentity()
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
-    private static let localChecks: Set<String> = ["aiAudit", "aiSelection"]
+    private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening"]
     static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]).union(localChecks)
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
@@ -238,7 +238,7 @@ final class CareController {
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
-        case "aiAudit", "aiSelection":
+        case "aiAudit", "aiSelection", "beforeOpening":
             func review(_ paths: [String]) {
                 self.emit(["event":"careProgress","message":"Reading local files…"], for:key)
                 self.query(["op":op,"paths":paths], key:key) { result in
@@ -257,14 +257,15 @@ final class CareController {
                     reply(["event":"careData","value":value])
                 }
             }
-            if op != "aiSelection" { review([]); return }
+            if op != "aiSelection" && op != "beforeOpening" { review([]); return }
             guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }
             let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.allowsMultipleSelection = true
+            panel.canChooseDirectories = op != "beforeOpening"
+            panel.allowsMultipleSelection = op != "beforeOpening"
             panel.resolvesAliases = false
-            panel.prompt = "Check permissions"
-            panel.message = "Select AI skills, Markdown, MCP configuration files or a project folder for local review."
+            panel.prompt = op == "beforeOpening" ? "Scan file" : "Check permissions"
+            panel.message = op == "beforeOpening" ? "Choose one file. It will stay closed during and after this check." :
+                "Select AI skills, Markdown, MCP configuration files or a project folder for local review."
             panel.beginSheetModal(for:window) { response in
                 if response == .OK { review(panel.urls.map(\.path)) }
                 else { reply(["event":"careIdle"]) }

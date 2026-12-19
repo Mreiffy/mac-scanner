@@ -44,31 +44,12 @@ enum DailyScan {
 }
 
 final class DownloadWatcher {
-    private let queue = DispatchQueue(label:"MacScanner.downloads", qos:.utility)
-    private var snapshot = DownloadSnapshot()
-    private var timer: DispatchSourceTimer?
-    private var generation = 0
+    private let monitor = FolderMonitor()
     var onChange: ((DownloadSnapshot?) -> Void)?
 
     func setEnabled(_ enabled: Bool) {
-        generation += 1
-        let current = generation
-        timer?.cancel()
-        timer = nil
-        queue.async { self.snapshot = DownloadSnapshot() }
-        guard enabled else { return }
+        guard enabled else { monitor.stop(); return }
         let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-        let timer = DispatchSource.makeTimerSource(queue:queue)
-        timer.schedule(deadline:.now(), repeating:20, leeway:.seconds(2))
-        timer.setEventHandler { [weak self] in
-            guard let self = self else { return }
-            let poll = self.snapshot.poll(in:folder)
-            DispatchQueue.main.async {
-                guard current == self.generation else { return }
-                self.onChange?(poll)
-            }
-        }
-        self.timer = timer
-        timer.resume()
+        monitor.start(folder:folder) { [weak self] in self?.onChange?($0) }
     }
 }

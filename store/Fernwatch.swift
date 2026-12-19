@@ -321,7 +321,7 @@ struct WorkspaceView: View {
             heading("Folder watch")
             Card {
                 Label("Fernwatch Pro",systemImage:"folder.badge.gearshape").font(.title3.bold())
-                Text("Automatically scan new and changed files directly inside one folder while Fernwatch is open. Checks begin after two stable observations, about 20 seconds apart.")
+                Text("Automatically scan new and changed files directly inside one folder while Fernwatch is open. A folder event schedules two observations, at least 1.5 seconds apart. A periodic check catches missed events.")
                 Text("Existing files are checked only after a change. Subfolders, hidden files and common partial downloads are skipped. Files can still open before a check finishes.").foregroundStyle(.secondary)
                 if plans.active {
                     if let folder = model.folder {

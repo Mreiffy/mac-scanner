@@ -733,6 +733,16 @@ def execute_checked(state, ref, action, target, expected):
 
 def dispatch(req, state, progress=lambda message: None, reseal=True):
     op = req["op"]
+    if op == "beforeOpening":
+        from scanner import run_scan
+        phases = {"updating":"Updating definitions…", "scanning":"Inspecting the selected file…",
+                  "loading":"Preparing ClamAV…", "waiting":"Waiting for the current preflight check…"}
+        def notify(event):
+            if event.get("phase") in phases:
+                progress(phases[event["phase"]])
+        report = run_scan("custom", [Path(path) for path in req["paths"]], notify, state,
+                          wait=True, before_opening=True)
+        return {key:report[key] for key in ("id","state","checked","skipped","detections","saved") if key in report}
     if op in ("aiAudit", "aiSelection"):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")

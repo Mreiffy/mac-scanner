@@ -37,9 +37,11 @@ In Finder, select files or folders and use **Services → Scan with Mac Scanner*
 
 ### Automatic scans
 
+**Scan before opening** checks one file without opening it. This check can run during a full scan. It shares the preflight queue with AI checks, refreshes definitions and saves an actionable report. Concurrent scans can load a second engine. A later change requires a new check.
+
 Both settings are opt-in. You can change them under **Scanner → Automatic scans**.
 
-- **New downloads** checks new or changed files directly inside Downloads while the app is open. It starts with a snapshot of existing files. It compares metadata about every 20 seconds and waits for two consecutive matching observations before queuing a scan. It ignores directories, hidden files, links, cloud placeholders and common temporary download names. Turning it off clears queued automatic checks. An active check can be cancelled separately.
+- **New downloads** checks new or changed files directly inside Downloads while the app is open. It starts with a snapshot of existing files. A native directory event schedules a metadata check. Two stable observations at least 1.5 seconds apart are required. A 20-second reconciliation pass catches missed events and in-place changes. It ignores directories, hidden files, links, cloud placeholders and common temporary download names. Turning it off clears queued automatic checks. An active check can be cancelled separately.
   - Waiting downloads get the next scan slot. A waiting manual scan can run between download batches. **New downloads** shows queued and active counts and the last fully checked batch in this session. Check Scan history for the verdict.
   - If the definition check fails or the worker stops unexpectedly, the monitor retries after about 1, 5 and 15 minutes, or later if FreshClam requests a cooldown. New arrivals join the waiting batch. **New downloads** shows the next check or the number still unchecked after all three retries. Scan those files manually after resolving the error.
   - Retries run only while monitoring stays on and Mac Scanner stays open. Turning monitoring back on starts a fresh snapshot. Use Quick scan to cover the gap. A download can open before it is checked.
