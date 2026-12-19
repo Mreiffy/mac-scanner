@@ -215,6 +215,7 @@ func verifyScannerWindow() {
             if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
                 document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
             document.querySelector('#show-history').click();
+            if (document.querySelectorAll('.history-row').length !== 31) return false;
             document.querySelector('[data-filter=review]').click();
             if (!document.querySelector('.history-row')?.textContent.includes('safe-finding.txt')) return false;
             document.querySelector('.history-row').click();
@@ -331,7 +332,8 @@ func verifyScannerWindow() {
               window.webkit.messageHandlers.scanner.postMessage({action:"report", id:"11111111-1111-4111-8111-111111111111"});
               return false;
             }
-            return status === "Restored" && !document.querySelector('#review-badge').hidden;
+            return status === "Restored" && !document.querySelector('#review-badge').hidden &&
+              document.querySelector('#review-badge').textContent === '1';
           }
           if (window.checkedBridge) {
             if (document.getElementById('care').hidden || document.getElementById('care-content').getAttribute('aria-busy') === 'true') return false;
