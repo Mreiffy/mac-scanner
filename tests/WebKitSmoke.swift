@@ -243,7 +243,9 @@ func verifyScannerWindow() {
               return false;
             }
             const result = document.querySelector('#startupAudit-result')?.textContent || '';
-            if (!result.includes('launch a script') || !result.includes('Save comparison')) return false;
+            if (!result) return false;
+            if (!result.includes('launch a script') || !result.includes('Save comparison'))
+              throw Error("Incomplete comparison on disposable startup files: "+result.slice(0,200));
             if (result.includes('fixture-private-argument') || securityChecks.startupAudit.value.baselineToken)
               throw Error("Leaked startup details");
             window.startupChecked = true;

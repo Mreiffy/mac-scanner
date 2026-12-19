@@ -11,7 +11,7 @@ import fixture_care_core as care
 import skill_preflight
 import system_review
 from functools import partial
-system_review.review_startup = partial(system_review.review_startup,library=care.HOME/"test-library")
+system_review.review_startup = partial(system_review.review_startup,library=care.HOME.resolve()/"test-library")
 def rules(state):
     if (care.HOME / "hold-refresh").exists():
         (care.HOME / "refresh-running").touch()
