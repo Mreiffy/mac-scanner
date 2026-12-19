@@ -395,6 +395,10 @@ class WorkerConnections(threading.local):
         return self.session.check(fd)
 
 
+def connection_pool(endpoint):
+    return WorkerConnections(endpoint)
+
+
 def inspect_file(endpoint, fd):
     if isinstance(endpoint, WorkerConnections):
         result = endpoint.inspect(fd)
@@ -652,7 +656,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     workers = worker_budget()
     pool = futures.ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="file-check")
     pending = {}
-    connections = WorkerConnections(endpoint)
+    connections = connection_pool(endpoint)
     completed = queue.SimpleQueue()
     previous = frozenset(clean) if clean is not None else None
     started = time.monotonic()
