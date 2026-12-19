@@ -472,9 +472,10 @@ const findingsPerPage = 25;
 const dispositions = {quarantined:"Quarantined", restored:"Restored", deleted:"Deleted from quarantine",
   trashed:"Moved to Trash", uninstalled:"App moved to Trash", review:"Check action in Quarantine"};
 
-function details(container, title, entries, total, reportID, reveal) {
+function renderFindings(container, report) {
+  const {findings:entries, detections:total} = report;
   if (!total) return;
-  const heading = node("h2", title);
+  const heading = node("h2", "Detected files");
   heading.tabIndex = -1;
   container.append(heading);
   if (total > entries.length) {
@@ -491,7 +492,7 @@ function details(container, title, entries, total, reportID, reveal) {
     const end = Math.min(start + findingsPerPage, entries.length);
     list.replaceChildren();
     for (let index = start; index < end; index++) {
-      list.append(findingRow(entries[index], index, reportID, reveal));
+      list.append(findingRow(entries[index], index, report));
     }
     for (const {prev,range,next} of pages) {
       prev.disabled = findingPage === 0;
@@ -526,12 +527,13 @@ function details(container, title, entries, total, reportID, reveal) {
   if (last) container.append(pagination());
   navigate(findingPage);
 }
-function findingRow(item, index, reportID, reveal) {
+function findingRow(item, index, report) {
+  const reportID = report.id, reveal = report.saved !== false;
   const row = node("div", "", "detail");
-  const status = reveal && visibleReport?.actions?.[index];
+  const status = reveal && report.actions?.[index];
   if (reveal) {
     row.append(node("strong", item.path.split("/").pop()), node("p", dispositions[status] ||
-      (visibleReport.actionHistoryUnavailable || !visibleReport.action_tracking ? "No recorded action" : "Needs review"), "finding-status"));
+      (report.actionHistoryUnavailable || !report.action_tracking ? "No recorded action" : "Needs review"), "finding-status"));
     const inApp = /\.app\//i.test(item.path);
     let advice = inApp ? "This match is inside an app. Review the whole app before removing it."
       : "Keep the file closed. Quarantine isolates it and lets you restore it later.";
@@ -581,7 +583,14 @@ const coverageGroups = {
 };
 function coverageDetails(box, r) {
   if (!r.coverage) {
-    details(box, "Skipped or partly inspected", r.issues, r.skipped, r.id, false);
+    if (!r.skipped) return;
+    box.append(node("h2", "Skipped or partly inspected"));
+    for (const item of r.issues) {
+      const row = node("div", "", "detail");
+      row.append(node("strong", item.reason), node("div", item.path));
+      box.append(row);
+    }
+    if (r.issues.length < r.skipped) box.append(node("p", "Showing " + r.issues.length + " of " + r.skipped + " items.", "meta"));
     return;
   }
   if (!r.skipped) return;
@@ -682,7 +691,7 @@ function showResult(r) {
       if (group) { group.open = true; group.querySelector("summary").focus(); group.scrollIntoView({block:"center"}); }
     }, "secondary"));
   }
-  details(box, "Detected files", r.findings, r.detections, r.id, r.saved !== false);
+  renderFindings(box, r);
   coverageDetails(box, r);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   box.append(node("h2", "Scan details"), node("p", (r.automatic ? "Automatic download check" : scopes[r.scope][0]) + " · " + stamp(r.finished), "meta"));

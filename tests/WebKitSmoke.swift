@@ -135,7 +135,7 @@ func verifyScannerWindow() {
             const items = Array.from({length:1000}, (_,i) => ({
               path:'/fixture/' + i, reason:'Test', identity:['fixture'], parent:['folder']
             }));
-            details(box,'Detections',items,1000,'fixture',true);
+            renderFindings(box,{findings:items,detections:1000,id:'fixture'});
             const range = box.querySelector('.finding-pages select');
             if (!range || box.querySelectorAll('.detail').length !== 25) return false;
             range.value = '39';
@@ -398,7 +398,11 @@ func verifyScannerWindow() {
           return false;
         })()
         """
-        web.evaluateJavaScript(check) { result, _ in
+        web.evaluateJavaScript(check) { result, error in
+            if let error = error {
+                print("Bridge script failed during \(stage): \(error)")
+                exit(1)
+            }
             testing = false
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
