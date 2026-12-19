@@ -129,26 +129,39 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .back::before { content: "‹ "; }
 #back-history, #back-care { display: none; }
 .intro { font-size: 16px; line-height: 1.45; color: var(--muted); margin: 12px 0 18px; max-width: 64ch; }
-.work-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 16px; }
-.work-context { display: flex; align-items: baseline; gap: 12px; color: var(--green); font-size: 13px; font-weight: 650; margin-bottom: 8px; }
+.work-heading {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: 15px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 28%; align-items: center;
+  gap: 12px; margin-bottom: 14px; padding: 0 clamp(16px, 2.6vw, 36px);
+  color: #f9faee; background: radial-gradient(ellipse 40% 120% at 82% 55%, #3c7254, transparent), linear-gradient(110deg, #17392e, #1d493d);
+}
+.work-heading > div { padding: 19px 0; }
+.work-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; color: #e1efc3; font-size: 13px; font-weight: 650; margin-bottom: 9px; }
 #elapsed, #care-elapsed { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 450; white-space: nowrap; }
-.work-heading .intro { margin-bottom: 0; }
-.work-art { --plate: clamp(82px, 12vw, 148px); position: relative; width: var(--plate); height: var(--plate); justify-self: end; }
-.work-art > img { width: 100%; height: 100%; object-fit: contain; }
-.update-seal { display: none; position: absolute; bottom: 12%; right: 4%; width: 23%; aspect-ratio: 1; align-items: center; justify-content: center; background: #f1f5eb; border: 2px solid var(--green); border-radius: 50%; box-shadow: 0 2px 6px #20362128; }
-.update-seal img { width: 65%; }
-#working:is([data-phase="updating"], [data-phase="loading"]) .update-seal { display: flex; }
-#working[data-phase="loading"] .update-seal img { display: none; }
-#working[data-phase="loading"] .update-seal::before, #working[data-phase="loading"] .update-seal::after { content: ""; position: absolute; width: 32%; height: 42%; border: 1.5px solid var(--green); border-radius: 2px; }
-#working[data-phase="loading"] .update-seal::before { transform: translate(-3px,-2px); background: #cfdfc9; }
-#working[data-phase="loading"] .update-seal::after { transform: translate(2px,2px); background: var(--paper); }
-.loupe { display: none; position: absolute; left: 40%; top: 32%; width: 36%; height: 36%; }
-#working[data-phase="scanning"] .loupe { display: block; }
-.loupe::before { content: ""; position: absolute; top: 76%; left: 84%; width: 14%; height: 61%; border-radius: 6px; background: linear-gradient(90deg, #264632, #58745b 46%, #264632); transform: rotate(-39deg); transform-origin: center top; }
-.lens { display: block; position: absolute; inset: 0; overflow: hidden; border-radius: 50%; box-shadow: 0 3px 7px #22342640; }
-.lens::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px #264c39, inset 0 0 0 5px #e4d9b1; background: linear-gradient(135deg, #fff8 5%, transparent 48%, #b1c6ad26 90%); }
-.lens img { position: absolute; width: calc(var(--plate) * 1.6); height: calc(var(--plate) * 1.6); max-width: none; object-fit: contain; left: calc(var(--plate) * -.748); top: calc(var(--plate) * -.62); }
-#working[data-cancelling] .work-art > :is(.loupe, .update-seal) { display: none; }
+#elapsed { color: #d3e2d8; border-left: 1px solid #79988a; padding-left: 12px; }
+#work-title { font-size: clamp(30px, 4vw, 50px); text-wrap: balance; }
+.work-heading .intro { font-size: 14px; color: #d9e8dd; margin: 8px 0 0; }
+.scan-dial { width: 100%; max-width: 207px; justify-self: center; overflow: visible; z-index: -1; }
+.dial-orbit, .dial-core { transform-origin: center; }
+#working:is([data-paused],[data-cancelling],[data-phase="waiting"]) .scan-dial * { animation-play-state: paused; }
+.dial-sweep, .dial-pause { display: none; }
+#working[data-phase="scanning"]:not([data-paused],[data-cancelling]) .dial-sweep,
+#working[data-paused]:not([data-cancelling]) .dial-pause { display: inline; }
+#working[data-paused] .sprig { display: none; }
+#working:is([data-cancelling],[data-phase="waiting"]) .scan-dial { opacity: .63; }
+#working[data-phase="loading"] .dial-core { stroke-width: 3; }
+@media (max-width: 520px) {
+  .work-heading { gap: 4px; padding: 0 14px; }
+  .work-context { font-size: 12px; }
+  .work-heading > div { padding: 14px 0; }
+  .work-heading .intro { font-size: 13px; }
+}
+@media (max-height: 700px) {
+  .scan-dial { max-width: 135px; margin-block: 5px; }
+  .work-heading > div { padding: 14px 0; }
+  #working .monitor { padding: 16px 18px; }
+  #working .scan-actions { margin-top: 12px; }
+}
 
 .monitor, #history-list { padding: clamp(16px, 2.3vw, 32px); }
 .panel-title { margin: 0; font-size: 18px; }
@@ -189,7 +202,6 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .report-nav { justify-content: space-between; margin-bottom: 14px; }
 .report-nav .back { margin: 0; }
 .report-nav .secondary { padding: 6px 12px; }
-#working[data-paused] :is(.loupe,.lens img) { animation-play-state: paused; }
 #working[data-paused] #pause { color: #fff; background: var(--green); border-color: var(--green); }
 .result-heading { display: flex; gap: 12px; align-items: center; }
 .mark { display: grid; place-items: center; flex: none; width: 36px; aspect-ratio: 1; border-radius: 50%; color: var(--muted); background: #e5e9df; font: 650 21px/1 -apple-system,sans-serif; }
@@ -284,8 +296,10 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   .summary-grid { grid-template-columns: 1fr; }
   .hero-heading { grid-template-columns: minmax(0,1fr) 28%; }
   .hero-copy h1 { font-size: 34px; }
-  .stages { gap: 4px; }
-  .stages li { font-size: 11px; }
+  .stages { gap: 8px; }
+  .stages li { font-size: 12px; line-height: 1.25; align-items: flex-start; }
+  .stages li::before { margin-top: 3px; }
+  .metric strong { font-size: clamp(17px, 5vw, 24px); overflow-wrap: anywhere; }
   .history-row { flex-direction: column; gap: 4px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -298,23 +312,17 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   .scope::before, #definition-health summary::after { transition: transform 220ms cubic-bezier(.22,.75,.25,1); }
   :is(.primary,.secondary,.care-primary) { transition: transform 140ms ease-out, background-color 140ms ease-out; }
   :is(.primary,.secondary,.care-primary):enabled:active { transform: translateY(1px); }
-  .update-seal img { animation: refresh-turn 3.6s linear infinite; }
-  #working[data-phase="loading"] .update-seal::after { animation: align-page 2.4s ease-in-out infinite alternate; }
-  /* The lens travels over the engraving. Its enlarged image moves in the
-     opposite direction by the same zoom factor to keep the detail registered. */
-  .loupe { --x1: 13px; --y1: -9px; --x2: -9px; --y2: 7px; }
-  .lens img { --x1: -20.8px; --y1: 14.4px; --x2: 14.4px; --y2: -11.2px; }
-  .loupe, .lens img { animation: examine 5.6s ease-in-out infinite; }
+  /* Motion communicates activity only. The scanner supplies all counts and estimates. */
+  .dial-orbit { animation: refresh-turn 18s linear infinite; }
+  #working[data-phase="updating"] .dial-orbit { animation-duration: 7s; }
+  #working[data-phase="loading"] .dial-core { animation: prepare-engine 1.6s ease-in-out infinite alternate; }
+  .scan-light, .scan-line { animation: inspect-crest 2.4s cubic-bezier(.42,0,.58,1) infinite alternate; }
   #outcome-mark[data-outcome="clear"] { animation: result-settle 440ms ease-out; }
 }
 @keyframes folder-settle { from { transform: translateY(4px) rotate(-1deg); } to { transform: none; } }
 @keyframes refresh-turn { to { transform: rotate(1turn); } }
-@keyframes align-page { to { transform: translate(-1px,-1px); } }
-@keyframes examine {
-  0%, 100% { transform: translate(0,0); }
-  32% { transform: translate(var(--x1),var(--y1)); }
-  70% { transform: translate(var(--x2),var(--y2)); }
-}
+@keyframes prepare-engine { from { transform: scale(.9); opacity: .25; } to { transform: scale(1.05); opacity: .85; } }
+@keyframes inspect-crest { from { transform: translateY(-42px); } to { transform: translateY(42px); } }
 @keyframes result-settle { from { box-shadow: 0 0 0 0 #a6c1a6; } to { box-shadow: 0 0 0 7px transparent; } }
 
 .queued-scan { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; }

@@ -109,11 +109,46 @@
         <h1 id="work-title" tabindex="-1">Starting scan</h1>
         <p class="intro" id="work-message"></p>
       </div>
-      <div class="work-art" aria-hidden="true">
-        <img src="folder.webp" alt="">
-        <span class="update-seal"><img src="refresh.svg" alt=""></span>
-        <span class="loupe"><span class="lens"><img src="folder.webp" alt=""></span></span>
-      </div>
+      <svg class="scan-dial" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="glass" x2="0.35" y2="1">
+            <stop stop-color="#b9ddac" stop-opacity=".42"/><stop offset="1" stop-color="#102f29" stop-opacity=".8"/>
+          </linearGradient>
+          <linearGradient id="fern" x2=".6" y2="1">
+            <stop stop-color="#fff5bb"/><stop offset="1" stop-color="#9adbaa"/>
+          </linearGradient>
+          <linearGradient id="beam" x2="0" y2="1">
+            <stop stop-color="#baffcc" stop-opacity="0"/><stop offset=".5" stop-color="#baffcc" stop-opacity=".45"/>
+            <stop offset="1" stop-color="#baffcc" stop-opacity="0"/>
+          </linearGradient>
+          <path id="crest" d="M100 48Q122 61 143 64V97Q143 132 100 154Q57 132 57 97V64Q78 61 100 48Z"/>
+          <clipPath id="crest-clip"><use href="#crest"/></clipPath>
+        </defs>
+        <g fill="none" stroke="#cfedbe">
+          <circle cx="100" cy="100" r="115" opacity=".14"/>
+          <circle cx="100" cy="100" r="140" opacity=".1"/>
+          <circle cx="100" cy="100" r="93" opacity=".23"/>
+          <circle cx="100" cy="100" r="82" stroke-dasharray="1 6.156" stroke-width="5" opacity=".55"/>
+          <circle cx="100" cy="100" r="70" class="dial-core" fill="#143a30" fill-opacity=".4" opacity=".65"/>
+          <g class="dial-orbit" stroke="#ffedac" stroke-width="2" stroke-linecap="round">
+            <path d="M7 100A93 93 0 0 1 54 19.17M193 100A93 93 0 0 1 146 180.83"/>
+            <circle cx="54" cy="19.17" r="3" fill="#fff6bd"/><circle cx="146" cy="180.83" r="3" fill="#fff6bd"/>
+          </g>
+        </g>
+        <use href="#crest" fill="url(#glass)" stroke="url(#fern)" stroke-width="2.2"/>
+        <g class="sprig" fill="url(#fern)">
+          <path d="M99 100Q92 84 111 68Q113 87 99 100M97 108Q77 104 75 84Q95 91 97 108M99 108Q105 88 128 87Q118 107 99 108M94 124Q77 121 72 106Q89 108 94 124M96 124Q106 107 122 109Q114 125 96 124"/>
+          <path d="M91 137Q97 120 100 95" stroke="#d4edaf" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+        </g>
+        <g class="dial-sweep">
+          <g clip-path="url(#crest-clip)"><rect class="scan-light" x="55" y="76" width="90" height="48" fill="url(#beam)"/></g>
+          <g class="scan-line" stroke="#efffc7" stroke-linecap="round">
+            <path d="M47 100H153" stroke-width="5" opacity=".16"/><path d="M47 100H153" stroke-width="1.5"/>
+            <path d="M40 100H43M157 100H160" stroke-width="2"/>
+          </g>
+        </g>
+        <path class="dial-pause" stroke="#fff4c2" stroke-width="9" stroke-linecap="round" d="M89 85V115M111 85V115"/>
+      </svg>
     </div>
     <div class="monitor"><div class="progress-heading"><h2 class="panel-title">Scan progress</h2><span id="scan-rate" hidden></span></div>
     <ol class="stages" aria-label="Scan stages">
