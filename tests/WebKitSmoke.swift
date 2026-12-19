@@ -405,10 +405,18 @@ func verifyScannerWindow() {
             if (!window.prioritySent) {
               if (monitor.disabled) return false;
               if (monitor.getAttribute('aria-checked') !== 'true') { monitor.click(); return false; }
-              window.prioritySent=true;
+              window.prioritySent=performance.now();
               return "priority-download";
             }
-            if (![...backgroundReports.values()].some(report=>report.priority && report.checked===1)) return false;
+            const batch = [...backgroundReports.values()].find(report=>report.first==='priority-test.txt');
+            if (!batch) {
+              if (performance.now()-window.prioritySent>15000)
+                throw Error("Missing priority result: "+document.querySelector('#download-description').textContent+
+                  ", "+backgroundReports.size+" reports and "+scanQueue.length+" queued");
+              return false;
+            }
+            if (!batch.priority || batch.checked!==1 || !scopeLabel(batch).includes('Priority download'))
+              throw Error("History lost the download source");
             if (monitor.disabled) return false;
             if (monitor.getAttribute('aria-checked') === 'true') { monitor.click(); return false; }
             window.sentResume = true;

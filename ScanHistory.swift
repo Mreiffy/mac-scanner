@@ -44,7 +44,7 @@ final class ScanHistory {
     }
 
     private func summary(_ report: [String:Any]) -> [String:Any] {
-        let keys = ["id","scope","automatic","state","checked","detections","skipped","finished","actionHistoryUnavailable"]
+        let keys = ["id","scope","automatic","priority","beforeOpening","state","checked","detections","skipped","finished","actionHistoryUnavailable"]
         var row = report.filter { keys.contains($0.key) }
         if let timing = report["timing"] as? [String:Any], let bytes = timing["bytes"] as? NSNumber {
             row["checkedBytes"] = bytes
