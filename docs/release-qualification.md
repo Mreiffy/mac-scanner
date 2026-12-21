@@ -1,10 +1,10 @@
-# Mac Scanner 1.12.0 · build 19
+# Mac Scanner 1.13.0 · build 20
 
 This is a candidate for owner review. The direct Mac app and the sandboxed Fernwatch development build have different capabilities. Neither has independent antivirus certification.
 
-[Owner review #13](https://github.com/Mreiffy/mac-scanner/pull/13) · [Before and after](review-19/) · [Mac build and native tests](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327013) · [Standalone and sandboxed live checks](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327128)
+[Owner review #13](https://github.com/Mreiffy/mac-scanner/pull/13) · [Before and after](review-20/) · [Mac build and native tests](https://github.com/Mreiffy/mac-scanner/actions/runs/50921554994) · [Standalone and sandboxed live checks](https://github.com/Mreiffy/mac-scanner/actions/runs/50921574537)
 
-The linked test runs cover [186b26f](https://github.com/Mreiffy/mac-scanner/commit/186b26f), including the larger workload. Verify the exact head of `develop` again for the release decision. The local installer uses an ad hoc signature. The StoreKit catalog is local to Xcode. No billing or public release is enabled by these tests.
+The linked jobs target [05ff1f1](https://github.com/Mreiffy/mac-scanner/commit/05ff1f1486288f825caeedd77e413f7d16d262b1). See #13 for the final integration commit and checks. Production approval and merging remain with the owner. The local installer uses an ad hoc signature. No billing, notarized release or production deployment is enabled by these tests.
 
 ## Evidence a reviewer can reproduce
 
@@ -21,10 +21,15 @@ app="build/local-$(uname -m)/Mac Scanner.app"
 "$app/Contents/Resources/runtime/python/bin/python3" -B tests/live_scan.py "$app"
 ```
 
-Use disposable macOS accounts for live trials. No customer files or active malware are needed. The live job needs the official ClamAV update service and the public GitHub fixture. Run with the bundled Python for TOML coverage.
+Use disposable macOS accounts for live trials. No customer files or active malware are needed. The live job needs the official ClamAV update service, the signed threat.cafe feed and public GitHub fixtures. An upstream rate limit means that check is incomplete. Record the result and retry later. Run with the bundled Python for TOML coverage.
 
 | Check | Acceptance |
 | --- | --- |
+| [Background updates #23](https://github.com/Mreiffy/mac-scanner/issues/23) | Backdate only the receipts in a disposable test home. Verify a fresh comparison, no duplicate downloads on a second poll, recovery from an outage and no new scan history. Check a forced refresh during a scan. |
+| [AI reports #24](https://github.com/Mreiffy/mac-scanner/issues/24) | Verify the publisher signature, reject a modified copy and refuse rollback. An expired feed can add warnings offline but cannot authorize keeping a skill. Check a new match in an unchanged file, redacted history and package member warnings. |
+| [Checked downloads #25](https://github.com/Mreiffy/mac-scanner/issues/25) | Check that the file is absent from Downloads before approval. Verify exact saved bytes, owner-only permissions and the macOS quarantine mark. Decline, cancel, expire, corrupt and duplicate a download. No refused item may replace an existing file. |
+| [App updates #26](https://github.com/Mreiffy/mac-scanner/issues/26) | Exercise release absence, a rate limit and failure recovery. Reject local builds in both installer modes. Test the closed-app swap separately with disposable copies, a busy scanner, an app that reopened and verification failure after replacement. |
+| [Staging review #27](https://github.com/Mreiffy/mac-scanner/issues/27) | Compare the content and controls against build 19. Check both architectures, the exact staging head, update consent, narrow windows, reduced motion and a clean in-place handoff. |
 | [Scan activity](https://github.com/Mreiffy/mac-scanner/issues/14) | The file sweep appears during inspection, stops on pause or cancellation and stays still with Reduce Motion. Verify live counts, queue controls, concurrent actions and the latest path at normal and minimum window sizes. |
 | [Results](https://github.com/Mreiffy/mac-scanner/issues/15) | Only completed scans with checked files and no matches or skips show a clear result. Confirm the original file index after jumping to an unresolved match on a later page. Check rescan, quarantine, restore, skipped folders and update errors. |
 | Local AI policy 3 and bundled rules 1 | Each of 16 synthetic cases triggers its expected reason. Twelve controls produce no warnings. The ZIP guide triggers review. Duplicate JSON keys cause incomplete coverage. |
@@ -39,7 +44,7 @@ Use disposable macOS accounts for live trials. No customer files or active malwa
 | [Speed #18](https://github.com/Mreiffy/mac-scanner/issues/18) | Measure all 520 clean inputs per warm trial. Use the 4,096-file test to time whole checks after releasing the engine. Reinspect a changed data fork and a changed resource fork. Require zero skips. |
 | [Local installation and updates #20](https://github.com/Mreiffy/mac-scanner/issues/20) | Reject a damaged, downgraded or changed staged app, including changes during an active scan. Recheck the Desktop alias and app identity after a local handoff. Automatic installation requires Developer ID and notarization. Test that path separately before distribution. |
 
-### Whole Quick scan measurements
+### Earlier whole Quick scan measurements
 
 [Build 19 on macOS 15.8.3](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327128) used ClamAV 1.5.5, daily database 28218, and a private tree of 4,096 small text files in 64 directories (15,646,720 bytes). The test calls the Quick scan worker with the fixture as its root, with definitions already on disk. Timings include an update check, engine loading if needed, inspection and reporting. Each cell is one observation. The test closes the engine before each run while keeping the app session and its clean-file index.
 

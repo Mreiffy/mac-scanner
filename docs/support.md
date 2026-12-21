@@ -2,6 +2,10 @@
 
 ## If a local check needs attention
 
+- **Threat definitions** shows what was checked and when. Use **Refresh protection** to retry. Leave the app running for periodic updates. A ClamAV service cooldown can delay retries even if you click again. If a signed AI report is missing or stale, existing local warnings still matter. Retry before keeping any skill.
+- **Check a download** uses a private copy. Use a direct public file link, without private tokens. Review the displayed source before saving. The copy expires after five minutes. If an item with the same name already exists, Mac Scanner leaves it alone. The separate Downloads watch starts after arrival.
+- **Mac Scanner updates** shows the installed app version and last release check. “No public release yet” means no stable release was published for the app to compare. Local builds need a manual update even when all protection data is current. On an eligible signed build, turn off **Install on quit** to require confirmation for every release.
+
 - **AI security** explains what a skill or integration can do. Check the source, restrict its permissions and remove unnecessary tools from your assistant’s settings. A warning alone does not establish malware. If a configuration is incomplete, inspect it manually before enabling it.
 - **Startup & add-ons** shows requested extension permissions and launch definitions. Investigate unexpected changes in the original app or browser. Save a new comparison only after reviewing the items.
 - **Scan before opening** checks a selected file and leaves it closed. New downloads are monitored only while the direct app is running and the setting is enabled. If a report is incomplete, resolve the access or definition problem and check again before use.

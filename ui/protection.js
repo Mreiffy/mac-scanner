@@ -57,7 +57,7 @@ function reviewWarning(state) {
 function localActivity(entries) {
   const alerts=[];
   if (downloadCheck.running) {
-    entries.push([downloadCheck.ready ? "Download awaiting approval" : "Checking a download",openCheckedDownload,el("download-result").textContent]);
+    entries.push([downloadCheck.ready ? "Ready to save" : "Checking a download",openCheckedDownload,el("download-result").innerText]);
   } else if (downloadCheck.unread) alerts.push(["Download result",openCheckedDownload,el("download-result").textContent]);
   if (checkingOneFile) entries.push(["Checking file",()=>{
     showScreen("home");
@@ -493,7 +493,7 @@ function receiveDownloadCheck(event) {
   downloadCheck.running=running;
   downloadCheck.ready=ready;
   downloadCheck.unread=!running && (el("home").hidden || el("checked-download").hidden);
-  el("download-form").hidden=el("download-help").hidden=true;
+  el("download-explainer").hidden=el("download-form").hidden=el("download-help").hidden=true;
   result.hidden=false;
   result.dataset.working=String(running && !ready);
   result.dataset.warning=String(failed);
@@ -506,7 +506,9 @@ function receiveDownloadCheck(event) {
   };
   result.append(node("strong",running && !ready ? event.message : titles[verdict]));
   if (ready || verdict==="saved") {
-    result.append(node("p",[value.name,sizeText(value.size),value.source].join(" · ")),
+    const facts=node("p","","file-facts");
+    facts.append(node("bdi",value.name),node("span",sizeText(value.size)+" · From "+value.source));
+    result.append(facts,
       node("p",ready ? "Save only if you trust the source. This copy expires after five minutes." :
         "The file hasn’t been opened. macOS download protection is in place."));
   }
@@ -534,7 +536,7 @@ function receiveDownloadCheck(event) {
     actions.append(control("Check another link",()=>{
       actions.hidden=result.hidden=true;
       result.replaceChildren();
-      el("download-form").hidden=el("download-help").hidden=false;
+      el("download-explainer").hidden=el("download-form").hidden=el("download-help").hidden=false;
       el("download-url").focus();
     },"secondary"));
   }

@@ -171,3 +171,17 @@ class SignedReports(unittest.TestCase):
             self.assertEqual(len(stale["activity"]),2)
         self.assertNotIn("Test file",json.dumps(stale))
         self.assertNotIn("AGENTS.md",(self.state/"ai-activity.json").read_text())
+
+    def test_reported_file_is_reachable_above_a_long_list_of_changes(self):
+        folder = self.home/".agents/skills/check"
+        folder.mkdir(parents=True)
+        target = folder/"zz-example.md"
+        target.write_bytes(b"Test file")
+        session = security_review.review_ai(self.state,self.home)["sessionReference"]
+        for index in range(25):
+            (folder/("notes-%s.md" % index)).write_text("Ordinary notes")
+        self.load()
+        current = security_review.review_ai(self.state,self.home,session=session)
+        self.assertEqual(current["changes"],25)
+        self.assertEqual(current["rows"][0]["name"],target.name)
+        self.assertEqual(current["rows"][0]["reasons"],["reported-artifact"])

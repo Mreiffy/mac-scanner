@@ -2,11 +2,11 @@
 
 A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a Quick scan, a Full scan, or individual files and folders. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
-![Quick scan in the botanical Mac Scanner interface](docs/scanner.webp)
+![Mac Scanner with Quick scan, custom selection and checked downloads](docs/review-20/scanner-20.webp)
 
 This repository contains two editions. **Mac Scanner** is the direct Mac app described below. **Fernwatch** is a separate sandboxed Mac App Store development build with a working name and simulated StoreKit products. It has not been submitted to Apple. See the [Store build and launch checklist](docs/app-store.md), [privacy policy](docs/privacy.md) and [support guide](docs/support.md).
 
-See [release qualification](docs/release-qualification.md) for reproducible checks, scan timings, limitations and the gates before paid distribution. [Compare builds 18 and 19](docs/review-19/) to see how the app handles a new AI connection, a skill package and background checks.
+See [release qualification](docs/release-qualification.md) for reproducible checks, scan timings, limitations and the gates before paid distribution. [Compare builds 19 and 20](docs/review-20/) for checked downloads, signed AI reports and visible update status. [Previous review](docs/review-19/) covers AI permissions, skill packages and monitoring.
 
 Both apps include **Links & extensions**. Paste a web address to review its destination and common warning signs without visiting it. Choose an unpacked browser extension’s `manifest.json` to review sensitive permissions and broad site access. These checks do not determine the reputation of a website or certify an extension. In Mac Scanner, open **Local Checks & Privacy** from the app menu to review data practices offline.
 

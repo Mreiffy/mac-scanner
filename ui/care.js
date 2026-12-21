@@ -686,6 +686,9 @@ function protectionProgress(event) {
 function displayRefreshStatus() {
   const button=el("refresh-protection"), status=el("refresh-status");
   const states=[...feedStatus.values()];
+  const aiFailed=["ruleRefresh","indicatorRefresh"].some(op=>feedStatus.get(op)==="retry");
+  el("feed-alert").hidden=!aiFailed;
+  el("feed-alert").textContent=aiFailed ? "AI update incomplete · Will retry" : "";
   button.disabled=activeFeeds.size>0;
   status.dataset.warning=String(!button.disabled && states.includes("retry"));
   status.textContent=button.disabled ? "Checking for protection updates…" :

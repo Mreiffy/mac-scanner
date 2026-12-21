@@ -165,7 +165,8 @@ class Comparison:
             if path not in visible and (item.get("skill") or item.get("connections")):
                 result["rows"].append(dict(item, path=path, name=Path(path).name, group=item["group"],
                                            reasons=["reference-only"], partial=False))
-        result["rows"].sort(key=lambda r:(not any(c.get("change") for c in r.get("connections",[])),
+        result["rows"].sort(key=lambda r:(not any(reason.startswith("reported-") for reason in r["reasons"]),
+                                          not any(c.get("change") for c in r.get("connections",[])),
                                           "change" not in r, r["reasons"] == ["reference-only"],
                                           r["group"],r["name"],r["path"]))
         result.update(reference=self.old["date"] if self.old else None, savedReference=self.saved,
