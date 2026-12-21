@@ -146,6 +146,11 @@ struct EngineTest {
         } catch is ScanFailure {}
         let edited = try AIReview.read(folder)
         precondition(edited.compared(to:next).changes.first?.title.contains("Connections changed") == true)
+        let escaped = #"{"mcpServers":{"pe\u202eer\nname":{"url":"https://private.invalid"}}}"#
+        try Data(escaped.utf8).write(to:config)
+        let unusual = try AIReview.read(folder,expected:edited.rootStamp)
+        let display = try unusual.identify(in:folder,file:config,since:edited)
+        precondition(display == #"• pe\u{202e}er\u{a}name"#)
         let ambiguous = Data(#"{"servers":{"a":{"command":"tool"}},"servers":{}}"#.utf8)
         precondition(AIFile(config,ambiguous,patterns).incomplete)
         let invalid = Data(#"{"mcpServers":{"broken":{"url":"file:///example"}}}"#.utf8)
@@ -170,7 +175,10 @@ struct EngineTest {
         let notes = skill.appendingPathComponent("SKILL.md")
         try Data("Changed local notes".utf8).write(to:notes)
         let changed = try AIReview.read(folder,expected:partial.rootStamp)
-        precondition(changed.compared(to:partial).changes.first?.title == "File changed.")
+        let revision = changed.compared(to:partial)
+        precondition(revision.changes.count == 1 && revision.warnings.isEmpty)
+        precondition(revision.changes[0].title.hasPrefix("File changed."))
+        precondition(revision.changes[0].title.contains("previous warning no longer appears"))
         try fm.removeItem(at:config)
         try Data(first.utf8).write(to:config)
         let recovered = try AIReview.read(folder,expected:partial.rootStamp)
