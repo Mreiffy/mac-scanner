@@ -232,7 +232,7 @@ def update_definitions(database, temp):
 
 
 @contextlib.contextmanager
-def private_engine(database, temp):
+def private_engine(database, temp, check_cancel=None):
     endpoint = str(temp / "engine.sock")
     config = temp / "clamd.conf"
     if any(c in str(database) for c in '\r\n"'):
@@ -247,6 +247,8 @@ def private_engine(database, temp):
         try:
             until = time.monotonic() + 240
             while time.monotonic() < until:
+                if check_cancel:
+                    check_cancel()
                 if proc.poll() is not None:
                     detail = (temp / "engine.log").read_text(errors="replace").strip().splitlines()
                     raise RuntimeError("ClamAV could not load the definitions. " + (detail or [""])[-1][:480])
@@ -315,7 +317,7 @@ class WindowEngine:
         self.endpoint = self.key = None
         self.resources.close()
 
-    def acquire(self, database, definitions):
+    def acquire(self, database, definitions, check_cancel=None):
         key = engine_key(database, definitions)
         if key is None or self.clean_key != key:
             self.clean.clear()
@@ -332,7 +334,9 @@ class WindowEngine:
                 pass
         self.close()
         scratch = self.resources.enter_context(tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp"))
-        self.endpoint = self.resources.enter_context(private_engine(database, Path(scratch)))
+        loader = (private_engine(database, Path(scratch), check_cancel) if check_cancel else
+                  private_engine(database, Path(scratch)))
+        self.endpoint = self.resources.enter_context(loader)
         if key is not None and engine_key(database, definitions) == key:
             self.key = key
         return self.endpoint, False
@@ -452,6 +456,10 @@ def engine_category(reason):
     return "engine_error"
 
 
+class NeedsEngine(Exception):
+    """A digest-only pass found content that requires a fresh inspection."""
+
+
 def inspect_resource_fork(endpoint, target, directory_fd):
     if sys.platform != "darwin":
         return None
@@ -468,6 +476,8 @@ def inspect_resource_fork(endpoint, target, directory_fd):
             return None
         if size > FILE_LIMIT:
             return "skipped", "Resource fork exceeds the 1 GiB limit", "oversized"
+        if endpoint is None:
+            raise NeedsEngine
         return inspect_file(endpoint, fd)
     finally:
         os.close(fd)
@@ -510,18 +520,24 @@ def worker_budget():
     return limit
 
 
-def fingerprint(fd, metadata):
+def file_version(metadata):
+    return (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns,
+            metadata.st_ctime_ns, metadata.st_mode)
+
+
+def fingerprint(fd, metadata, check_cancel=None):
     """Hash the verified descriptor without moving the offset used by ClamAV."""
     digest = hashlib.sha256()
     pos = 0
     while pos < metadata.st_size:
+        if check_cancel:
+            check_cancel()
         chunk = os.pread(fd, min(MIB, metadata.st_size - pos), pos)
         if not chunk:
             return None
         digest.update(chunk)
         pos += len(chunk)
-    return (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns,
-            metadata.st_ctime_ns, metadata.st_mode, digest.digest())
+    return (*file_version(metadata), digest.digest())
 
 
 @dataclass
@@ -533,7 +549,7 @@ class Inspection:
     reused: bool = False
 
 
-def inspect_candidate(endpoint, path, meta, directory_fd, clean):
+def inspect_candidate(endpoint, path, meta, directory_fd, clean, check_cancel=None):
     target = path if directory_fd is None else path.name
     try:
         fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
@@ -549,10 +565,12 @@ def inspect_candidate(endpoint, path, meta, directory_fd, clean):
         key = None
         if clean is not None:
             try:
-                key = fingerprint(fd, before)
+                key = fingerprint(fd, before, check_cancel)
             except OSError:
                 pass  # Hashing is an optimization. Fall back to the full inspection.
         reused = key is not None and key in clean
+        if not reused and endpoint is None:
+            raise NeedsEngine
         verdict, name = ("clear", "") if reused else inspect_file(endpoint, fd)
         coverage = [(engine_category(name), name)] if verdict == "skipped" else []
         fork = inspect_resource_fork(endpoint, target, directory_fd)
@@ -640,7 +658,7 @@ def directory_names(fd, on_error):
         on_error(exc)
 
 
-def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None):
+def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None, load_engine=None):
     selected = set(roots)
     visited = set()
     full = report["scope"] == "full"
@@ -670,9 +688,12 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
     workers = worker_budget()
     pool = futures.ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="file-check")
     pending = {}
-    connections = connection_pool(endpoint)
+    connections = connection_pool(endpoint) if endpoint is not None else None
     completed = queue.SimpleQueue()
     previous = frozenset(clean) if clean is not None else None
+    # Metadata is a negative filter only. Every positive requires reopening
+    # the file, a complete SHA-256 read, a fork check and final identity checks.
+    versions = {key[:-1] for key in previous} if previous else set()
     started = time.monotonic()
     next_budget = started + 30
     last_progress = None
@@ -686,6 +707,30 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         if totals[category] <= MAX_COVERAGE_EXAMPLES:
             report["issues"].append({"path": str(path), "reason": reason, "category": category})
 
+    def record(path, size, result, seconds):
+        if "firstResult" not in timing:
+            timing["firstResult"] = round(time.monotonic() - started - paused_time, 3)
+        if result.issue:
+            issue(path, *result.issue)
+        if result.checked:
+            report["checked"] += 1
+            timing["bytes"] += size
+        if result.finding:
+            report["detections"] += 1
+            # The position is the durable reference used for file actions.
+            # Pagination belongs in the report view, not in this ledger.
+            report["findings"].append(result.finding)
+        if result.clean_key is not None:
+            if len(clean) >= MAX_CLEAN and result.clean_key not in clean:
+                clean.pop(next(iter(clean)))
+            clean[result.clean_key] = True
+            timing["reused"] += int(result.reused)
+        if seconds >= 1:
+            slow = timing["slowest"]
+            slow.append({"name":path.name, "seconds":round(seconds, 1), "bytes":size})
+            slow.sort(key=lambda r:r["seconds"], reverse=True)
+            del slow[3:]
+
     def collect(timeout):
         if not pending:
             return
@@ -694,33 +739,12 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         failure = None
         for task in ready:
             path, size, _ = pending.pop(task)
-            if "firstResult" not in timing:
-                timing["firstResult"] = round(time.monotonic() - started - paused_time, 3)
             try:
                 result, seconds = task.result()
             except (RuntimeError, OSError) as exc:
                 failure = exc
                 continue
-            if result.issue:
-                issue(path, *result.issue)
-            if result.checked:
-                report["checked"] += 1
-                timing["bytes"] += size
-            if result.finding:
-                report["detections"] += 1
-                # The position is the durable reference used for file actions.
-                # Pagination belongs in the report view, not in this ledger.
-                report["findings"].append(result.finding)
-            if result.clean_key is not None:
-                if len(clean) >= MAX_CLEAN and result.clean_key not in clean:
-                    clean.pop(next(iter(clean)))
-                clean[result.clean_key] = True
-                timing["reused"] += int(result.reused)
-            if seconds >= 1:
-                slow = timing["slowest"]
-                slow.append({"name":path.name, "seconds":round(seconds, 1), "bytes":size})
-                slow.sort(key=lambda r:r["seconds"], reverse=True)
-                del slow[3:]
+            record(path, size, result, seconds)
         if failure:
             raise failure
 
@@ -770,6 +794,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 os.close(parent)
 
     def inspect(path, meta, directory_fd=None):
+        nonlocal connections, paused_time
         if path in selected:
             visited.add(path)
         if full and meta.st_dev not in startup_devices:
@@ -787,6 +812,28 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             issue(path, "Larger than the 1 GiB file limit", "oversized")
             return
         progress(path)
+        if versions and file_version(meta) in versions and (connections is None or meta.st_size <= 128 * 1024):
+            # On small repeats the coordinator can reverify directly, without
+            # a Future, dup or socket round-trip. Never inspect a fork inline.
+            if pending:
+                collect(0)
+            started_check = time.monotonic()
+            try:
+                cached = inspect_candidate(None, path, meta, directory_fd, previous, check_cancel)
+            except NeedsEngine:
+                pass
+            else:
+                record(path, meta.st_size, cached, time.monotonic()-started_check)
+                return
+        if connections is None:
+            started_load = time.monotonic()
+            connections = connection_pool(load_engine(check_cancel))
+            delayed_load = time.monotonic()-started_load
+            paused_time += delayed_load
+            timing["deferredLoad"] = round(delayed_load, 3)
+            if "firstResult" not in timing:
+                timing["beforeFirst"] = timing["deferredLoad"]
+            check_cancel()
         while len(pending) >= workers:
             collect(0.25)
             progress(path)
@@ -1009,8 +1056,16 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                             raise DeferDownloads from None
                         report["definitions"] = check_for_scan(report, database, temp, state_dir)
                         loading = time.monotonic()
-                        emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
-                        if borrowed is not None:
+                        quick = scope in ("quick", "recent") and window_engine is not None
+                        deferred = bool(quick and not window_engine.endpoint and window_engine.clean
+                                        and window_engine.clean_key is not None and
+                                        engine_key(database, report["definitions"]) == window_engine.clean_key)
+                        if not deferred:
+                            emit({"event": "phase", "phase": "loading", "definitions": report["definitions"]})
+                        if deferred:
+                            endpoint = None
+                            report["engine_reused"] = False
+                        elif borrowed is not None:
                             if not borrowed.endpoint or not borrowed.key or engine_key(database, report["definitions"]) != borrowed.key:
                                 raise DeferDownloads
                             endpoint = borrowed.endpoint
@@ -1023,12 +1078,41 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                     scanning = time.monotonic()
                     emit({"event": "phase", "phase": "scanning"})
                     excluded = {state_dir, temp, temp.resolve()}
-                    if window_engine is not None:
+                    if window_engine is not None and endpoint is not None:
                         engine_dir = Path(endpoint).parent
                         excluded.update((engine_dir, engine_dir.resolve()))
-                    if scope in ("quick", "recent") and window_engine is not None and window_engine.key is not None:
+                    if quick and (deferred or window_engine.key is not None):
                         clean = window_engine.clean
-                    scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint)
+
+                    def start_on_miss(check_cancel):
+                        # Another preflight may have refreshed the databases while
+                        # we reverified files. Never mix definition sets in a scan.
+                        emit({"event":"phase", "phase":"loading", "definitions":report["definitions"]})
+                        with (state_dir/"definitions.lock").open("a") as lock:
+                            while True:
+                                check_cancel()
+                                try:
+                                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                    break
+                                except BlockingIOError:
+                                    time.sleep(0.1)
+                            expected = window_engine.clean_key
+                            if engine_key(database, report["definitions"]) != expected:
+                                raise RuntimeError("Definitions changed while rechecking files. Start the scan again.")
+                            endpoint, _ = window_engine.acquire(database, report["definitions"], check_cancel)
+                            if window_engine.key != expected:
+                                raise RuntimeError("The scanner changed while loading. Start the scan again.")
+                        emit({"event":"phase", "phase":"scanning"})
+                        return endpoint
+
+                    if deferred:
+                        scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint, start_on_miss)
+                        if window_engine.endpoint is None:
+                            if engine_key(database, report["definitions"]) != window_engine.clean_key:
+                                raise RuntimeError("Definitions changed during the scan. Start the scan again.")
+                            report["no_reload"] = True
+                    else:
+                        scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint)
                     report.setdefault("timing", {}).update(wait=round(updating-requested,3), update=round(loading-updating,3),
                                             load=round(scanning-loading,3))
                     report["state"] = "finished"
@@ -1044,8 +1128,9 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
         report.update(state="failed", message=str(exc))
     finally:
         if window_engine is not None:
-            if report["state"] == "finished" and window_engine.key is not None:
-                window_engine.deadline = time.monotonic() + window_engine.idle_seconds
+            if report["state"] == "finished" and (window_engine.key is not None or report.get("no_reload")):
+                if window_engine.endpoint is not None:
+                    window_engine.deadline = time.monotonic() + window_engine.idle_seconds
             else:
                 window_engine.close()
                 if not can_reverify:
