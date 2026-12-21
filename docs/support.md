@@ -31,7 +31,9 @@ Confirm the specific item before moving it. In Fernwatch, choose **Quarantine �
 
 Mac Scanner has optional Downloads monitoring and Daily Quick Scan under **Scanner → Automatic scans**. These direct-edition features do not require Fernwatch Pro.
 
-Fernwatch is a development build. Folder watch checks one selected folder while the app is open. To stop it, choose **Folder watch → Stop watching** or quit. Select **Restore purchases** to check Apple entitlements, or [manage subscriptions with Apple](https://apps.apple.com/account/subscriptions). Stopping monitoring or deleting an app does not cancel a subscription. [Apple handles purchase and refund requests](https://reportaproblem.apple.com/).
+Fernwatch is a development build. In **Folder watch**, choose a skills folder for **AI changes**, a folder for **New files**, or both. If a connection changes, **Show names** identifies changed entries after checking the file again. Confirm who supplied them before you enable them. Choose a smaller folder if a check is incomplete. Use Scanner to check for known malware. Close the window to keep watches running. In the menu bar, choose **Stop watching** to end both. You can also stop either watch separately in the window. Quit clears both selections.
+
+Select **Restore purchases** to check Apple entitlements, or [manage subscriptions with Apple](https://apps.apple.com/account/subscriptions). Stopping monitoring or deleting an app does not cancel a subscription. [Apple handles purchase and refund requests](https://reportaproblem.apple.com/).
 
 ## Get help
 

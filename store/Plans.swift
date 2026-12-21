@@ -15,7 +15,10 @@ final class Plans: ObservableObject {
     private var listener: Task<Void,Never>?
     private var revision = 0
 
-    init() {
+    // Start only after the main view exists. A headless Xcode test host must
+    // not contact StoreKit before SKTestSession has set its local storefront.
+    func start() {
+        guard listener == nil else { return }
         listener = Task { [weak self] in
             for await status in Transaction.updates {
                 guard let self = self else { break }
@@ -84,7 +87,7 @@ final class Plans: ObservableObject {
         }
         await refresh()
         await transaction.finish()
-        message = active ? "Folder monitoring is available. Choose a folder to start." : "No active plan was found."
+        message = active ? "Choose an AI folder or a download folder to start monitoring." : "No active plan was found."
     }
 
     func buy(_ product: Product) async {

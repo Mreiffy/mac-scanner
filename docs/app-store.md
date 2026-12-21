@@ -10,17 +10,23 @@ Fernwatch is the working name for the sandboxed edition. It has a separate bundl
 | --- | --- | --- |
 | Local file and folder checks | User selects locations in the macOS picker | Quick, full, home and selected scans |
 | Malware signatures | FreshClam checks daily, main and bytecode before each scan | Same three checks |
-| AI skills | Select an unpacked skill folder. Bundled rules check Markdown through 2 MiB. | Local permission and instruction checks, plus preflight for public Markdown, repositories and ZIPs |
+| AI skills | Select unpacked Markdown, MDC or supported JSON settings up to 2 MiB per file. | Local permission and instruction checks, plus preflight for public Markdown, repositories and ZIPs |
 | Link and extension checks | Offline format and permission review | Same |
 | Remediation | Confirm quarantine and restore in the original folder | Quarantine, restore, Trash and confirmed deletion |
 | Reports | Last 30 in memory until quit | Local history on disk |
-| Monitoring | Optional Pro subscription for one selected folder while open | Optional Downloads events, AI and startup checks while open and scheduled Quick Scan |
+| Monitoring | Optional Pro monitoring of an AI folder and a new files folder | Optional Downloads, AI and startup checks, Open at login and scheduled Quick Scan |
 | Maintenance and software management | Excluded | Mac care, cleanup, uninstallation and updates |
 | App updates | Mac App Store for distribution | Direct release checks |
 
-Manual checks and recovery remain available without a subscription. All detections and Markdown warnings in a report are available in groups of 25. The list of skipped items includes up to 50 examples. Folder watch requires an explicit folder selection, including after relaunch. It responds to directory events, requires two stable observations at least 1.5 seconds apart and reconciles every 20 seconds. It skips common partial download names, links, directories, cloud placeholders and hidden files. Activity while the app is closed is outside its coverage. A file can open before it is inspected. Do not market the app as real-time prevention, a phishing blocker or a guarantee against compromise.
+Manual checks and recovery remain available without a subscription. Results show all detections and AI warnings in groups of 25 and up to 50 examples of skipped items. Both monitoring options require a verified current plan and explicit folder selection. They continue from the menu bar after the window closes and stop when you quit, lose access or turn them off. Choose folders again after relaunch.
 
-While Folder watch is active, definition failures retry after roughly 1, 5 and 15 minutes, respecting any later FreshClam cooldown. Folder watch shows pending checks and reports files still unchecked after three retries. Stopping Folder watch or quitting clears pending checks. Select the affected files for a manual scan.
+**AI changes** checks a skills or project folder about once a minute and on wake. It reads Markdown, MDC, `mcp.json`, `.mcp.json`, `claude_desktop_config.json`, `settings.json`, `settings.local.json` and `hooks.json`. It compares file and connection fingerprints in memory. A second server with the same permission warning still counts as a change. **Show names** reads the file again to verify its contents before showing changed keys. The keys are untrusted labels. Publisher identity and effective access remain unknown. **Show in Finder** reveals the file without running it. Turn off unfamiliar connections in the original app and restart that app.
+
+Review the complete result before accepting a new comparison. An incomplete first pass only compares readable items. Previously unreadable additions are marked as first seen. Unreadable folders cannot establish that a file was removed. Coverage stops at six levels of subfolders, 3,000 directory entries, 2 MiB per file or 32 MiB total. Links, offline placeholders and separate disks are skipped. This watch uses bundled rules. Use Scanner for a ClamAV check. It does not run tools or block execution.
+
+**New files** checks the top level of a separate selected folder. It responds to directory events, requires two stable observations at least 1.5 seconds apart and reconciles every 20 seconds. Existing files need a subsequent change. It skips common partial download names, links, directories, cloud placeholders and hidden files. Either monitor can miss activity between checks or while the app is quit. A file can open before it is inspected. Do not market the app as real-time prevention, a phishing blocker or a guarantee against compromise.
+
+During new file monitoring, definition failures retry after roughly 1, 5 and 15 minutes, respecting any later FreshClam cooldown. Folder watch shows pending checks and reports files still unchecked after three retries. Stopping Folder watch or quitting clears pending checks. Select the affected files for a manual scan.
 
 ## Build and validate
 
@@ -32,7 +38,7 @@ tests/check-store-engine.sh
 tests/check-store-billing.sh
 ```
 
-The first command creates a universal test bundle in `build/Store/Build/Products/Release/Fernwatch.app` and verifies signatures and the exact sandbox entitlements. This local build is ad hoc signed. The second runs offline checks inside a separate sandbox once the package is cached. The third uses XCTest, StoreKitTest and a local test catalog. Its checkout path requires an Apple-verified Xcode test environment. No subscription is created in App Store Connect. Xcode’s Run action references the same catalog. Release bundles exclude test products, Python, the Mac care worker and login agents.
+The first command creates a universal test bundle in `build/Store/Build/Products/Release/Fernwatch.app` and verifies signatures and the exact sandbox entitlements. This local build is ad hoc signed. The second runs offline checks inside a separate sandbox once the package is cached. The third uses XCTest, StoreKitTest and a local test catalog to exercise activation, an AI change, expiration and refund. Its checkout path requires an Apple-verified Xcode test environment. No subscription is created in App Store Connect. Xcode’s Run action references the same catalog. Release bundles exclude test products, Python, the Mac care worker and login agents.
 
 Run the [live workflow](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml) for signed database checks, harmless EICAR detection and recovery in temporary locations on both Mac architectures. The Mac build workflow also tests plan eligibility, file changes, restore conflicts and checksums. The StoreKit purchase simulation runs on Apple silicon because the test framework in the hosted Xcode 16.4 image lacks an Intel slice. Verify the Intel checkout flow separately in TestFlight. These are engineering checks. Do not derive a real-world detection rate from them.
 
@@ -50,10 +56,10 @@ The shared scheme uses local examples in `store/Fernwatch.storekit`. StoreKit su
 | Product ID | Period | Example US price | Sharing |
 | --- | --- | ---: | --- |
 | io.github.mreiffy.fernwatch.pro.monthly | Month | $4.99 | Individual |
-| io.github.mreiffy.fernwatch.pro.annual | Year | $29.99 | Individual |
-| io.github.mreiffy.fernwatch.family.annual | Year | $49.99 | Family Sharing |
+| io.github.mreiffy.fernwatch.pro.annual | Year | $19 | Individual, 14-day trial in Xcode |
+| io.github.mreiffy.fernwatch.family.annual | Year | $39 | Family Sharing |
 
-The app filters incompatible periods and hides the family product unless Apple reports it as shareable. Verify Apple's implications of enabling Family Sharing before making that decision. Test purchases, decline, pending approval, refunds, upgrades, expiration, sharing, offline behavior and Restore Purchases with an App Store sandbox account and TestFlight before release. Local StoreKit simulations do not establish production billing.
+The app filters incompatible periods and hides the family product unless Apple reports it as shareable. The individual annual offer models two free weeks in the Xcode catalog. Apple determines eligibility and confirms renewal pricing at checkout. It creates no live trial. Apple controls access for eligible members of a family group. This is not a device license. Each family member grants their own folder access and has a separate local history. Review [Apple’s Family Sharing terms](https://developer.apple.com/help/app-store-connect/manage-in-app-purchases/turn-on-family-sharing-for-in-app-purchases/) before enabling it. Apple does not allow disabling Family Sharing for a product once enabled. Test purchases, decline, pending approval, refunds, upgrades, expiration, sharing, offline behavior and Restore Purchases with an App Store sandbox account and TestFlight before release. Local StoreKit simulations do not establish production billing.
 
 ## Before submitting
 
@@ -71,4 +77,4 @@ The app filters incompatible periods and hides the family product unless Apple r
 
 Choose a file or folder to check for known malware on your Mac. Fernwatch checks ClamAV definitions before scanning, flags suspicious instructions in Markdown, and shows what it couldn’t inspect. Review browser extension permissions and see where a link points without opening it. You decide whether to quarantine a detection.
 
-Optional Folder watch checks new and changed files in a folder you choose while the app is open. Scans can miss threats and do not prevent files from opening. Files stay on your Mac. Internet access is required for malware definition checks.
+Optional Folder watch checks new files and helps identify changes to AI connections and instructions in folders you choose. Checks continue in the menu bar until you quit. Scans can miss threats and do not prevent files from opening. Files stay on your Mac. Internet access is required for malware definition checks.

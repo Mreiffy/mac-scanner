@@ -2,17 +2,46 @@ import SwiftUI
 import StoreKit
 
 @main
+@MainActor
 struct Fernwatch: App {
     @NSApplicationDelegateAdaptor(Lifetime.self) var appDelegate
+    @StateObject private var model = Workspace()
+    @Environment(\.openWindow) private var openWindow
+
+    private func show(_ page: Workspace.Page) {
+        model.page = page
+        if page == .reports { model.selected = nil }
+        openWindow(id:"main")
+        NSApp.activate(ignoringOtherApps:true)
+    }
 
     var body: some Scene {
         Window("Fernwatch",id:"main") {
             #if DEBUG
-            if NSClassFromString("XCTestCase") == nil { WorkspaceView() }
+            if NSClassFromString("XCTestCase") == nil { WorkspaceView(model:model,plans:model.plans) }
             #else
-            WorkspaceView()
+            WorkspaceView(model:model,plans:model.plans)
             #endif
         }.defaultSize(width:930,height:625).windowResizability(.contentMinSize)
+        MenuBarExtra("Fernwatch", systemImage:model.needsReview ? "exclamationmark.shield" : "shield",
+                     isInserted:Binding(get:{ model.monitoring },set:{ visible in
+            // SwiftUI also writes the initial hidden state during rendering.
+            // Only a transition from an active watch can remove the icon.
+            guard !visible, model.monitoring else { return }
+            Task { @MainActor in
+                if model.monitoring { model.stopAll() }
+            }
+        })) {
+            Button("Open Fernwatch") { show(.scan) }
+            if model.aiFolder != nil {
+                Button("AI changes · " + String(model.aiComparison.changes.count)) { show(.pro) }
+            }
+            if model.folder != nil { Button("Folder watch · " + String(model.waiting) + " queued") { show(.pro) } }
+            Button("Recent scans") { show(.reports) }
+            Divider()
+            Button("Stop watching") { show(.pro); model.stopAll() }
+            Button("Quit Fernwatch and stop monitoring") { NSApp.terminate(nil) }
+        }
     }
 }
 
@@ -67,8 +96,8 @@ private struct NotePages<Content: View>: View {
 }
 
 struct WorkspaceView: View {
-    @StateObject private var model = Workspace()
-    @StateObject private var plans = Plans()
+    @ObservedObject var model: Workspace
+    @ObservedObject var plans: Plans
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var policy = false
@@ -123,14 +152,17 @@ struct WorkspaceView: View {
         } message:{ item in Text("The file may still be harmful. Restore only if you trust it. No existing file will be replaced.\n\n" + display(item.original)) }
         .alert("Action needs attention",isPresented:present($model.issue)) { Button("OK") {} }
             message:{ Text(model.issue ?? "") }
-        .onChange(of:plans.active) { _, active in if !active { model.stopWatching() } }
-        .onChange(of:scenePhase) { _, phase in if phase == .active { Task { await plans.refresh() } } }
-        .task {
-            while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(60)) } catch { return }
-                if plans.active { await plans.refresh() }
-            }
+        .alert("New or changed connections",isPresented:present($model.connectionNames),presenting:model.connectionNames) { _ in
+            Button("Done") {}
+        } message:{ names in
+            Text(verbatim:names + "\n\nNames come from settings. Publisher and actual access are unknown. Disable unfamiliar connections in your AI app and restart it.")
         }
+        .alert("Use this check for comparison?",isPresented:present($model.pendingComparison),presenting:model.pendingComparison) { date in
+            Button("Cancel",role:.cancel) {}
+            Button("Use this check") { model.acceptComparison(date) }
+        } message:{ _ in Text("Changes will be compared with this check until you stop watching or quit. Permission warnings stay visible.") }
+        .task { plans.start() }
+        .onChange(of:scenePhase) { _, phase in if phase == .active { Task { await plans.refresh() } } }
     }
 
     private func present<T>(_ value: Binding<T?>) -> Binding<Bool> {
@@ -171,7 +203,7 @@ struct WorkspaceView: View {
                         Text(page.rawValue)
                         Spacer()
                         if page == .vault && !model.held.isEmpty { Text("\(model.held.count)") }
-                        if page == .pro { Text(model.folder != nil ? "On" : "Pro").font(.caption.bold()).foregroundStyle(accent) }
+                        if page == .pro { Text(model.monitoring ? "On" : "Pro").font(.caption.bold()).foregroundStyle(accent) }
                     }.padding(10).background(.white.opacity(page == model.page ? 0.14 : 0),in:RoundedRectangle(cornerRadius:9))
                         .contentShape(Rectangle())
                 }.accessibilityAddTraits(page == model.page ? .isSelected : [])
@@ -225,8 +257,8 @@ struct WorkspaceView: View {
             }
             Text("Before you install").font(.title3.bold())
             Card {
-                Label("AI skills & Markdown",systemImage:"sparkles").font(.headline)
-                Text("Choose an unpacked skill folder to check its files. Markdown also gets a separate review for suspicious instructions.").foregroundStyle(.secondary)
+                Label("AI skills & settings",systemImage:"sparkles").font(.headline)
+                Text("Check an unpacked skill folder, Markdown instructions or MCP settings. Review commands and permissions before enabling tools.").foregroundStyle(.secondary)
                 Button("Choose skill files…") { model.choose() }
                 Divider()
                 Button("Review a link or extension…") { local() }.buttonStyle(.link)
@@ -255,21 +287,22 @@ struct WorkspaceView: View {
         Card {
             heading(r.summary)
             metrics(r)
-            if !r.daily.isEmpty { Text("ClamAV daily \(r.daily) · Markdown rules bundled with the app").foregroundStyle(.secondary) }
+            if !r.daily.isEmpty { Text("ClamAV daily \(r.daily) · AI rules bundled with the app").foregroundStyle(.secondary) }
             if r.skipped > 0 { Text("Some items could not be inspected. Review the reasons below.").foregroundStyle(.orange) }
         }
         noteList("Detections",r.findings,r.matches)
-        noteList("Instructions to review",r.warnings,r.reviews)
+        noteList("AI settings and instructions to review",r.warnings,r.reviews)
         noteList("Skipped items",r.gaps,r.skipped)
     }
 
-    @ViewBuilder private func noteList(_ title: String, _ items: [ScanNote], _ count: Int) -> some View {
+    @ViewBuilder private func noteList(_ title: String, _ items: [ScanNote], _ count: Int, reveal: Bool = false) -> some View {
         if !items.isEmpty {
             Card {
                 Text(title).font(.headline)
                 NotePages(items:items) { item in
                     Text(item.title).bold()
                     Text(display(item.url)).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
+                    if reveal { HStack { identify(item.url); revealFile(item.url) } }
                     if let stamp = item.identity {
                         if model.held.contains(where:{ $0.identity == stamp }) { Text("In quarantine") }
                         else { Button("Quarantine…") { model.pendingHold = item }.disabled(model.verifying) }
@@ -316,12 +349,114 @@ struct WorkspaceView: View {
         }
     }
 
+    @ViewBuilder private func identify(_ file: URL) -> some View {
+        if model.aiReport?.canIdentify(file,since:model.aiBaseline) == true {
+            Button("Show names…") { model.identify(file) }
+                .buttonStyle(.borderedProminent).disabled(model.checkingAI || model.identifyingAI)
+        }
+    }
+
+    private func revealFile(_ file: URL) -> some View {
+        Button("Show in Finder") {
+            // Select the entry, never launch it. A removed file can only be
+            // reviewed by returning to its containing folder.
+            let target = FileManager.default.fileExists(atPath:file.path) ? file : file.deletingLastPathComponent()
+            NSWorkspace.shared.activateFileViewerSelecting([target])
+        }.help("Select the file or its folder without opening the file")
+    }
+
+    private func quantity(_ count: Int, _ name: String) -> String {
+        String(count) + " " + name + (count == 1 ? "" : "s")
+    }
+
+    private func changes(_ review: AIReview, _ comparison: AIReview.Comparison) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            if let first = comparison.changes.first {
+                VStack(alignment:.leading,spacing:8) {
+                    Label(first.title,systemImage:"exclamationmark.circle").font(.headline).foregroundStyle(pine)
+                    Text(display(first.url)).font(.callout).textSelection(.enabled)
+                    Text("Check that you expected this change before using the tool.")
+                    HStack {
+                        identify(first.url)
+                        revealFile(first.url)
+                        if comparison.changes.count > 1 {
+                            Text(quantity(comparison.changes.count - 1,"more change") + " below").font(.callout)
+                        }
+                    }
+                }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(Color(red:1,green:0.96,blue:0.85),in:RoundedRectangle(cornerRadius:12))
+            } else if review.incomplete == 0 {
+                if review.files.isEmpty {
+                    Text("No supported files found. Choose a folder with Markdown or MCP settings.")
+                } else if let warning = comparison.warnings.first {
+                    Label("Review before using",systemImage:"exclamationmark.circle").bold()
+                    Text(warning.title)
+                    Text(display(warning.url)).font(.callout).textSelection(.enabled)
+                    revealFile(warning.url)
+                } else {
+                    Label("No changes or matching warnings",systemImage:"checkmark.circle").foregroundStyle(leaf)
+                }
+            }
+            if review.incomplete > 0 {
+                Label("Check incomplete. Only readable files can be compared. Review skipped items below.",systemImage:"exclamationmark.triangle")
+                    .foregroundStyle(Color(red:0.51,green:0.27,blue:0.04))
+            }
+            Text([quantity(review.files.count,"file"),quantity(comparison.connections,"connection"),
+                  quantity(comparison.changes.count,"change")].joined(separator:" · ")).font(.headline)
+            if let baseline = model.aiBaseline {
+                Text((baseline.incomplete == 0 ? "Compared with " : "Partial comparison from ") + baseline.time.formatted())
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if !comparison.changes.isEmpty && review.incomplete == 0 {
+                Button("Use this check for comparison…") { model.pendingComparison = review.time }.disabled(model.checkingAI || model.identifyingAI)
+            }
+        }
+    }
+
     private var monitor: some View {
         VStack(alignment:.leading,spacing:16) {
             heading("Folder watch")
+            Text(model.monitoring ? "Watching from the menu bar. Quit to stop. Choose folders again after relaunch." :
+                    "Fernwatch Pro keeps checking your folders when you close this window. Quit to stop.").foregroundStyle(.secondary)
             Card {
-                Label("Fernwatch Pro",systemImage:"folder.badge.gearshape").font(.title3.bold())
-                Text("Automatically scan new and changed files directly inside one folder while Fernwatch is open. A folder event schedules two observations, at least 1.5 seconds apart. A periodic check catches missed events.")
+                HStack {
+                    Label("AI changes",systemImage:"sparkles").font(.title3.bold())
+                    Spacer()
+                    if plans.active && model.aiFolder != nil {
+                        Button(model.checkingAI || model.identifyingAI ? "Checking…" : "Check now") { model.checkAI() }.disabled(model.checkingAI || model.identifyingAI)
+                        Button("Stop AI watch") { model.stopAI() }
+                    }
+                }
+                if plans.active, let folder = model.aiFolder {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(display(folder)).textSelection(.enabled)
+                        if let review = model.aiReport {
+                            Text("Checked " + review.time.formatted() + " · Every minute").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let review = model.aiReport { changes(review,model.aiComparison) }
+                } else {
+                    Text("Watch a skills or project folder for new connections, permission changes and edited instructions. Checks run locally every minute, including subfolders.")
+                    if plans.active {
+                        Button("Choose AI folder…") { model.chooseAI() }.buttonStyle(.borderedProminent)
+                    }
+                }
+                Text("Bundled rules check settings and text. No tools run or get blocked. Use Scanner for malware checks.").font(.callout).foregroundStyle(.secondary)
+                DisclosureGroup("Which files are checked?") {
+                    Text("Markdown, MDC, mcp.json, .mcp.json, Claude Desktop JSON, settings.json, settings.local.json and hooks.json. Up to six folder levels, 3,000 entries, 2 MiB per file and 32 MiB total. Links and cloud placeholders are skipped.").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if let ai = model.aiReport {
+                let comparison = model.aiComparison
+                let summarizedWarning = comparison.changes.isEmpty && ai.incomplete == 0
+                noteList("More changes",Array(comparison.changes.dropFirst()),max(0,comparison.changes.count - 1),reveal:true)
+                let warnings = summarizedWarning ? Array(comparison.warnings.dropFirst()) : comparison.warnings
+                noteList("Review before using",warnings,warnings.count,reveal:true)
+                noteList("AI items not fully checked",ai.gaps,ai.incomplete)
+            }
+            Card {
+                Label("New files",systemImage:"folder.badge.gearshape").font(.title3.bold())
+                Text("Scan new and changed files directly inside one folder. A folder event schedules two observations at least 1.5 seconds apart. A periodic check catches missed events.")
                 Text("Existing files are checked only after a change. Subfolders, hidden files and common partial downloads are skipped. Files can still open before a check finishes.").foregroundStyle(.secondary)
                 if plans.active {
                     if let folder = model.folder {
@@ -337,7 +472,11 @@ struct WorkspaceView: View {
                     } else {
                         Button("Choose folder to watch…") { model.choose(watch:true) }.buttonStyle(.borderedProminent)
                     }
-                } else {
+                }
+            }
+            Card {
+                Label("Fernwatch Pro",systemImage:"leaf").font(.title3.bold())
+                if !plans.active {
                     ForEach(plans.products, id:\.id) { product in
                         Button {
                             Task { await plans.buy(product) }
@@ -348,12 +487,20 @@ struct WorkspaceView: View {
                                 Text(product.displayPrice + (product.id.hasSuffix(".monthly") ? " / month" : " / year"))
                             }.padding(6)
                         }.buttonStyle(.borderedProminent).disabled(plans.pending)
+                        if let intro = product.subscription?.introductoryOffer,
+                           intro.paymentMode == .freeTrial, intro.periodCount == 1,
+                           (intro.period.unit == .week && intro.period.value == 2 ||
+                            intro.period.unit == .day && intro.period.value == 14) {
+                            Text("Eligible subscribers can try \(Plans.names[product.id] ?? product.displayName) for 14 days free. Apple confirms eligibility at checkout. Then \(product.displayPrice) per \(product.id.hasSuffix(".monthly") ? "month" : "year") until cancelled.")
+                                .font(.callout)
+                        }
                     }
                     if plans.products.contains(where:{ $0.id.contains(".family.") }) {
-                        Text("Family annual includes Apple Family Sharing. Each person chooses their own folder.").font(.callout)
+                        Text("Family annual includes Apple Family Sharing. Each person chooses their own folders.").font(.callout)
                     }
                     if plans.products.isEmpty && !plans.pending { Button("Reload plans") { Task { await plans.load() } } }
                 }
+                if plans.active { Text("Your plan includes AI changes and new file checks.") }
                 if plans.pending { ProgressView().controlSize(.small) }
                 if !plans.message.isEmpty { Text(plans.message) }
             }
