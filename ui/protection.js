@@ -121,6 +121,37 @@ function aiComparison(panel,value,state) {
 function changeLabel(change) {
   return change==="observed" ? "First seen" : change==="added" ? "New" : "Changed";
 }
+function aiHistory(card,value) {
+  const items=value.activity || [];
+  if (!items.length && !value.activityIssue) return;
+  const details=node("details","","ai-history"), title=node("summary","Change history on this Mac");
+  details.id="ai-history";
+  details.dataset.reference="saved-activity";
+  title.append(node("span",String(items.length),"activity-count"));
+  details.append(title);
+  if (value.activityIssue) details.append(node("p","History could not be saved or read. Current results are still available.","report-warning"));
+  details.append(node("p","Watching keeps the last 30 distinct checks. Counts compare with the reference in use at that time. No file names, connection names or settings are stored here.","meta"));
+  for (const item of items) {
+    const row=node("div","","ai-event");
+    const summary=[item.checked+" checked", item.connectionCount+(item.connectionCount===1 ? " connection" : " connections")];
+    if (item.flagged) summary.push(item.flagged+" to review");
+    if (item.limited || item.skipped) summary.push("Incomplete");
+    row.append(node("strong",stamp(item.finished)),node("span",summary.join(" · ")));
+    const status=[];
+    if (item.connectionChanges) status.push(item.connectionChanges+(item.connectionChanges===1 ? " new or changed connection" : " new or changed connections"));
+    if (item.removedConnections) status.push(item.removedConnections+(item.removedConnections===1 ? " removed or disabled connection" : " removed or disabled connections"));
+    if (item.changes) status.push(item.changes+(item.changes===1 ? " file changed or first seen" : " files changed or first seen"));
+    if (item.removed) status.push(item.removed+" removed");
+    if (item.reference) {
+      const note=status.join(" · ") || (item.skipped || item.limited ? "Partial check" : "No changes");
+      row.append(node("p",note+" since "+stamp(item.reference)+(item.partialReference ? " (partial)" : ""),"meta"));
+    }
+    row.append(node("p",["Rules v"+item.ruleVersion,permissions(item.signals)].filter(Boolean).join(" · "),"meta"));
+    details.append(row);
+  }
+  details.append(control("Clear history…",()=>send("care",{op:"clearAIHistory"}),"text-button"));
+  card.append(details);
+}
 function aiConnections(entry,row,valid) {
   explainChange(entry,row);
   if (row.removedConnections) entry.append(node("p",row.removedConnections+(row.removedConnections===1 ?
@@ -155,6 +186,7 @@ function renderReviewResult(box,op,previousCount) {
   const summary=[value.checked+" checked",value.skipped+" incomplete",stamp(value.finished)];
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
+  if (value.rulesChecked) panel.append(node("p","Rule feed last checked "+stamp(value.rulesChecked),"meta"));
   if (op==="aiAudit" && value.connectionCount!=null) aiComparison(panel,value,state);
   if (op==="startupAudit") {
     const comparison=value.reference ? "Compared with "+stamp(value.reference)+" · "+value.changes+" new or changed" +
@@ -197,6 +229,7 @@ function renderReviewResult(box,op,previousCount) {
   }
   do { append(); } while (shown<previousCount && shown<value.rows.length);
   panel.append(list,more);
+  if (op==="aiAudit") aiHistory(panel,value);
   box.append(panel);
 }
 function updateSecurity(op) {
@@ -222,11 +255,18 @@ function updateSecurity(op) {
   }
   if (!state.busy) {
     const expanded=new Set([...result.querySelectorAll("details[open]")].map(item=>item.dataset.reference));
-    const previousCount=result.querySelectorAll("details").length;
+    const previousCount=result.querySelectorAll(".risk-entry").length;
+    const openFirst=op==="aiAudit" && !!state.value?.connectionChanges &&
+        ![...result.querySelectorAll(".risk-entry")].some(item=>item.dataset.reference===state.value.rows[0]?.id);
+    const focused=document.activeElement?.closest(".risk-entry");
+    const focusIndex=focused ? [...focused.querySelectorAll("summary,button")].indexOf(document.activeElement) : -1;
     result.replaceChildren();
     renderReviewResult(result,op,previousCount);
     for (const entry of result.querySelectorAll("details")) {
-      if (expanded.has(entry.dataset.reference)) entry.open=true;
+      if (expanded.has(entry.dataset.reference) || (openFirst && entry===result.querySelector(".risk-entry"))) entry.open=true;
+      if (focusIndex>=0 && result.contains(entry) && focused.dataset.reference===entry.dataset.reference) {
+        entry.querySelectorAll("summary,button")[focusIndex]?.focus({preventScroll:true});
+      }
     }
   }
 }
@@ -258,6 +298,11 @@ function protectionPanel(box, ops, title, description, monitoring) {
 }
 function receiveSecurity(event) {
   const state=securityChecks[event.op];
+  if (event.historyCleared && state.value) {
+    state.value.activity=[];
+    state.value.activityIssue=false;
+    el("announce").textContent="AI change history cleared.";
+  }
   if (event.event==="careProtection") state.enabled=event.enabled;
   else {
     state.busy=event.event==="careProgress";

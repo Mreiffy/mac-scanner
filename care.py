@@ -781,11 +781,15 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         from system_review import review_startup
         progress("Reading startup items and browser permissions…")
         return review_startup(state, HOME, save_token=req.get("baseline"))
+    if op == "clearAIHistory":
+        from ai_activity import clear
+        clear(state)
+        return {"done":True}
     if op in ("aiAudit", "aiSelection"):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")
         return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None,
-                         session=req.get("session"), save_token=req.get("baseline"))
+                         session=req.get("session"), save_token=req.get("baseline"), watching=req.get("watching") is True)
     if op in ("aiName", "aiQuarantine"):
         from ai_changes import verified_target
         path = Path(req["path"])
@@ -910,7 +914,7 @@ def operation_locks(req, state, progress=lambda message: None):
                 progress("Waiting for the operation using the same resource…")
                 fcntl.flock(lock, mode)
 
-        if op == "aiAudit":
+        if op in ("aiAudit", "clearAIHistory"):
             acquire("ai-reference", fcntl.LOCK_EX)
         if op == "startupAudit":
             acquire("startup-reference", fcntl.LOCK_EX)

@@ -382,7 +382,7 @@ const checkReasons = {
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
     "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
-    "Recheck installed tools each minute, even with this window closed. Quit to stop. Selected folders are checked once.");
+    "Check installed tools each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
   box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
   const form = node("form","","review-card skill-form");
   const url = document.createElement("input");
