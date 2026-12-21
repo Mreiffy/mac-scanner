@@ -74,9 +74,9 @@ final class AppUpdates: NSObject {
         settings.removeObject(forKey:"pendingInstallFrom")
         DispatchQueue.global(qos:.utility).async {
             let team = UpdateRelease.canReplace(Bundle.main.bundleURL) ? (try? UpdateRelease.publisher(notarized:true)) : nil
-            DispatchQueue.main.async { [weak self] in
-                self?.eligibleTeam = team
-                self?.publish()
+            DispatchQueue.main.async {
+                self.eligibleTeam = team
+                self.publish()
             }
         }
         checkIfDue()
@@ -189,6 +189,11 @@ final class AppUpdates: NSObject {
         guard manual, let window = window, window.isVisible, window.attachedSheet == nil else { return }
         alert.beginSheetModal(for:window) { choice in
             if choice == .alertSecondButtonReturn { accept?() }
+            else if self.offer != nil {
+                // A manual dismissal also defers this offer on quit.
+                self.offer = nil
+                self.publish()
+            }
         }
     }
 
@@ -214,6 +219,8 @@ final class AppUpdates: NSObject {
         }
         do {
             try process.run()
+            // A cancelled manual verification must not relaunch on quit.
+            if !afterQuit { offer = nil }
             installer = process
             item.title = "Verifying Mac Scanner \(release.version)…"
             if !afterQuit { publish() }
