@@ -89,7 +89,7 @@ function monitorButton(op) {
   return button;
 }
 const permissionLabels = {
-  "reported-package":"Reported package", "reported-artifact":"Reported file",
+  "reported-package":"Reported package", "reported-package-name":"Reported package name", "reported-artifact":"Reported file",
   "mcp-remote":"Remote access", "mcp-command":"Local command", "mcp-wide-files":"Broad file access",
   "mcp-credentials":"Credential settings", "mcp-insecure":"Unencrypted connection",
   "automatic-hooks":"Automatic actions", "agent-approval":"Fewer approvals", "broad-agent-permissions":"Broad tool access"

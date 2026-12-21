@@ -2,9 +2,9 @@
 
 This is a candidate for owner review. The direct Mac app and the sandboxed Fernwatch development build have different capabilities. Neither has independent antivirus certification.
 
-[Owner review #13](https://github.com/Mreiffy/mac-scanner/pull/13) · [Before and after](review-20/) · [Mac build and native tests](https://github.com/Mreiffy/mac-scanner/actions/runs/50921554994) · [Standalone and sandboxed live checks](https://github.com/Mreiffy/mac-scanner/actions/runs/50921574537)
+[Owner review #13](https://github.com/Mreiffy/mac-scanner/pull/13) · [Before and after](review-20/) · [Mac build and native tests](https://github.com/Mreiffy/mac-scanner/actions/runs/50924861919) · [Standalone and sandboxed live checks](https://github.com/Mreiffy/mac-scanner/actions/runs/50924861122)
 
-The linked jobs target [05ff1f1](https://github.com/Mreiffy/mac-scanner/commit/05ff1f1486288f825caeedd77e413f7d16d262b1). See #13 for the final integration commit and checks. Production approval and merging remain with the owner. The local installer uses an ad hoc signature. No billing, notarized release or production deployment is enabled by these tests.
+The linked jobs target [3e1c024](https://github.com/Mreiffy/mac-scanner/commit/3e1c024e994c7d72e933cf1c408126b1656af459). See #13 for the final integration commit and checks. Production approval and merging remain with the owner. The local installer uses an ad hoc signature. No billing, notarized release or production deployment is enabled by these tests.
 
 ## Evidence a reviewer can reproduce
 
@@ -27,6 +27,7 @@ Use disposable macOS accounts for live trials. No customer files or active malwa
 | --- | --- |
 | [Background updates #23](https://github.com/Mreiffy/mac-scanner/issues/23) | Backdate only the receipts in a disposable test home. Verify a fresh comparison, no duplicate downloads on a second poll, recovery from an outage and no new scan history. Check a forced refresh during a scan. |
 | [AI reports #24](https://github.com/Mreiffy/mac-scanner/issues/24) | Verify the publisher signature, reject a modified copy and refuse rollback. An expired feed can add warnings offline but cannot authorize keeping a skill. Check a new match in an unchanged file, redacted history and package member warnings. |
+| [Package references #28](https://github.com/Mreiffy/mac-scanner/issues/28) | Compare a literal version, a name-only report and a similarly named control using inert text. Verify distinct reason codes, scoped names, structured dependencies and unversioned launcher arguments. Confirm a name-only match stops retention and that offline history omits package names. |
 | [Checked downloads #25](https://github.com/Mreiffy/mac-scanner/issues/25) | Check that the file is absent from Downloads before approval. Verify exact saved bytes, owner-only permissions and the macOS quarantine mark. Decline, cancel, expire, corrupt and duplicate a download. No refused item may replace an existing file. |
 | [App updates #26](https://github.com/Mreiffy/mac-scanner/issues/26) | Exercise release absence, a rate limit and failure recovery. Reject local builds in both installer modes. Test the closed-app swap separately with disposable copies, a busy scanner, an app that reopened and verification failure after replacement. |
 | [Staging review #27](https://github.com/Mreiffy/mac-scanner/issues/27) | Compare the content and controls against build 19. Check both architectures, the exact staging head, update consent, narrow windows, reduced motion and a clean in-place handoff. |
@@ -43,6 +44,12 @@ Use disposable macOS accounts for live trials. No customer files or active malwa
 | Startup comparison | Mutation before confirmation rejects the save. Permission warnings remain visible after saving. No raw arguments or paths appear in the saved comparison. |
 | [Speed #18](https://github.com/Mreiffy/mac-scanner/issues/18) | Measure all 520 clean inputs per warm trial. Use the 4,096-file test to time whole checks after releasing the engine. Reinspect a changed data fork and a changed resource fork. Require zero skips. |
 | [Local installation and updates #20](https://github.com/Mreiffy/mac-scanner/issues/20) | Reject a damaged, downgraded or changed staged app, including changes during an active scan. Recheck the Desktop alias and app identity after a local handoff. Automatic installation requires Developer ID and notarization. Test that path separately before distribution. |
+
+### Signed report checks
+
+The build 20 check of [threat.cafe](https://threat.cafe/developers/) snapshot 107 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) used inert text and configuration examples. After native signature verification the scanner recognized 376 npm and 52 PyPI version pins, 53 npm name-only reports and four GitHub repository references. All 53 bare names in ordinary prose avoided the package warning. No reported package was fetched or run.
+
+In an isolated profile, add a valid signed snapshot between two reviews of the same test document. The first review without reports must show incomplete report coverage. The second review must identify a newly reported reference, even without a file change. An identical third review should add no duplicate event. Check that the activity record excludes the name. These counts describe one snapshot and will change as the feed updates.
 
 ### Earlier whole Quick scan measurements
 

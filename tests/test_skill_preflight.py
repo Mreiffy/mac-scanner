@@ -185,6 +185,14 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(sp.integration_status("claude"), "unavailable")
             with self.assertRaises(ValueError): sp.install_integration("claude")
 
+    def test_unversioned_package_report_requires_review_before_keeping(self):
+        self.intel.packages.add(("npm", "@example/check", "*"))
+        review = self.check(b"Check @example/check@2.0", keep=True)
+        self.assertEqual(review["verdict"], "review_required")
+        self.assertEqual(review["reasons"], ["reported-package-name"])
+        self.assertNotIn("retained_path", review)
+        self.assertNotIn("@example", json.dumps(review))
+
     def test_missing_verified_intelligence_never_authorizes_retention(self):
         self.refresh.return_value = None
         value = self.check(b"Ordinary notes",keep=True)

@@ -36,7 +36,7 @@ class SignedReports(unittest.TestCase):
         self.addCleanup(mock.stop)
         self.serve()
 
-    def serve(self, version=107, age=60, lifetime=3*86400, label=b"Test file", **overrides):
+    def serve(self, version=107, age=60, lifetime=3*86400, label=b"Test file", wildcard=False, **overrides):
         def stamp(value):
             return ai.stamp(value).replace("+00:00", "Z")
         details = dict(verdict="known_bad", artifact_sha256=hashlib.sha256(label).hexdigest())
@@ -44,6 +44,8 @@ class SignedReports(unittest.TestCase):
             return dict(package=dict(ecosystem=kind, name=name), versions=["1.2.3"])
         affected = [package("npm","@testing/notes"), package("pypi","example-journal"),
                     package("gh","example/fixture")]
+        if wildcard:
+            affected += [dict(package("npm", name), versions=["*"]) for name in ("@testing/notes", "example-tool")]
         records = [dict(database_specific=details, affected=affected),
                    dict(database_specific=dict(verdict="vulnerable"), affected=[package("npm","other")])]
         feed = dict(feed_version="3.1.0", version=version, generated_at=stamp(self.now-age),
@@ -128,12 +130,16 @@ class SignedReports(unittest.TestCase):
     def test_literal_matches_only_and_no_raw_values_in_results(self):
         intel = self.load()
         for text in ["npx @testing/notes@1.2.3","example_journal==1.2.3",
+                     "Review @testing/notes@1.2.3.", "Review **@testing/notes@1.2.3**.",
+                     "Review *example-journal==1.2.3*.", "See example_journal==1.2.3.",
                      "EXAMPLE.Journal==1.2.3", '{"dependencies":{"@testing/notes":"1.2.3"}}',
                      r'{"mcpServers":{"test":{"command":"demo","args":["@testing/notes\u00401.2.3"]}}}']:
             result = set()
             sp.check_text(text.encode(),sp.bundled_minimum(),result,"settings.json" if text.startswith("{") else "doc.md",intel=intel)
             self.assertIn("reported-package",result)
         for text in ["@testing/notes@1.2.33","foo-example-journal==1.2.3","example-journal",
+                     "@testing/notes@1.2.3.4", "example-journal==1.2.3.*", "example-journal==1.2.3*",
+                     "**example-journal==1.2.3.**", "npx @testing/notes@^1.2.3",
                      "example.journal==1.2.3-rc1","other@1.2.3", "notes@1.2.3"]:
             result = set()
             intel.check_text(text,result)
@@ -152,6 +158,49 @@ class SignedReports(unittest.TestCase):
         self.assertEqual(hits,{"reported-artifact","reported-package"})
         self.assertNotIn("@testing",json.dumps(members))
         self.assertEqual(members[0]["reasons"],["reported-artifact"])
+
+    def test_package_names_are_distinct_from_version_pins(self):
+        self.serve(wildcard=True)
+        intel = self.load()
+        def review(text):
+            reasons = set()
+            file = "settings.json" if text.startswith("{") else "guide.md"
+            sp.check_text(text.encode(), sp.bundled_minimum(), reasons, file, intel=intel)
+            return {r for r in reasons if r.startswith("reported-")}
+        name = {"reported-package-name"}
+        for sample in ("@testing/notes@2.3.0", "example-tool@*", "example-tool@latest",
+                       "See example-tool@latest.", "Run npx @testing/notes.",
+                       "npm install example-tool", "npx --yes @testing/notes", "example-tool@^4.0",
+                       '{"optionalDependencies":{"example-tool":"*"}}',
+                       '{"devDependencies":{"example-tool":"~4.2"}}',
+                       '{"servers":{"A":{"command":"/usr/bin/npx","args":["-y","example-tool"]}}}',
+                       '{"mcpServers":{"A":{"command":"npm","args":["exec","--","@testing/notes"]}}}'):
+            self.assertEqual(review(sample), name, sample)
+        for sample in ("npx @testing/notes@1.2.3", '{"dependencies":{"@testing/notes":"1.2.3"}}'):
+            self.assertEqual(review(sample), {"reported-package"}, sample)
+        for sample in ("The example-tool guide", "npx @testing/notes-extra", "npx ./example-tool",
+                       "npm i not-example-tool", "example-tool==1.0", "example-tool@example.com",
+                       "example-toolkit@latest", "npm exec -- @other/example-tool",
+                       '{"servers":{"A":{"command":"other","args":["example-tool"]}}}',
+                       '{"servers":{"A":{"command":"npx","args":["safe-tool","example-tool"]}}}'):
+            self.assertFalse(review(sample), sample)
+
+    def test_new_package_name_warning_survives_offline_without_saving_the_name(self):
+        path = self.home/".codex/AGENTS.md"
+        path.parent.mkdir()
+        path.write_text("npx -y example-tool")
+        review = lambda: security_review.review_ai(self.state, self.home, watching=True)
+        self.load()
+        self.assertFalse(review()["flagged"])
+        self.serve(version=108, wildcard=True)
+        self.load(True)
+        self.assertEqual(review()["activity"][0]["signals"], ["reported-package-name"])
+        with patch.object(ai.time, "time", return_value=self.now+4*86400):
+            offline = review()
+            self.assertTrue(offline["indicators"]["expired"])
+            self.assertEqual(offline["flagged"], 1)
+            self.assertEqual(len(offline["activity"]), 2)
+        self.assertNotIn("example-tool", (self.state/"ai-activity.json").read_text())
 
     def test_new_matches_on_unchanged_files_and_warning_retention(self):
         path = self.home/".codex/AGENTS.md"
