@@ -1,6 +1,10 @@
-# Mac Scanner 1.11.0 · build 18
+# Mac Scanner 1.12.0 · build 19
 
 This is a candidate for owner review. The direct Mac app and the sandboxed Fernwatch development build have different capabilities. Neither has independent antivirus certification.
+
+[Owner review #13](https://github.com/Mreiffy/mac-scanner/pull/13) · [Before and after](review-19/) · [Mac build and native tests](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327013) · [Standalone and sandboxed live checks](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327128)
+
+The linked test runs cover [186b26f](https://github.com/Mreiffy/mac-scanner/commit/186b26f), including the larger workload. Verify the exact head of `develop` again for the release decision. The local installer uses an ad hoc signature. The StoreKit catalog is local to Xcode. No billing or public release is enabled by these tests.
 
 ## Evidence a reviewer can reproduce
 
@@ -23,15 +27,32 @@ Use disposable macOS accounts for live trials. No customer files or active malwa
 | --- | --- |
 | [Scan activity](https://github.com/Mreiffy/mac-scanner/issues/14) | The file sweep appears during inspection, stops on pause or cancellation and stays still with Reduce Motion. Verify live counts, queue controls, concurrent actions and the latest path at normal and minimum window sizes. |
 | [Results](https://github.com/Mreiffy/mac-scanner/issues/15) | Only completed scans with checked files and no matches or skips show a clear result. Confirm the original file index after jumping to an unresolved match on a later page. Check rescan, quarantine, restore, skipped folders and update errors. |
-| Local AI policy 2 and bundled rules 1 | Each of 16 synthetic cases triggers its expected reason. Twelve controls produce no warnings. The ZIP guide triggers review. Duplicate JSON keys cause incomplete coverage. |
-| Remote preflight | A quoted instruction in a helper file stops installation. Failed refreshes, missing members and unsupported archives cannot return a clean verdict. |
+| Local AI policy 3 and bundled rules 1 | Each of 16 synthetic cases triggers its expected reason. Twelve controls produce no warnings. The ZIP guide triggers review. Duplicate JSON keys cause incomplete coverage. |
+| [AI changes #16](https://github.com/Mreiffy/mac-scanner/issues/16) | Add Calendar, then Notes in the same settings file. Detect the second connection and a later permission change in all three test locations. Require a fresh read before showing a name, saving a comparison or moving an eligible file to Quarantine. Preserve warnings. Shared settings require manual review. |
+| [History #21](https://github.com/Mreiffy/mac-scanner/issues/21) | With monitoring enabled, keep up to 30 distinct check summaries. Verify that repeats do not add entries and that settings, file paths and connection names stay out of history. Clearing history leaves the comparison and warnings intact. Show the date of the last successful rule check for the loaded rules. |
+| [Preflight #22](https://github.com/Mreiffy/mac-scanner/issues/22) | A quoted instruction in a helper file stops installation. Show the affected member and source in the direct app. Keep untrusted file labels as plain text and out of the default assistant report. Failed refreshes, missing members and unsupported archives cannot return a clean verdict. |
+| [Monitoring #17](https://github.com/Mreiffy/mac-scanner/issues/17) | Close the window during a watch, add a test download, confirm inspection and reopen from the menu bar. Check pending login approval, wake, disabled monitoring and intentional quit. A closed window can keep the app running. Quitting stops the watches. |
+| [Store development edition #19](https://github.com/Mreiffy/mac-scanner/issues/19) | In selected folders, verify new files, changed AI connections and incomplete coverage. End both watches when entitlement expires. Keep manual checks and recovery free. Exercise the local subscription catalog on Apple silicon. Both architectures run the entitlement and recovery checks. |
 | Downloads | A newly written local file triggers a check before periodic reconciliation. A failed update is retried. Disabling monitoring stops new checks. |
 | Malware handling | Harmless EICAR test files trigger findings. Changing a previously clean file triggers reinspection. Quarantine, restore and recovery preserve file identity and contents. |
 | Startup comparison | Mutation before confirmation rejects the save. Permission warnings remain visible after saving. No raw arguments or paths appear in the saved comparison. |
-| Speed | Measure all 520 files in each trial without skips or detections. Split setup from inspection and confirm repeat scanning still catches a changed test file. |
-| Updates | Invalid metadata, wrong architecture, checksum mismatch and ad hoc installer must fail. Exercise replacement and handoff on a disposable local copy. A real notarized upgrade is a separate release gate. |
+| [Speed #18](https://github.com/Mreiffy/mac-scanner/issues/18) | Measure all 520 clean inputs per warm trial. Use the 4,096-file test to time whole checks after releasing the engine. Reinspect a changed data fork and a changed resource fork. Require zero skips. |
+| [Local installation and updates #20](https://github.com/Mreiffy/mac-scanner/issues/20) | Reject a damaged, downgraded or changed staged app, including changes during an active scan. Recheck the Desktop alias and app identity after a local handoff. Automatic installation requires Developer ID and notarization. Test that path separately before distribution. |
 
-### How to read the measurements
+### Whole Quick scan measurements
+
+[Build 19 on macOS 15.8.3](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327128) used ClamAV 1.5.5, daily database 28218, and a private tree of 4,096 small text files in 64 directories (15,646,720 bytes). The test calls the Quick scan worker with the fixture as its root, with definitions already on disk. Timings include an update check, engine loading if needed, inspection and reporting. Each cell is one observation. The test closes the engine before each run while keeping the app session and its clean-file index.
+
+| Runner | First check | Engine load within first check | Unchanged repeat | Repeat after two changes |
+| --- | ---: | ---: | ---: | ---: |
+| [Apple silicon](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327128/job/157142795082) | 47.508 s | 14.455 s | 0.358 s | 14.577 s |
+| [Intel](https://github.com/Mreiffy/mac-scanner/actions/runs/50907327128/job/157142794577) | 40.055 s | 14.766 s | 0.606 s | 14.098 s |
+
+The unchanged repeat re-read and hashed all 4,096 data forks. The last run reverified 4,094 and reloaded ClamAV for the remaining files. Both runners detected both harmless EICAR fixtures, including one written only to the resource fork. All six checks inspected 4,096 files with zero skips. The separate 67-file check sampled peak worker and engine memory of 1,662 MiB on Apple silicon and 1,564 MiB on Intel.
+
+Cold checks still pay for loading the engine. The repeat benefit requires unchanged content and definitions and a retained in-memory index. Full scans and custom selections always use the engine. The table compares different states of the same build. It cannot measure an improvement over build 18 or predict the duration of a full scan on a customer's Mac.
+
+### Warm connection measurements
 
 The [initial comparison](https://github.com/Mreiffy/mac-scanner/actions/runs/50513033850) alternated two connection methods on the same loaded ClamAV instance. Each trial scanned 512 small text files and eight small ZIPs. These are medians after a warmup with five trials per method. Both use the new dispatcher. The comparison isolates connection reuse. It cannot predict a full-disk scan or establish performance relative to another product.
 
@@ -40,7 +61,7 @@ The [initial comparison](https://github.com/Mreiffy/mac-scanner/actions/runs/505
 | Apple silicon, one worker | 333.55 ms | 287.91 ms | 12.17 s | 1,641 MiB |
 | Intel, two workers | 475.43 ms | 332.90 ms | 14.02 s | 1,524 MiB |
 
-The separate 67-file check saw no flags on clean fixtures and detected the replacement EICAR file. Repeat inspection reverified all 67. The results are internal checks on small controlled inputs. Report variation and any regressions on later commits. Retest on physical Macs with large mixed folders, archives, battery use, limited memory and simultaneous scans. Include cold start, time to first result, wall time, memory, skips and UI latency.
+In the linked build 19 run, the same warm comparison measured 497.76 ms per-file versus 430.22 ms with reuse on Apple silicon and 469.44 ms versus 384.81 ms on Intel. The separate 67-file check saw no flags on clean fixtures and detected a replacement EICAR file. The results are internal checks on small controlled inputs. Report variation and any regressions on later commits. Retest on physical Macs with large mixed folders, archives, battery use, limited memory and simultaneous scans. Include cold start, time to first result, wall time, memory, skips and UI latency.
 
 ## Limits and remaining gates
 
@@ -49,6 +70,10 @@ The separate 67-file check saw no flags on clean fixtures and detected the repla
 3. **Independent assessment.** Give an independent Mac security lab the exact signed artifacts, hashes, engine configuration, definition timestamps, Mac versions, permissions and test protocol. Request detection, false-positive, response, resource-use and recovery results on representative current threats and benign software. Keep lab samples isolated from this repository. Require a reproducible report tied to the tested build and permission to cite it. EICAR and synthetic cases alone cannot establish effectiveness against current attacks.
 4. **Commercial readiness.** The direct app remains usable locally without a paywall. In the [Store development edition](app-store.md), manual checks and recovery stay available. An optional plan unlocks AI change and new file monitoring for selected folders. Xcode models $4.99 monthly, $19 individually per year with a 14-day trial and $39 per year with Family Sharing. These are pricing experiments. Check willingness to pay, support cost, rights to redistribute ClamAV components, privacy declarations, signed sandbox transactions and App Review before selling. A business price of $4.99 per device per month is a hypothesis only. There is no enterprise service, device management or customer data collection.
 
-## Tracking
+## Proposed paid pilot
+
+After the distribution and safety gates pass, invite 20 consenting people who frequently install third-party skills. Offer the individual 14-day trial with the renewal price visible before signup. Ask which change they investigated, what was missed and whether an alert was confusing. Keep participation voluntary. Do not request configuration files, connection names or file contents. A possible next step is a larger trial if five choose to pay and four are still using monitoring after 30 days. Those are proposed decision thresholds. No customer trial has run and this sample could not establish market demand.
+
+## Earlier work
 
 [AI protection #6](https://github.com/Mreiffy/mac-scanner/issues/6) · [Downloads #7](https://github.com/Mreiffy/mac-scanner/issues/7) · [Performance #8](https://github.com/Mreiffy/mac-scanner/issues/8) · [Startup review #9](https://github.com/Mreiffy/mac-scanner/issues/9) · [App updates #10](https://github.com/Mreiffy/mac-scanner/issues/10) · [Release evidence #11](https://github.com/Mreiffy/mac-scanner/issues/11)
