@@ -114,6 +114,27 @@ class AIChanges(unittest.TestCase):
         self.assertNotIn("removed",result)
         self.assertIsNone(result["removedConnections"])
 
+    def test_incomplete_first_pass_does_not_acknowledge_later_changes(self):
+        path = self.config({"First":{"command":"one"}})
+        missing = self.config({}, ".cursor/mcp.json")
+        missing.write_text("invalid")
+        session = self.scan()["sessionReference"]
+        self.assertTrue(session["partial"])
+        self.config({"First":{"command":"one"}, "Other":{"command":"example"}})
+        self.config({"Recovered":{"url":"https://example.invalid"}}, ".cursor/mcp.json")
+        for _ in range(2):
+            result = self.scan(session=session)
+            self.assertTrue(result["partialReference"])
+            self.assertEqual(result["changes"], 2)
+            self.assertNotIn("sessionReference",result)
+            records = {row["group"]:row for row in result["rows"]}
+            self.assertEqual(records["MCP"]["connections"][0]["change"], "added")
+            self.assertEqual(records["Cursor"]["connections"][0]["change"], "observed")
+        path.unlink()
+        result = self.scan(session=session)
+        self.assertEqual((result["removed"],result["removedConnections"]), (1,1))
+        self.assertNotIn("sessionReference",result)
+
     def test_connection_limit_and_untrusted_settings(self):
         self.config({"First":{"command":"example"},"Second":{"command":"other"}})
         with patch.object(ai_changes,"MAX_CONNECTIONS",1):

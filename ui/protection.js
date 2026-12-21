@@ -8,6 +8,7 @@ const securityChecks = {
 el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
 el("startupAudit-card").querySelector("button").onclick=()=>goCare("startup");
 const localReasons = {
+  "ai-observed":"This file is visible for the first time. The earlier check could not cover all files.",
   "ai-added":"This file appeared after the last comparison. Check that you installed it.",
   "ai-changed":"The file contents or access mode changed. Verify the update before using this tool.",
   "startup-new":"Added since your saved comparison. Check when you installed the related app.",
@@ -39,6 +40,7 @@ const localReasons = {
 };
 function reviewHeadline(value) {
   if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
+  if (value.changes && value.partialReference) return "New observations to review";
   if (value.changes && value.connectionCount!=null) return value.changes+(value.changes===1 ? " AI file changed" : " AI files changed");
   if (value.referenceInvalid) return "Comparison unavailable";
   if (value.removed && !value.flagged) return value.removed+" removed since comparison";
@@ -98,12 +100,14 @@ function aiComparison(panel,value,state) {
   const amount=value.connectionCount;
   text.append(node("strong",amount+(amount===1?" connection":" connections")+" in settings"));
   const label=value.referenceInvalid ? "Your saved comparison couldn’t be read. Review these results before replacing it." :
+    value.partialReference ? "First check had gaps · "+stamp(value.reference) :
     value.reference ? (value.savedReference ? "Saved comparison" : "First check this session")+" · "+stamp(value.reference) :
     value.canSave ? "Later checks will compare with this one until you quit." : "Finish the check to compare all files.";
   text.append(node("p",label,"meta"));
   const changes=[];
   if (value.reference) {
-    if (value.changes) changes.push(value.changes+(value.changes===1?" file added or changed":" files added or changed"));
+    if (value.changes && value.partialReference) changes.push(value.changes+" changed or first seen");
+    else if (value.changes) changes.push(value.changes+(value.changes===1?" file added or changed":" files added or changed"));
     if (value.removed) changes.push(value.removed+(value.removed===1?" file removed":" files removed"));
     if (value.removedConnections) changes.push(value.removedConnections+(value.removedConnections===1?" connection removed or disabled":" connections removed or disabled"));
     if (value.removed==null) changes.push("Removal check incomplete");
@@ -113,6 +117,9 @@ function aiComparison(panel,value,state) {
   if (value.canSave && !state.issue) box.append(control(value.savedReference || value.referenceInvalid ? "Replace comparison…" : "Save comparison…",
       ()=>send("care",{op:"aiAudit",saveReference:true}),"text-button"));
   panel.append(box);
+}
+function changeLabel(change) {
+  return change==="observed" ? "First seen" : change==="added" ? "New" : "Changed";
 }
 function aiConnections(entry,row,valid) {
   explainChange(entry,row);
@@ -125,7 +132,7 @@ function aiConnections(entry,row,valid) {
   function append() {
     for (const link of row.connections.slice(shown,shown+8)) {
       const item=node("div","","connection"), top=node("div","","connection-title");
-      if (link.change) top.append(node("span",link.change==="added" ? "New" : "Changed","review-badge"));
+      if (link.change) top.append(node("span",changeLabel(link.change),"review-badge"));
       top.append(node("strong","Connection "+link.number));
       if (valid) top.append(control("Show name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"text-button"));
       item.append(top, node("p",permissions(link.reasons) || "No specific access signals.","meta"));
@@ -167,7 +174,7 @@ function renderReviewResult(box,op,previousCount) {
       const entry=node("details","","risk-entry");
       entry.dataset.reference=row.id || "";
       const heading=node("summary","");
-      if (row.change) heading.append(node("span",row.change==="added" ? "New" : "Changed","review-badge"));
+      if (row.change) heading.append(node("span",changeLabel(row.change),"review-badge"));
       heading.append(node("strong",row.skill ? row.name+" · "+row.skill : row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
       entry.append(heading);
       if (op==="aiAudit") aiConnections(entry,row,row.id && !state.issue);

@@ -110,8 +110,10 @@ class Comparison:
         record = descriptor(content(data, metadata), reasons)
         self.files[key] = record
         record["links"] = {}
-        comparable = self.old is not None and (previous is not None or not self.old.get("partial"))
-        details = compare(record, previous, comparable)
+        # When the initial pass had gaps, a newly readable file might have
+        # existed all along. Flag the observation without claiming an install.
+        first_seen = self.old and self.old.get("partial") and previous is None
+        details = {"change":"observed"} if first_seen else compare(record, previous, self.old is not None)
         if details:
             self.changes += 1
             reasons.add("ai-" + details["change"])
@@ -121,7 +123,7 @@ class Comparison:
             link_id = digest([key, location])
             link = descriptor(digest(spec), risks)
             record["links"][link_id] = link
-            change = compare(link, old_links.get(link_id), comparable)
+            change = {"change":"observed"} if first_seen else compare(link, old_links.get(link_id), self.old is not None)
             connections.append(dict(change, number=index, reasons=sorted(risks)))
             self.changed_links += bool(change)
         if connections:
@@ -149,7 +151,7 @@ class Comparison:
                 raise ValueError("The files changed or the check was incomplete. Check again before saving.")
             scanner.atomic(self.state/"ai-reference.json", snapshot)
             return
-        if self.old and complete and not self.old.get("partial"):
+        if self.old and complete:
             missing = self.old["files"].keys() - self.files.keys()
             self.removed_links += sum(len(self.old["files"][k]["links"]) for k in missing)
             result["removed"] = len(missing)
@@ -169,7 +171,8 @@ class Comparison:
                       referenceInvalid=self.invalid, baselineToken=fingerprint,
                       changes=self.changes, connectionCount=self.links, connectionChanges=self.changed_links,
                       removedConnections=self.removed_links if complete else None)
-        if self.old is None or (self.old.get("partial") and complete):
+        result["partialReference"] = bool(self.old and self.old.get("partial"))
+        if self.old is None or (self.old.get("partial") and complete and not self.changes and not result.get("removed")):
             result["sessionReference"] = dict(snapshot, partial=not complete)
 
 
