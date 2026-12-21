@@ -76,8 +76,8 @@ class PublicConnection(http.client.HTTPSConnection):
         raise Incomplete("connection_failed")
 
 
-def fetch(url, limit, *, feed=False, hosts=None, origin=None):
-    deadline = time.monotonic() + 45
+def fetch(url, limit, *, feed=False, hosts=None, origin=None, sink=None):
+    deadline = time.monotonic() + (180 if sink else 45)
     for _ in range(5):
         parts = endpoint(url)
         if hosts is not None and parts.hostname not in hosts:
@@ -107,15 +107,26 @@ def fetch(url, limit, *, feed=False, hosts=None, origin=None):
             if response.getheader("Content-Encoding","identity").lower() != "identity":
                 raise Incomplete("unsupported_transfer_encoding")
             declared = response.getheader("Content-Length")
-            if declared and (not declared.isdecimal() or int(declared) > limit):
+            if declared is not None and (not declared.isdecimal() or len(declared)>16 or int(declared) > limit):
                 raise Incomplete("download_limit")
+            if sink:
+                transfer = response.getheader("Transfer-Encoding","").lower()
+                if transfer not in ("", "chunked") or bool(transfer) == (declared is not None):
+                    raise Incomplete("unverified_length")
             data = bytearray()
-            while len(data) <= limit and time.monotonic() < deadline:
-                chunk = response.read1(min(65536,limit + 1 - len(data)))
+            received = 0
+            while received <= limit and time.monotonic() < deadline:
+                chunk = response.read1(min(65536,limit + 1 - received))
                 if not chunk:
-                    if declared and int(declared) != len(data): raise Incomplete("truncated_response")
-                    return bytes(data), parts.path, response.getheader("Content-Type","").split(";")[0].lower()
-                data.extend(chunk)
+                    if declared and int(declared) != received: raise Incomplete("truncated_response")
+                    return bytes(data), parts.path, response.getheader("Content-Type","").split(";")[0].strip().lower()
+                received += len(chunk)
+                if received > limit:
+                    raise Incomplete("download_limit")
+                if sink:
+                    sink(chunk)
+                else:
+                    data.extend(chunk)
             raise Incomplete("download_limit_or_timeout")
         finally:
             conn.close()

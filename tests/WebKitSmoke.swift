@@ -145,7 +145,9 @@ func verifyScannerWindow() {
                 for child in root.subviews { if let b = button(child, title:title) { return b } }
                 return nil
             }
-            if let view = sheet.contentView, let done = button(view,title:"Done") ?? button(view,title:"Save comparison") ?? button(view,title:"Clear history") {
+            if let view = sheet.contentView, let save = button(view,title:"Save to Downloads") {
+                save.performClick(nil)
+            } else if let view = sheet.contentView, let done = button(view,title:"Done") ?? button(view,title:"Save comparison") ?? button(view,title:"Clear history") {
                 done.performClick(nil)
             } else if let view = sheet.contentView,
                let confirm = button(view,title:"Quarantine file") ?? button(view,title:"Restore file") {
@@ -241,6 +243,23 @@ func verifyScannerWindow() {
             }
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
+            if (!window.triedDownload) {
+              window.triedDownload=1;
+              document.querySelector('#open-download').click();
+              document.querySelector('#download-url').value='https://example.invalid/notes.pdf';
+              document.querySelector('#download-form button').click();
+              return false;
+            }
+            const checkedFile=document.querySelector('#download-result').textContent;
+            if (window.triedDownload===1 && checkedFile.includes('No known threats matched')) {
+              if (!checkedFile.includes('notes.pdf') || document.querySelector('#start').disabled ||
+                  document.querySelector('#download-url').value) throw Error("Incorrect private download offer");
+              window.triedDownload=2;
+              document.querySelector('#download-actions button').click();
+              return false;
+            }
+            if (!checkedFile.includes('Saved to Downloads')) return false;
+            document.querySelector('#open-download').click();
             const box = document.createElement('div');
             const items = Array.from({length:1000}, (_,i) => ({
               path:'/fixture/' + i, reason:'Test', identity:['fixture'], parent:['folder']

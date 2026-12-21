@@ -20,6 +20,8 @@ While you opt into watching installed AI tools, Mac Scanner keeps the last 30 di
 
 ## Network connections
 
+**Check a download** contacts the public URL you enter and any eligible redirect destinations. Avoid sensitive URLs, credentials and signed private links. A private temporary copy stays on this Mac during inspection. No download URL or content is added to scanner history. A file is placed in Downloads only after confirmation. A separate Downloads monitor, if enabled, can subsequently scan it and create a normal local report.
+
 Direct Mac Scanner also checks for official definitions between scans while running, once you have started using them. It checks for AI instruction updates from GitHub and signed public AI reports from https://threat.cafe/ at launch and on a six-hour schedule. Requests disclose normal network information such as IP address. The app requests the shared report and signature without sending local names, addresses, file hashes, findings or contents. It stores a private signed snapshot and the time of its last successful check. Matching runs on this Mac. Filtered threat.cafe data is used under https://creativecommons.org/licenses/by/4.0/.
 
 FreshClam contacts ClamAV’s update service for official threat definitions before scanning. This can send network information, software and database versions and a client identifier to the service. File contents and findings stay local.

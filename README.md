@@ -41,6 +41,12 @@ In Finder, select files or folders and use **Services → Scan with Mac Scanner*
 
 Expand **Threat definitions** to see the versions of all three ClamAV databases and the latest AI rule check. **Check for updates** refreshes protection data without scanning personal files. The first download can exceed 100 MB. It starts with a scan or a manual check. After that Mac Scanner checks every six hours while running, including after wake when due. Connection failures schedule another attempt in 15 minutes. FreshClam cooldowns take precedence. A concurrent definition check takes priority, and the background worker tries again a minute later. A background refresh never replaces a scan's own check.
 
+### Check a download
+
+In **Scanner → Check a download**, paste a direct public HTTPS file link. The direct app checks a private copy with fresh ClamAV definitions and signed AI reports. Text and ZIP downloads also go through instruction checks. Supported documents, media and Mac installers have a 128 MiB limit. Text and ZIP files have a 4 MiB limit, with the same conservative member checks as skill reviews. Web pages, unsupported filenames and transfers without a verifiable end are rejected.
+
+If the checks finish without a match, review the final host, name and size. Select **Save to Downloads** and confirm within five minutes, or discard the copy. The app rechecks the exact bytes, marks the copy for macOS quarantine, refuses overwrites and never opens it. Positive, cancelled, expired or incomplete checks do not offer a file to keep. A clean result cannot guarantee safety. Separate browser downloads still arrive before the optional watch can check them.
+
 ### Automatic scans
 
 **Scan before opening** checks one file without opening it. This check can run during a full scan. It shares the preflight queue with AI checks, refreshes definitions and saves an actionable report. Concurrent scans can load a second engine. A later change requires a new check.

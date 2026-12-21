@@ -663,6 +663,7 @@ function displayRefreshStatus() {
 }
 el("refresh-protection").onclick=()=>send("care",{op:"refreshProtection"});
 function receiveCare(e) {
+  if (e.op==="secureDownload") { receiveDownloadCheck(e); return; }
   if (["definitionRefresh","ruleRefresh","indicatorRefresh"].includes(e.op)) {
     protectionProgress(e);
     if (e.op==="indicatorRefresh") {

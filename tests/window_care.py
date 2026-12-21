@@ -10,6 +10,7 @@ import fixture_care_core as care
 # The UI test has no network dependency. Live tests exercise both official sources.
 import skill_preflight
 import ai_indicators
+import checked_download
 import system_review
 from functools import partial
 system_review.review_startup = partial(system_review.review_startup,library=care.HOME.resolve()/"test-library")
@@ -41,6 +42,17 @@ def reports(*args, **kwargs):
 
 ai_indicators.refresh = reports
 ai_indicators.cached = reports
+def checked(url, state, home, progress):
+    assert url == "https://example.invalid/notes.pdf"
+    info = dict(verdict="ready", name="notes.pdf", source="example.invalid", size=45)
+    result = checked_download.await_decision(info)
+    if result == "save":
+        (home/"download-confirmed").touch()
+        return dict(info,verdict="saved")
+    return {"verdict":result}
+
+
+checked_download.run = checked
 real_preflight = skill_preflight.preflight
 
 
