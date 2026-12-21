@@ -805,6 +805,14 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
     if op == "definitionRefresh":
         from scanner import maintain_definitions
         return maintain_definitions(state, force=req.get("force") is True)
+    if op == "indicatorRefresh":
+        import ai_indicators
+        from skill_preflight import fetch
+        current = ai_indicators.refresh(state, fetch, force=req.get("force") is True)
+        if current:
+            return current.status()
+        previous = ai_indicators.cached(state)
+        return dict(previous.status() if previous else {}, status="retry", delay=900)
     if op == "ruleRefresh":
         from skill_preflight import current_rules
         rules = current_rules(state)

@@ -4,6 +4,7 @@ let latestUpdateIssue = "";
 const recentActions = [];
 const preflightResults = [];
 let skillURL = "", skillPackage = false, ruleStatus = "The app checks for new rules every six hours and before each URL check.";
+let indicatorStatus = "Checking signed AI package reports…";
 let integrations = {};
 let manualPackage = false;
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null;
@@ -348,6 +349,11 @@ function renderCare() {
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
+  "reported-artifact":"This file exactly matches a file reported as harmful by threat.cafe. Don’t use it.",
+  "reported-package":"This names a package version reported as harmful by threat.cafe. Check the version before using it.",
+  "reported-repository":"The requested repository has a harmful release reported by threat.cafe. Verify this specific revision before use.",
+  indicators_unavailable:"Signed AI package reports are unavailable or out of date. Retry before using this file.",
+  candidate_changed:"The file changed during the check. It wasn’t saved.",
   ...localReasons,
   archive_path_limit:"A file path is too long or deeply nested to check safely.",
   "override-instructions":"The text asks an assistant to ignore earlier instructions.",
@@ -425,7 +431,9 @@ function renderSkillChecks(box) {
   form.append(entry,pkgLabel);
   const source = node("p",ruleStatus,"meta");
   source.id = "skill-rule-status";
-  form.append(source);
+  const advisory = node("p",indicatorStatus,"meta");
+  advisory.id = "skill-indicators";
+  form.append(source,advisory);
   const results = node("div","");
   results.id = "preflight-results";
   const actions = node("div","","row-actions");
@@ -511,6 +519,7 @@ function renderPreflightResults() {
     card.append(heading);
     if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
+    if (value.indicators) card.append(node("p",advisorySummary(value.indicators),"meta"));
     if (value.source) {
       const source=value.source;
       const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
@@ -619,6 +628,19 @@ function receiveJob(e) {
   refreshControls();
 }
 const activeFeeds=new Set(),feedStatus=new Map();
+function advisorySummary(value) {
+  if (!value?.version) return "AI package reports unavailable. Local instruction checks still work.";
+  const last=value.checked ? " · Checked "+stamp(value.checked) : "";
+  const warning=value.expired ? "Expired · " : value.status!=="current" ? "Update needed · " : "";
+  return warning+"threat.cafe v"+value.version+" · "+value.count.toLocaleString()+" file signatures"+last;
+}
+function showIndicators(value) {
+  const warning=value?.status!=="current";
+  indicatorStatus=advisorySummary(value)+(warning ? " Retrying in 15 minutes." : "");
+  el("indicators-note").textContent=indicatorStatus+" · Filtered reports, CC BY 4.0";
+  el("indicators-note").dataset.warning=String(warning);
+  if (el("skill-indicators")) el("skill-indicators").textContent=indicatorStatus;
+}
 function protectionProgress(event) {
   if (event.event==="careProgress") {
     activeFeeds.add(event.op);
@@ -641,8 +663,12 @@ function displayRefreshStatus() {
 }
 el("refresh-protection").onclick=()=>send("care",{op:"refreshProtection"});
 function receiveCare(e) {
-  if (e.op==="definitionRefresh" || e.op==="ruleRefresh") {
+  if (["definitionRefresh","ruleRefresh","indicatorRefresh"].includes(e.op)) {
     protectionProgress(e);
+    if (e.op==="indicatorRefresh") {
+      if (e.event!=="careProgress") showIndicators(e.value);
+      return;
+    }
     if (e.op==="definitionRefresh") return;
   }
   if (e.op==="beforeOpening") { receiveFileCheck(e); return; }
@@ -675,6 +701,11 @@ function receiveCare(e) {
     preflight = {id:e.requestID, label:job.label, value:e.value, unread:el("care").hidden || careTab !== "skills"};
     preflightResults.unshift(preflight);
     if (preflightResults.length > 20) preflightResults.pop();
+    if (e.value.indicators?.status==="current" && !e.value.reasons?.includes("indicators_unavailable")) {
+      feedStatus.set("indicatorRefresh","current");
+      showIndicators(e.value.indicators);
+      displayRefreshStatus();
+    }
     if (e.value.rule_version) {
       feedStatus.set("ruleRefresh","current");
       displayRefreshStatus();

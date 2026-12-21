@@ -233,6 +233,7 @@ func verifyScannerWindow() {
             if (!document.querySelector('#health-detail').textContent.includes('Manual app updates'))
               throw Error("Expected local update policy");
             if (document.querySelector('#refresh-protection').disabled) return false;
+            if (!document.querySelector('#indicators-note').textContent.includes('threat.cafe v107')) return false;
             if (!window.didManualUpdate) {
               window.didManualUpdate = true;
               document.querySelector('#refresh-protection').click();

@@ -39,18 +39,20 @@ const localReasons = {
   changed:"This item changed during review. Check it again."
 };
 function reviewHeadline(value) {
+  if (value.rows?.some(row=>row.reasons.some(s=>s.startsWith("reported-")))) return "Reported threats to review";
   if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
   if (value.changes && value.partialReference) return "New observations to review";
   if (value.changes && value.connectionCount!=null) return value.changes+(value.changes===1 ? " AI file changed" : " AI files changed");
   if (value.referenceInvalid) return "Comparison unavailable";
   if (value.removed && !value.flagged) return value.removed+" removed since comparison";
   if (value.flagged) return value.flagged + (value.flagged===1 ? " file needs review" : " files need review");
-  if (value.limited || value.skipped) return "Check incomplete";
+  if (value.limited || value.skipped || (value.indicators && value.indicators.status!=="current")) return "Check incomplete";
   return value.checked ? "No risk rules matched" : "No matching files found";
 }
 function reviewWarning(state) {
   const value=state.value;
-  return Boolean(state.issue || value?.flagged || value?.skipped || value?.limited || value?.removed || value?.referenceInvalid);
+  return Boolean(state.issue || value?.flagged || value?.skipped || value?.limited || value?.removed || value?.referenceInvalid ||
+    (value?.indicators && value.indicators.status!=="current"));
 }
 function localActivity(entries) {
   const alerts=[];
@@ -84,6 +86,7 @@ function monitorButton(op) {
   return button;
 }
 const permissionLabels = {
+  "reported-package":"Reported package", "reported-artifact":"Reported file",
   "mcp-remote":"Remote access", "mcp-command":"Local command", "mcp-wide-files":"Broad file access",
   "mcp-credentials":"Credential settings", "mcp-insecure":"Unencrypted connection",
   "automatic-hooks":"Automatic actions", "agent-approval":"Fewer approvals", "broad-agent-permissions":"Broad tool access"
@@ -191,6 +194,7 @@ function renderReviewResult(box,op,previousCount) {
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
   if (value.rulesChecked) panel.append(node("p","Rule feed last checked "+stamp(value.rulesChecked),"meta"));
+  if (value.indicators) panel.append(node("p",advisorySummary(value.indicators),value.indicators.status==="current" ? "meta" : "report-warning"));
   if (op==="aiAudit" && value.connectionCount!=null) {
     aiComparison(panel,value,state);
     aiHistory(panel,value);
@@ -249,10 +253,14 @@ function reviewPriority(state) {
   box.hidden=true;
   box.replaceChildren();
   if (!value || state.issue) return;
-  const row=value.rows[0], link=row?.connections?.find(c=>c.change);
+  const reported=value.rows.find(r=>r.reasons.some(s=>s.startsWith("reported-")));
+  const row=reported || value.rows[0], link=!reported && row?.connections?.find(c=>c.change);
   const many=value.connectionChanges>1;
   let title,advice;
-  if (link) {
+  if (reported) {
+    title="Review before using";
+    advice=checkReasons[row.reasons.find(s=>s.startsWith("reported-"))];
+  } else if (link) {
     title=many ? value.connectionChanges+" connections to review" : link.change==="added" ?
       "One new connection" : link.change==="observed" ? "First look at a connection" : "Connection settings changed";
     const risks=link.gained?.length ? link.gained : link.reasons;
@@ -278,7 +286,7 @@ function reviewPriority(state) {
   const code=node("div","","ai-identity");
   const icon=document.querySelector('[data-destination="skills"] svg')?.cloneNode(true);
   if (icon) code.append(icon);
-  const label=row?.change && !many ?
+  const label=reported || (row?.change && !many) ?
     [row.group,row.skill,row.name].filter(Boolean).join("  ·  ") : "Installed AI tools";
   code.append(node("bdi",label));
   const summary=node("div","","ai-explanation");
@@ -290,7 +298,8 @@ function reviewPriority(state) {
   }
   const review=control("Review details",()=>{
     const result=el("aiAudit-result");
-    const item=row?.change ? result.querySelector(".risk-entry") : null;
+    const item=reported ? result.querySelectorAll(".risk-entry")[value.rows.indexOf(row)] :
+      row?.change ? result.querySelector(".risk-entry") : null;
     if (item) item.open=true;
     const target=item?.querySelector("summary") || result;
     target.focus({preventScroll:true});

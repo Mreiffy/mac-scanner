@@ -8,6 +8,7 @@ from ai_changes import digest, HEX, RISK_KEYS
 import scanner
 
 FILE = "ai-activity.json"
+SIGNALS = (*RISK_KEYS, "reported-package", "reported-artifact")
 LIMIT = 30
 COUNTS = ("checked", "flagged", "skipped", "changes", "removed", "connectionCount",
           "connectionChanges", "removedConnections", "ruleVersion")
@@ -60,7 +61,7 @@ def summary(event):
     clean["limited"] = event["limited"] is True
     clean["partialReference"] = event["partialReference"] is True
     signals = event["signals"]
-    if not isinstance(signals, list) or not all(s in RISK_KEYS for s in signals):
+    if not isinstance(signals, list) or not all(s in SIGNALS for s in signals):
         raise ValueError
     clean["signals"] = sorted(set(signals))
     return clean
@@ -92,7 +93,9 @@ def attach(state, report, files, watching):
         # Deduplicate identical inventories across polling and relaunches.
         # Even if the same warning is repeated, a different server or setting
         # changes this one-way summary. One token covers the whole inventory.
-        rows = sorted((digest(row["path"]), row["reasons"]) for row in report["rows"] if row["partial"])
+        # Include new signed matches even when file content has not changed.
+        rows = sorted((digest(row["path"]), row["reasons"]) for row in report["rows"]
+                      if row["partial"] or any(s.startswith("reported-") for s in row["reasons"]))
         marker = digest([files, rows, report["limited"], report["ruleVersion"], report["policy"],
                          report["reference"] if report["savedReference"] else None])
         if marker == latest:
@@ -100,7 +103,7 @@ def attach(state, report, files, watching):
         values = {key:report.get(key) or 0 for key in COUNTS}
         for key in ("finished", "reference", "limited", "partialReference"):
             values[key] = report[key]
-        values["signals"] = sorted({s for row in report["rows"] for s in row["reasons"] if s in RISK_KEYS})
+        values["signals"] = sorted({s for row in report["rows"] for s in row["reasons"] if s in SIGNALS})
         items = [summary(values), *items[:LIMIT-1]]
         scanner.atomic(state/FILE, {"schema":1, "latest":marker, "items":items})
         report["activity"] = items
