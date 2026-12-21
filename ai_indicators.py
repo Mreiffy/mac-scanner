@@ -53,7 +53,7 @@ def pypi_name(name):
 # Match literal package references. Do not resolve a tag, range or shell command.
 PACKAGE_NAME = r"(?:@[\w.-]{1,128}/)?[\w.-]{1,214}"
 PIN = re.compile(
-    rf"(?<![\w@./+-])({PACKAGE_NAME})(@|==)([~^]?[0-9][\w.+-]{{0,95}}|\*|latest)(?![\w@./+*-])", re.ASCII)
+    rf"(?<![\w@./+-])({PACKAGE_NAME})(@|==)([~^]?[0-9][\w.+-]{{0,95}}|(?:\*|latest)\.?)(?![\w@./+-])", re.ASCII)
 NPM_LAUNCH = re.compile(
     rf"(?<![\w./+-])(?:npx|npm[ \t]+(?:exec|i|install))(?:[ \t]+(?:--yes|-y|--)){{0,3}}"
     rf"[ \t]+(?!-)({PACKAGE_NAME})(?![\w@./+-])", re.ASCII)
@@ -96,10 +96,15 @@ class Indicators:
         if "@" in text or "==" in text:
             for pin in PIN.finditer(text):
                 name, separator, version = pin.groups()
-                self.check_package("npm" if separator == "@" else "pypi", name, version, findings)
+                # A sentence can end at the pin. Accept surrounding Markdown
+                # emphasis, but never turn a wildcard such as 1.2.* into 1.2.
+                if text.startswith("*", pin.end()) and (
+                        version.endswith(".") or not pin.start() or text[pin.start()-1] != "*"):
+                    continue
+                self.check_package("npm" if separator == "@" else "pypi", name, version.removesuffix("."), findings)
         if "npx" in text or "npm" in text:
             for match in NPM_LAUNCH.finditer(text):
-                self.check_package("npm", match[1], None, findings)
+                self.check_package("npm", match[1].removesuffix("."), None, findings)
 
     def check_launcher(self, command, args, findings):
         # Only the first package argument of a recognized launcher. Later

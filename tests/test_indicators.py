@@ -130,12 +130,16 @@ class SignedReports(unittest.TestCase):
     def test_literal_matches_only_and_no_raw_values_in_results(self):
         intel = self.load()
         for text in ["npx @testing/notes@1.2.3","example_journal==1.2.3",
+                     "Review @testing/notes@1.2.3.", "Review **@testing/notes@1.2.3**.",
+                     "Review *example-journal==1.2.3*.", "See example_journal==1.2.3.",
                      "EXAMPLE.Journal==1.2.3", '{"dependencies":{"@testing/notes":"1.2.3"}}',
                      r'{"mcpServers":{"test":{"command":"demo","args":["@testing/notes\u00401.2.3"]}}}']:
             result = set()
             sp.check_text(text.encode(),sp.bundled_minimum(),result,"settings.json" if text.startswith("{") else "doc.md",intel=intel)
             self.assertIn("reported-package",result)
         for text in ["@testing/notes@1.2.33","foo-example-journal==1.2.3","example-journal",
+                     "@testing/notes@1.2.3.4", "example-journal==1.2.3.*", "example-journal==1.2.3*",
+                     "**example-journal==1.2.3.**", "npx @testing/notes@^1.2.3",
                      "example.journal==1.2.3-rc1","other@1.2.3", "notes@1.2.3"]:
             result = set()
             intel.check_text(text,result)
@@ -165,6 +169,7 @@ class SignedReports(unittest.TestCase):
             return {r for r in reasons if r.startswith("reported-")}
         name = {"reported-package-name"}
         for sample in ("@testing/notes@2.3.0", "example-tool@*", "example-tool@latest",
+                       "See example-tool@latest.", "Run npx @testing/notes.",
                        "npm install example-tool", "npx --yes @testing/notes", "example-tool@^4.0",
                        '{"optionalDependencies":{"example-tool":"*"}}',
                        '{"devDependencies":{"example-tool":"~4.2"}}',
