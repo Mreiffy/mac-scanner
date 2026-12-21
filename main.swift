@@ -171,6 +171,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     private func send(_ event: [String: Any]) {
         protection.receive(event)
+        if event["op"] as? String == "definitionRefresh", event["event"] as? String != "careProgress" {
+            sendDefinitionHealth()
+        }
         // WebKit serializes native values as arguments; filenames never become script source.
         web.callAsyncJavaScript("window.receiveScanner(event)", arguments: ["event": event], in: nil, in: .page) { _ in }
     }

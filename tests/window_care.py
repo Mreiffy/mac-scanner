@@ -23,6 +23,16 @@ def rules(state):
 
 
 skill_preflight.current_rules = rules
+import scanner
+def maintain(state, force=False):
+    if force:
+        (care.HOME/"manual-definition-refresh").touch()
+    else:
+        (care.HOME/"automatic-definition-refresh").touch()
+    return {"status":"current","delay":21600}
+
+
+scanner.maintain_definitions = maintain
 real_preflight = skill_preflight.preflight
 
 

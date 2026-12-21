@@ -571,8 +571,10 @@ function receiveJob(e) {
     return;
   }
   if (e.op === "ruleRefresh") {
-    ruleStatus = e.event === "careError" ? "AI rule refresh unavailable. The next URL check will retry." :
+    ruleStatus = e.event === "careError" ? "AI rule update unavailable. Retrying in 15 minutes or with the next URL check." :
       "AI rules v" + e.value.version + " · Checked " + stamp(e.value.checked);
+    el("rules-note").textContent = ruleStatus;
+    el("rules-note").dataset.warning = String(e.event === "careError");
     if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
     paintFeedback();
     refreshControls();
@@ -616,7 +618,33 @@ function receiveJob(e) {
   paintFeedback();
   refreshControls();
 }
+const activeFeeds=new Set(),feedStatus=new Map();
+function protectionProgress(event) {
+  if (event.event==="careProgress") {
+    activeFeeds.add(event.op);
+  } else {
+    activeFeeds.delete(event.op);
+    feedStatus.set(event.op,event.event==="careError" ? "retry" : event.value?.status || "current");
+  }
+  displayRefreshStatus();
+}
+function displayRefreshStatus() {
+  const button=el("refresh-protection"), status=el("refresh-status");
+  const states=[...feedStatus.values()];
+  button.disabled=activeFeeds.size>0;
+  status.dataset.warning=String(!button.disabled && states.includes("retry"));
+  status.textContent=button.disabled ? "Checking for protection updates…" :
+    states.includes("retry") ? "Update incomplete. Mac Scanner will retry." :
+    states.includes("busy") ? "Another check is running. Retrying shortly." :
+    states.includes("first") ? "Download definitions here or start a scan." :
+    "Refreshes every six hours";
+}
+el("refresh-protection").onclick=()=>send("care",{op:"refreshProtection"});
 function receiveCare(e) {
+  if (e.op==="definitionRefresh" || e.op==="ruleRefresh") {
+    protectionProgress(e);
+    if (e.op==="definitionRefresh") return;
+  }
   if (e.op==="beforeOpening") { receiveFileCheck(e); return; }
   if (Object.hasOwn(securityChecks,e.op)) { receiveSecurity(e); return; }
   if (Object.hasOwn(jobLabels,e.op)) { receiveJob(e); return; }
@@ -648,7 +676,11 @@ function receiveCare(e) {
     preflightResults.unshift(preflight);
     if (preflightResults.length > 20) preflightResults.pop();
     if (e.value.rule_version) {
+      feedStatus.set("ruleRefresh","current");
+      displayRefreshStatus();
       ruleStatus = "AI rules v" + e.value.rule_version + " · Verified for this check";
+      el("rules-note").textContent = ruleStatus;
+      el("rules-note").dataset.warning = "false";
       if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
     }
     send("definitionHealth");

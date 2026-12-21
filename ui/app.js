@@ -356,16 +356,21 @@ function renderHealth(health,build) {
     return;
   }
   const checked = health.success?.checked;
+  if (health.failure || (checked && !health.missing?.length)) {
+    feedStatus.set("definitionRefresh",health.failure ? "retry" : "current");
+    displayRefreshStatus();
+  }
   el("health-status").textContent = health.failure ? "Last update failed" : health.missing?.length && checked ? "Missing definitions" : checked
     ? "Last verified " + stamp(checked) : "Checked before your first scan";
   const facts = node("dl", "");
   for (const [label, value] of [
     ["Last verified", checked ? stamp(checked) : "No successful check recorded"],
     ["Local daily version", health.daily?.version || "Unavailable"],
+    ["Main and bytecode versions", [health.success?.versions?.main || "—", health.success?.versions?.bytecode || "—"].join(" · ")],
     ["Published by ClamAV", health.daily?.published ? stamp(health.daily.published) : "Unavailable"],
     ["Update source", "database.clamav.net"]
   ]) facts.append(node("dt", label), node("dd", value));
-  detail.append(facts, node("p", "FreshClam checks all three official databases before every scan."));
+  detail.append(facts, node("p", "FreshClam checks all three databases before every scan. Once installed, they also refresh every six hours while the app is running."));
   if (health.missing?.length) detail.append(node("p", "Missing local databases: " + health.missing.join(", ") + "."));
   if (health.failure) {
     const title = health.failure.at ? "Update failed " + stamp(health.failure.at) : "Update failed";
@@ -851,6 +856,12 @@ window.receiveScanner = function(event) {
       if (event.approval) el("open-at-login").textContent="Pending";
       break;
     case "monitorPage":
+      if (event.page==="definitions") {
+        showScreen("home");
+        el("definition-health").open=true;
+        el("definition-health").scrollIntoView({block:"start"});
+        el("refresh-protection").focus({preventScroll:true});
+      }
       if (event.page==="history") showHistory();
       if (event.page==="skills" || event.page==="startup") goCare(event.page);
       if (event.page==="downloads") {

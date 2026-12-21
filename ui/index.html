@@ -81,6 +81,13 @@
       <details id="definition-health" class="summary-card">
         <summary><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span><span>Threat definitions<small id="health-status">Checked before every scan</small></span></summary>
         <div id="health-detail"><p>Reading local definition information…</p></div>
+        <div class="health-controls">
+          <div class="feed-note"><strong>AI instructions</strong><p id="rules-note">Checking the rule feed…</p></div>
+          <div class="refresh-row">
+            <button type="button" id="refresh-protection" class="secondary">Check for updates</button>
+            <span class="meta" id="refresh-status" role="status">Every six hours while running</span>
+          </div>
+        </div>
       </details>
     </div>
     <div class="summary-grid protection-grid">

@@ -802,6 +802,9 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
             reason = "AI skill instructions" if kind == "skill" else "Dedicated MCP settings"
             quarantine(dict(path=str(path), identity=identity(info), parent=parent, reason=reason), state)
         return {"done":True}
+    if op == "definitionRefresh":
+        from scanner import maintain_definitions
+        return maintain_definitions(state, force=req.get("force") is True)
     if op == "ruleRefresh":
         from skill_preflight import current_rules
         rules = current_rules(state)

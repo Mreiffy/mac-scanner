@@ -17,10 +17,11 @@ final class CareController {
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
-    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]).union(localChecks)
+    private static let feeds: Set<String> = ["definitionRefresh","ruleRefresh"]
+    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations"]).union(localChecks).union(feeds)
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
-    private var nextRuleCheck = Date.distantPast
+    private var nextRefresh = [String:Date]()
     private var automatic = Set<String>()
     private let monitors = ["aiAudit", "startupAudit"]
     private var baselineTokens = [String:String]()
@@ -36,7 +37,7 @@ final class CareController {
     private var running: [String:NSRunningApplication] = [:]
     var busy: Bool { !pending.isEmpty }
     // These are automatic refreshes. They can stop without a decision from the user.
-    private let refreshes: Set<String> = ["ruleRefresh", "integrations"]
+    private let refreshes = CareController.feeds.union(["integrations"])
     var hasUserTasks: Bool { !pending.isSubset(of:refreshes.union(automatic)) }
 
     func startProtection() {
@@ -55,9 +56,10 @@ final class CareController {
     // Native scheduling also works when WebKit suspends timers for a hidden window.
     func pollProtection() {
         for op in monitors where UserDefaults.standard.bool(forKey:"watch-" + op) { runMonitor(op) }
-        if Date() >= nextRuleCheck || nextRuleCheck.timeIntervalSinceNow > 21600 {
-            nextRuleCheck = Date().addingTimeInterval(21600)
-            runMonitor("ruleRefresh")
+        for op in Self.feeds {
+            // The worker rechecks on-disk cooldowns, including after a clock change.
+            let due = nextRefresh[op] ?? .distantPast
+            if Date() >= due || due.timeIntervalSinceNow > 86400 { runMonitor(op) }
         }
     }
 
@@ -87,6 +89,11 @@ final class CareController {
         else { tagged["requestID"] = key }
         let finished = event["event"] as? String != "careProgress"
         if finished {
+            if Self.feeds.contains(key) {
+                let data = event["value"] as? [String:Any]
+                let interval = data?["delay"] as? Int ?? (data == nil ? 900 : 21600)
+                nextRefresh[key] = Date().addingTimeInterval(TimeInterval(max(60, min(86400, interval))))
+            }
             pending.remove(key)
             automatic.remove(key)
             skillChecks.remove(key)
@@ -208,6 +215,12 @@ final class CareController {
 
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
+        if op == "refreshProtection" {
+            for feed in Self.feeds where !pending.contains(feed) {
+                handle(["op":feed, "force":true], scanning:scanning) {}
+            }
+            return
+        }
         if op == "watchProtection" {
             guard let key = body["review"] as? String, monitors.contains(key),
                   let enabled = body["enabled"] as? Bool else { return }
@@ -390,7 +403,12 @@ final class CareController {
                     }
                 }
             }
-        case "overview", "inventory", "performance", "updates", "combined", "ruleRefresh", "integrations":
+        case "definitionRefresh", "ruleRefresh":
+            reply(["event":"careProgress","message":"Checking for protection updates…"])
+            query(["op":op, "force":body["force"] as? Bool == true], key:key) { result in
+                reply(["event":"careData", "value":result])
+            }
+        case "overview", "inventory", "performance", "updates", "combined", "integrations":
             query(["op":op, "separateUpdates":op == "combined"], key:key) { result in
                 var value = result
                 if op == "performance" {
