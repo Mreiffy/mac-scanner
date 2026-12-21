@@ -279,7 +279,9 @@ func verifyScannerWindow() {
               return false;
             }
             const review = document.querySelector('#aiAudit-result')?.textContent || '';
-            if (!review.includes('1 file needs review') || !review.includes('remote MCP server')) return false;
+            if (securityChecks.aiAudit.issue) throw Error(securityChecks.aiAudit.issue);
+            if (securityChecks.aiAudit.busy || !review.includes('remote MCP server')) return false;
+            if (!window.addedConnection && !review.includes('1 file needs review')) throw Error("Missing initial file warning");
             if (review.includes('private-fixture-value') || review.includes('private-server')) throw Error("Leaked config");
             if (!document.querySelector('#activity-list').textContent.includes('Installed AI tools'))
               throw Error("No activity entry for AI warnings");
@@ -291,7 +293,8 @@ func verifyScannerWindow() {
               return "add-connection";
             }
             if (!window.comparedConnection) {
-              if (ai.connectionChanges !== 1 || !review.includes("Connection 2")) return false;
+              if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
+                throw Error("Missing changed-connection details");
               const first = document.querySelector("#aiAudit-result .connection");
               if (!first.textContent.includes("New") || !first.textContent.includes("Connection 2") ||
                   review.includes("Quarantine settings") || review.includes("second-fixture")) throw Error("Incorrect AI change");
@@ -301,6 +304,7 @@ func verifyScannerWindow() {
             }
             if ([...careJobs.values()].some(j=>j.op==="aiName")) return false;
             if (!window.savedAIReference) {
+              if (!document.querySelector("#aiAudit-result .comparison-bar button")) throw Error("No AI comparison control");
               document.querySelector("#aiAudit-result .comparison-bar button").click();
               window.savedAIReference = true;
               return false;
