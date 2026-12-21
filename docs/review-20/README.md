@@ -2,7 +2,7 @@
 
 [Owner review #13](https://github.com/Mreiffy/mac-scanner/pull/13) · [Qualification procedure](../release-qualification.md) · [Build 19 history](../review-19/)
 
-These screenshots use the bundled interfaces from [build 19](https://github.com/Mreiffy/mac-scanner/commit/02b9efd968785679c5aebe6a0701c89963311093) and [build 20](https://github.com/Mreiffy/mac-scanner/commit/05ff1f1486288f825caeedd77e413f7d16d262b1) with sample data in an isolated browser. They show the content area. The native title bar, version footer, permission prompts and confirmation sheets are tested separately on macOS.
+These screenshots use the bundled interfaces from [build 19](https://github.com/Mreiffy/mac-scanner/commit/02b9efd968785679c5aebe6a0701c89963311093) and [build 20](https://github.com/Mreiffy/mac-scanner/commit/3e1c024e994c7d72e933cf1c408126b1656af459) with sample data in an isolated browser. They show the content area. The native title bar, version footer, permission prompts and confirmation sheets are tested separately on macOS.
 
 ## Start from the Scanner page
 
@@ -58,4 +58,4 @@ The app menu still has its manual check and daily preference. The Scanner page n
 
 ## Review coverage
 
-Across six viewport sizes from 320 to 1,280 pixels, 351 screen comparisons passed horizontal overflow checks. Nineteen interactions included scan pause and cancellation, independent AI review, report actions, stale data, retry and download decisions. Separate offline checks covered reduced motion and the standard animation. These tests used example data. The native jobs exercise WebKit, ClamAV, signed report verification, quarantine and installation on both Mac architectures.
+Across six viewport sizes from 320 to 1,280 pixels, 360 screen comparisons passed horizontal overflow checks. Twenty interactions included scan pause and cancellation, independent AI review, report actions, stale data, retry and download decisions. Separate offline checks covered reduced motion and the standard animation. These tests used example data. The native jobs exercise WebKit, ClamAV, signed report verification, quarantine and installation on both Mac architectures.
