@@ -8,6 +8,8 @@ const securityChecks = {
 el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
 el("startupAudit-card").querySelector("button").onclick=()=>goCare("startup");
 const localReasons = {
+  "ai-added":"This file appeared after the last comparison. Check that you installed it.",
+  "ai-changed":"The file contents or access mode changed. Verify the update before using this tool.",
   "startup-new":"Added since your saved comparison. Check when you installed the related app.",
   "startup-changed":"Contents or permissions changed since your saved comparison. Check for an expected update.",
   "startup-location":"The startup command uses a relative path, Downloads or a temporary folder. Confirm the location before trusting it.",
@@ -36,6 +38,9 @@ const localReasons = {
   changed:"This item changed during review. Check it again."
 };
 function reviewHeadline(value) {
+  if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
+  if (value.changes && value.connectionCount!=null) return value.changes+(value.changes===1 ? " AI file changed" : " AI files changed");
+  if (value.referenceInvalid) return "Comparison unavailable";
   if (value.removed && !value.flagged) return value.removed+" removed since comparison";
   if (value.flagged) return value.flagged + (value.flagged===1 ? " file needs review" : " files need review");
   if (value.limited || value.skipped) return "Check incomplete";
@@ -43,7 +48,7 @@ function reviewHeadline(value) {
 }
 function reviewWarning(state) {
   const value=state.value;
-  return Boolean(state.issue || value?.flagged || value?.skipped || value?.limited || value?.removed);
+  return Boolean(state.issue || value?.flagged || value?.skipped || value?.limited || value?.removed || value?.referenceInvalid);
 }
 function localActivity(entries) {
   const alerts=[];
@@ -76,6 +81,63 @@ function monitorButton(op) {
   button.setAttribute("aria-checked",String(!!securityChecks[op].enabled));
   return button;
 }
+const permissionLabels = {
+  "mcp-remote":"Remote access", "mcp-command":"Local command", "mcp-wide-files":"Broad file access",
+  "mcp-credentials":"Credential settings", "mcp-insecure":"Unencrypted connection",
+  "automatic-hooks":"Automatic actions", "agent-approval":"Fewer approvals", "broad-agent-permissions":"Broad tool access"
+};
+function permissions(codes) {
+  return codes.map(key=>permissionLabels[key] || "Review setting").join(" · ");
+}
+function explainChange(box, item) {
+  if (item.gained?.length) box.append(node("p","New signals · "+permissions(item.gained),"permission-gain"));
+  if (item.lost?.length) box.append(node("p","No longer detected · "+permissions(item.lost),"meta"));
+}
+function aiComparison(panel,value,state) {
+  const box=node("div","","comparison-bar"), text=node("div","");
+  const amount=value.connectionCount;
+  text.append(node("strong",amount+(amount===1?" connection":" connections")+" in settings"));
+  const label=value.referenceInvalid ? "Your saved comparison couldn’t be read. Review these results before replacing it." :
+    value.reference ? (value.savedReference ? "Saved comparison" : "First check this session")+" · "+stamp(value.reference) :
+    value.canSave ? "Later checks will compare with this one until you quit." : "Finish the check to compare all files.";
+  text.append(node("p",label,"meta"));
+  const changes=[];
+  if (value.reference) {
+    if (value.changes) changes.push(value.changes+(value.changes===1?" file added or changed":" files added or changed"));
+    if (value.removed) changes.push(value.removed+(value.removed===1?" file removed":" files removed"));
+    if (value.removedConnections) changes.push(value.removedConnections+(value.removedConnections===1?" connection removed or disabled":" connections removed or disabled"));
+    if (value.removed==null) changes.push("Removal check incomplete");
+    text.append(node("p",changes.join(" · ") || "No changes since comparison.","meta"));
+  }
+  box.append(text);
+  if (value.canSave && !state.issue) box.append(control(value.savedReference || value.referenceInvalid ? "Replace comparison…" : "Save comparison…",
+      ()=>send("care",{op:"aiAudit",saveReference:true}),"text-button"));
+  panel.append(box);
+}
+function aiConnections(entry,row,valid) {
+  explainChange(entry,row);
+  if (row.removedConnections) entry.append(node("p",row.removedConnections+(row.removedConnections===1 ?
+      " connection removed or disabled." : " connections removed or disabled.")));
+  if (!row.connections?.length) return;
+  const list=node("div","","connection-list");
+  let shown=0;
+  const more=control("Show more connections",append,"text-button");
+  function append() {
+    for (const link of row.connections.slice(shown,shown+8)) {
+      const item=node("div","","connection"), top=node("div","","connection-title");
+      if (link.change) top.append(node("span",link.change==="added" ? "New" : "Changed","review-badge"));
+      top.append(node("strong","Connection "+link.number));
+      if (valid) top.append(control("Show name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"text-button"));
+      item.append(top, node("p",permissions(link.reasons) || "No specific access signals.","meta"));
+      explainChange(item,link);
+      list.append(item);
+      shown++;
+    }
+    more.hidden=shown>=row.connections.length;
+  }
+  append();
+  entry.append(list,more,node("p","Settings show possible access. To stop a connection you don’t recognize, disable it in the AI app and restart that app.","meta"));
+}
 function renderReviewResult(box,op,previousCount) {
   const state=securityChecks[op], value=state.value;
   if (state.issue) box.append(node("p",state.issue,"report-warning"));
@@ -86,6 +148,7 @@ function renderReviewResult(box,op,previousCount) {
   const summary=[value.checked+" checked",value.skipped+" incomplete",stamp(value.finished)];
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
+  if (op==="aiAudit" && value.connectionCount!=null) aiComparison(panel,value,state);
   if (op==="startupAudit") {
     const comparison=value.reference ? "Compared with "+stamp(value.reference)+" · "+value.changes+" new or changed" +
         (value.removed==null ? " · Removal check incomplete" : " · "+value.removed+" removed") :
@@ -104,10 +167,21 @@ function renderReviewResult(box,op,previousCount) {
       const entry=node("details","","risk-entry");
       entry.dataset.reference=row.id || "";
       const heading=node("summary","");
-      heading.append(node("strong",row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
+      if (row.change) heading.append(node("span",row.change==="added" ? "New" : "Changed","review-badge"));
+      heading.append(node("strong",row.skill ? row.name+" · "+row.skill : row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
       entry.append(heading);
-      for (const code of row.reasons) entry.append(node("p",localReasons[code] || checkReasons[code] || "Review this item manually."));
-      if (row.id) entry.append(control("Show in Finder",()=>send("care",{op:"revealReview",review:op,id:row.id}),"text-button"));
+      if (op==="aiAudit") aiConnections(entry,row,row.id && !state.issue);
+      for (const code of row.reasons) {
+        if (row.connections && code==="ai-changed" && row.connections.some(l=>l.change)) continue;
+        entry.append(node("p",localReasons[code] || checkReasons[code] || "Review this item manually."));
+      }
+      const actions=node("div","","row-actions");
+      if (op==="aiAudit" && !state.issue && row.quarantineKind && row.id) {
+        const label=row.quarantineKind==="skill" ? "Quarantine instructions…" : "Quarantine settings…";
+        actions.append(control(label,()=>requestCare("aiQuarantine",{id:row.id},"Reviewing file…",label),"text-button remedy"));
+      }
+      if (row.id) actions.append(control("Show in Finder",()=>send("care",{op:"revealReview",review:op,id:row.id}),"text-button"));
+      if (actions.childElementCount) entry.append(actions);
       list.append(entry);
       shown++;
     }

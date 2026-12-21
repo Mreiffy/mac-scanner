@@ -140,7 +140,9 @@ func verifyScannerWindow() {
                 for child in root.subviews { if let b = button(child, title:title) { return b } }
                 return nil
             }
-            if let view = sheet.contentView,
+            if let view = sheet.contentView, let done = button(view,title:"Done") ?? button(view,title:"Save comparison") {
+                done.performClick(nil)
+            } else if let view = sheet.contentView,
                let confirm = button(view,title:"Quarantine file") ?? button(view,title:"Restore file") {
                 confirm.performClick(nil)
             } else if let view = sheet.contentView, let cancel = button(view,title:"Cancel") {
@@ -281,6 +283,29 @@ func verifyScannerWindow() {
             if (review.includes('private-fixture-value') || review.includes('private-server')) throw Error("Leaked config");
             if (!document.querySelector('#activity-list').textContent.includes('Installed AI tools'))
               throw Error("No activity entry for AI warnings");
+            const ai = securityChecks.aiAudit.value;
+            if (ai.sessionReference || ai.baselineToken || ai.rows[0].reviewToken || JSON.stringify(ai).includes('private-server'))
+              throw Error("Private comparison material reached the web view");
+            if (!window.addedConnection) {
+              window.addedConnection = true;
+              return "add-connection";
+            }
+            if (!window.comparedConnection) {
+              if (ai.connectionChanges !== 1 || !review.includes("Connection 2")) return false;
+              const first = document.querySelector("#aiAudit-result .connection");
+              if (!first.textContent.includes("New") || !first.textContent.includes("Connection 2") ||
+                  review.includes("Quarantine settings") || review.includes("second-fixture")) throw Error("Incorrect AI change");
+              first.querySelector('button').click();
+              window.comparedConnection = true;
+              return false;
+            }
+            if ([...careJobs.values()].some(j=>j.op==="aiName")) return false;
+            if (!window.savedAIReference) {
+              document.querySelector("#aiAudit-result .comparison-bar button").click();
+              window.savedAIReference = true;
+              return false;
+            }
+            if (!ai.savedReference || ai.changes || ai.flagged !== 1 || !review.includes("Replace comparison")) return false;
             window.audited = true;
           }
           if (!window.startupChecked) {
@@ -576,6 +601,13 @@ func verifyScannerWindow() {
                 exit(1)
             }
             testing = false
+            if result as? String == "add-connection" {
+                let path = home.appendingPathComponent(".mcp.json")
+                let data = #"{"mcpServers":{"private-server":{"url":"https://example.invalid","headers":{"Authorization":"private-fixture-value"}},"second-fixture":{"url":"https://notes.invalid"}}}"#
+                do { try Data(data.utf8).write(to:path, options:.atomic) }
+                catch { print(error); exit(1) }
+                web.evaluateJavaScript("document.querySelector('#aiAudit-action').click()",completionHandler:nil)
+            }
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
