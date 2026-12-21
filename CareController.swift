@@ -22,7 +22,10 @@ final class CareController {
     private var protectionTimer: Timer?
     private var automatic = Set<String>()
     private let monitors = ["aiAudit", "startupAudit"]
-    private var startupToken: String?
+    private var baselineTokens = [String:String]()
+    private var aiSession: [String:Any]?
+    // Paths, revalidation tokens and comparison fingerprints never enter WebKit.
+    private var aiTargets = [String:(token:String, kind:String?)]()
     private var lastSignals = [String:Set<String>]()
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
@@ -241,20 +244,27 @@ final class CareController {
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
         case "aiAudit", "aiSelection", "beforeOpening", "startupAudit":
-            let saving = op == "startupAudit" && body["saveReference"] as? Bool == true
+            let saving = monitors.contains(op) && body["saveReference"] as? Bool == true
             func review(_ paths: [String]) {
                 var request: [String:Any] = ["op":op,"paths":paths]
+                if op == "aiAudit" { request["session"] = self.aiSession }
                 if saving {
-                    guard let token = self.startupToken else { fail("Complete another check first."); return }
+                    guard let token = self.baselineTokens[key] else { fail("Complete another check first."); return }
                     request["baseline"] = token
                 }
                 self.emit(["event":"careProgress","message":"Reading local files…"], for:key)
                 self.query(request, key:key) { result in
                     var value = result
-                    if op == "startupAudit" {
-                        self.startupToken = value.removeValue(forKey:"baselineToken") as? String
-                        value["canSave"] = self.startupToken != nil
+                    if self.monitors.contains(key) {
+                        self.baselineTokens[key] = value.removeValue(forKey:"baselineToken") as? String
+                        value["canSave"] = self.baselineTokens[key] != nil
                     }
+                    if let reference = value.removeValue(forKey:"sessionReference") as? [String:Any] {
+                        self.aiSession = reference
+                    } else if op == "aiAudit", value["savedReference"] as? Bool == true {
+                        self.aiSession = nil
+                    }
+                    var targets = [String:(token:String, kind:String?)]()
                     var files = [String:URL]()
                     var previous = [String:String]()
                     for (id, file) in self.reviewFiles[key] ?? [:] { previous[file.path] = id }
@@ -262,7 +272,12 @@ final class CareController {
                     value["rows"] = (result["rows"] as? [[String:Any]] ?? []).map { row -> [String:Any] in
                         var entry = row
                         if let path = entry.removeValue(forKey:"path") as? String {
-                            let id = previous[path] ?? UUID().uuidString
+                            let token = entry.removeValue(forKey:"reviewToken") as? String
+                            var id = previous[path] ?? UUID().uuidString
+                            if op == "aiAudit", let token = token {
+                                if self.aiTargets[id]?.token != token { id = UUID().uuidString }
+                                targets[id] = (token, entry["quarantineKind"] as? String)
+                            }
                             files[id] = URL(fileURLWithPath:path)
                             entry["id"] = id
                             for reason in row["reasons"] as? [String] ?? [] where reason != "reference-only" {
@@ -271,8 +286,15 @@ final class CareController {
                         }
                         return entry
                     }
+                    if op == "aiAudit" { self.aiTargets = targets }
                     if self.monitors.contains(op) {
-                        if self.automatic.contains(op), !NSApp.isActive,
+                        if let removed = value["removed"] as? Int, removed > 0 {
+                            signals.insert("removed/" + String(removed))
+                        }
+                        if value["limited"] as? Bool == true || value["referenceInvalid"] as? Bool == true {
+                            signals.insert("incomplete")
+                        }
+                        if self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
                            !signals.isSubset(of:self.lastSignals[key] ?? []) {
                             NSApp.requestUserAttention(.informationalRequest)
                         }
@@ -284,8 +306,9 @@ final class CareController {
             }
             if saving {
                 guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }
+                let content = op == "aiAudit" ? "AI files, connection fingerprints and permission categories" : "startup files and extension manifests"
                 confirm(key:key, title:"Save this list for comparison?",
-                        body:"Replace the local comparison with fingerprints of these startup files and extension manifests. This does not grant trust or suppress permission warnings.",
+                        body:"Replace the saved comparison for these " + content + ". Only fingerprints, review categories and the date stay on your Mac. Existing warnings remain visible.",
                         button:"Save comparison") { review([]) }
                 return
             }
@@ -301,6 +324,52 @@ final class CareController {
             panel.beginSheetModal(for:window) { response in
                 if response == .OK { review(panel.urls.map(\.path)) }
                 else { reply(["event":"careIdle"]) }
+            }
+        case "aiName", "aiQuarantine":
+            guard let id = body["id"] as? String, let file = reviewFiles["aiAudit"]?[id],
+                  let target = aiTargets[id] else { fail("The review changed. Check installed tools again."); return }
+            guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }
+            var request: [String:Any] = ["op":op, "path":file.path, "token":target.token]
+            if op == "aiName" {
+                guard let number = body["number"] as? Int, number > 0 else { fail("Select a connection."); return }
+                request["number"] = number
+                query(request, key:key) { response in
+                    guard self.window.attachedSheet == nil, let name = response["name"] as? String,
+                          self.aiTargets[id]?.token == target.token else {
+                        fail("Check this connection again."); return
+                    }
+                    let alert = NSAlert()
+                    alert.messageText = "Connection " + String(number)
+                    alert.informativeText = "This name comes from the settings file. It does not verify the publisher. If you don’t recognize it, turn it off in your AI app and restart that app."
+                    let label = NSTextField(wrappingLabelWithString:self.displayPath(name.isEmpty ? "(empty name)" : name))
+                    label.font = .monospacedSystemFont(ofSize:13, weight:.medium)
+                    label.lineBreakMode = .byCharWrapping
+                    label.isSelectable = true
+                    label.frame = NSRect(x:0, y:0, width:360, height:96)
+                    alert.accessoryView = label
+                    alert.addButton(withTitle:"Done")
+                    alert.addButton(withTitle:"Show in Finder")
+                    alert.beginSheetModal(for:self.window) { choice in
+                        if choice == .alertSecondButtonReturn {
+                            NSWorkspace.shared.activateFileViewerSelecting([file])
+                        }
+                        reply(["event":"careIdle"])
+                    }
+                }
+            } else {
+                guard let kind = target.kind, ["skill", "connection"].contains(kind) else {
+                    fail("Manage shared settings in your AI app."); return
+                }
+                request["kind"] = kind
+                let detail = kind == "skill" ? "Move only the SKILL.md instructions. Other files stay in place." :
+                    "Move this entire settings file. It contains one connection and no other settings."
+                confirm(key:key, title:"Move this file to Quarantine?",
+                        body:detail + " Restart your AI app to reload its settings. Already running tools can keep working. You can restore the file from Quarantine.",
+                        button:"Quarantine file", paths:[file.path]) {
+                    self.query(request, key:key) { _ in
+                        reply(["event":"careIdle", "message":"File quarantined. Restart the AI app. Restore from Quarantine if needed.", "aiMoved":true])
+                    }
+                }
             }
         case "overview", "inventory", "performance", "updates", "combined", "ruleRefresh", "integrations":
             query(["op":op, "separateUpdates":op == "combined"], key:key) { result in

@@ -414,3 +414,15 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 #before-open-status[data-warning=true] { color: #8c4316; }
 #before-open-status button { display: block; padding: 5px 0; }
 @media (max-width: 580px) { #before-open { display: block; margin: 4px 0 0; } }
+
+/* AI changes are grouped by source file, with new connections first. */
+.comparison-bar, .connection-title { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+.comparison-bar { background:var(--paper); border:1px solid var(--line); border-radius:10px; justify-content:space-between; padding:12px 14px; margin:12px 0; font-size:14px; }
+.comparison-bar .meta, .connection .meta { margin:3px 0 0; font-size:13px; }
+.comparison-bar button, .connection-title button { padding:3px 0; }
+.connection-list { display:grid; gap:6px; margin:10px 0; }
+.connection { border-left:3px solid #aec8b2; padding:8px 12px; background:var(--paper); border-radius:0 8px 8px 0; }
+.connection-title { font-size:14px; }
+.connection-title button { margin-left:auto; }
+.review-badge { display:inline-block; padding:2px 7px; margin-right:6px; color:#7a371d; background:#fbe9d6; font-size:12px; font-weight:600; border-radius:5px; vertical-align:1px; }
+.permission-gain { font-weight:600; color:#86351d; }

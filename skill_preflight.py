@@ -159,7 +159,7 @@ def bundled_minimum():
     return validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
 
 
-def check_text(data, rules, findings, name=""):
+def check_text(data, rules, findings, name="", on_server=None):
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -172,7 +172,7 @@ def check_text(data, rules, findings, name=""):
         findings.add("hidden-formatting")
         text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     if name.lower().endswith((".toml", ".json")):
-        findings.update(ai_policy.configuration(data, name))
+        findings.update(ai_policy.configuration(data, name, on_server))
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")

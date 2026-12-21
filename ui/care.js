@@ -381,7 +381,7 @@ const checkReasons = {
 };
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
-    "Review local instructions, hooks and MCP servers for Claude, Codex, Cursor and other tools. Only file names and review signals are shown. Nothing is run or uploaded.",
+    "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
     "Recheck installed AI locations every minute while open. Selected folders are checked once.");
   box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
   const form = node("form","","review-card skill-form");
@@ -587,6 +587,11 @@ function receiveCare(e) {
   let message = e.message || "";
   let preflight;
   if (job.op === "skillCheck") updateSkillSubmit();
+  if (job.op==="aiQuarantine" && e.aiMoved) {
+    ++revisions.vault;
+    requestCare("overview",{},"Refreshing Quarantine…");
+    runLocalCheck("aiAudit");
+  }
   if (job.op === "installIntegration") {
     if (e.event === "careIdle") integrations[job.host] = "installed";
     renderIntegrations();
