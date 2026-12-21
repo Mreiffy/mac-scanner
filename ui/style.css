@@ -453,3 +453,14 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   .ai-next { flex-direction:row; flex-wrap:wrap; gap:8px 14px; }
   .protection-panel { padding:15px; }
 }
+
+.package-files { margin:12px 0; }
+.package-files ol { padding:0; margin:6px 0; list-style:none; }
+.package-files ol > li { padding:9px 13px; border-radius:9px; background:var(--surface); border:1px solid var(--line); color:var(--ink); }
+.package-path { font:600 13px/1.5 ui-monospace,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.package-files li .meta { display:block; margin:3px 0 0; font-size:13px; }
+.package-files ul { list-style:disc; margin:4px 0; }
+@media(max-width:500px) {
+  .skill-verdict { flex-wrap:wrap; gap:5px 8px; }
+  .skill-verdict .meta { flex-basis:100%; text-align:left; }
+}

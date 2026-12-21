@@ -349,6 +349,7 @@ function renderCare() {
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
   ...localReasons,
+  archive_path_limit:"A file path is too long or deeply nested to check safely.",
   "override-instructions":"The text asks an assistant to ignore earlier instructions.",
   "hidden-instructions":"The text asks an assistant to hide actions from the user.",
   "credential-access":"The text refers to reading credentials or private keys.",
@@ -462,6 +463,36 @@ function renderIntegrations() {
     }
   }
 }
+function skillReasons(reasons) {
+  const list=node("ul","");
+  for (const reason of reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
+  return list;
+}
+function skillMembers(card, members) {
+  const review=members.filter(item=>item.reasons.length);
+  const details=node("details","","package-files");
+  details.open=review.length>0;
+  details.append(node("summary","Checked files · "+members.length+(review.length ? " · "+review.length+" to review" : "")));
+  const list=node("ol",""),more=control("Show more files",append,"text-button");
+  let shown=0;
+  function append() {
+    for (const entry of members.slice(shown,shown+12)) {
+      const item=node("li","");
+      // The labels come from an untrusted package. Never interpret them as
+      // HTML, commands or URLs, even in a finding with no matching rules.
+      item.append(node("bdi",entry.name,"package-path"));
+      if (entry.reasons.length) item.append(skillReasons(entry.reasons));
+      else item.append(node("span","No matching rule","meta"));
+      list.append(item);
+      shown++;
+    }
+    more.hidden=shown>=members.length;
+    more.textContent="Show more files · "+(members.length-shown)+" remaining";
+  }
+  append();
+  details.append(list,more);
+  card.append(details);
+}
 function renderPreflightResults() {
   const results = el("preflight-results");
   if (!results) return;
@@ -480,20 +511,35 @@ function renderPreflightResults() {
     card.append(heading);
     if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
-    if (value.reasons.length) {
-      const list = node("ul","");
-      for (const reason of value.reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
-      card.append(list);
+    if (value.source) {
+      const source=value.source;
+      const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
+      card.append(node("p",origin+" · Publisher unknown","meta"));
+      if (source.hosts?.some(host=>host!==source.requested)) {
+        card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
+      }
     }
+    const files=value.scope==="archive" ? value.members : null;
+    const explained=new Set(files?.flatMap(entry=>entry.reasons));
+    const other=value.reasons.filter(reason=>!explained.has(reason));
+    if (other.length) card.append(skillReasons(other));
     if (value.scope) {
-      const scope = value.scope === "document" ? "Checked this document only. Linked files need a separate check." :
-        "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.");
-      card.append(node("p",scope,"meta"));
+      if (files?.length) skillMembers(card,files);
+      else if (value.scope==="document" && value.members?.length===1) {
+        const scope=node("p","Checked ","meta");
+        scope.append(node("bdi",value.members[0].name,"package-path"),document.createTextNode(" only. Linked files need a separate check."));
+        card.append(scope);
+      } else {
+        const scope = value.scope === "document" ? "Checked this document only. Linked files need a separate check." :
+          "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.");
+        card.append(node("p",scope,"meta"));
+      }
     }
     if (value.sha256) {
       const details = node("details","");
       details.append(node("summary","Verification details"),node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions?.daily || "unavailable"),"meta"),
         node("p","SHA-256 · "+value.sha256,"path-detail"));
+      if (value.source?.tree) details.append(node("p","GitHub tree · "+value.source.tree,"path-detail"));
       card.append(details);
     }
     results.append(card);
