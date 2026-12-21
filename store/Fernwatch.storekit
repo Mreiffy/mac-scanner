@@ -24,7 +24,7 @@
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Automatic checks in one selected folder while Fernwatch is open.",
+              "description": "Monitor AI changes and new files in the folders you choose.",
               "displayName": "Fernwatch Pro Monthly",
               "locale": "en_US"
             }
@@ -38,14 +38,14 @@
         {
           "adHocOffers": [],
           "codeOffers": [],
-          "displayPrice": "29.99",
+          "displayPrice": "19",
           "familyShareable": false,
           "groupNumber": 2,
           "internalID": "7700000002",
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Automatic checks in one selected folder while Fernwatch is open.",
+              "description": "Monitor AI changes and new files in the folders you choose.",
               "displayName": "Fernwatch Pro Annual",
               "locale": "en_US"
             }
@@ -59,14 +59,14 @@
         {
           "adHocOffers": [],
           "codeOffers": [],
-          "displayPrice": "49.99",
+          "displayPrice": "39",
           "familyShareable": true,
           "groupNumber": 1,
           "internalID": "7700000003",
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Automatic checks in one selected folder while Fernwatch is open.",
+              "description": "Monitor AI changes and new files in the folders you choose.",
               "displayName": "Fernwatch Family Annual",
               "locale": "en_US"
             }

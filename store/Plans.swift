@@ -84,7 +84,7 @@ final class Plans: ObservableObject {
         }
         await refresh()
         await transaction.finish()
-        message = active ? "Folder monitoring is available. Choose a folder to start." : "No active plan was found."
+        message = active ? "Choose an AI folder or a download folder to start monitoring." : "No active plan was found."
     }
 
     func buy(_ product: Product) async {

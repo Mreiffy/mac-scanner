@@ -28,10 +28,26 @@ final class BillingTests: XCTestCase {
         guard case .verified(let app) = try await AppTransaction.shared,
               app.environment == .xcode else { XCTFail("Expected Xcode StoreKit testing"); return }
         let product = try XCTUnwrap(plans.products.first { $0.id == id })
+        XCTAssertEqual(product.price, Decimal(19))
+        XCTAssertEqual(plans.products.first(where: { $0.isFamilyShareable })?.price, Decimal(39))
+        let workspace = Workspace(plans:plans)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        try Data("Safe notes".utf8).write(to:folder.appendingPathComponent("SKILL.md"))
+        workspace.startAI(in:folder)
+        XCTAssertFalse(workspace.monitoring)
         await plans.buy(product)
         try await waitFor(plans,true)
+        workspace.startAI(in:folder)
+        for _ in 0..<20 where workspace.checkingAI { try await Task.sleep(for:.milliseconds(100)) }
+        XCTAssertEqual(workspace.aiBaseline?.files.count, 1)
+        XCTAssertTrue(workspace.monitoring)
         try session.expireSubscription(productIdentifier:id)
         try await waitFor(plans,false)
+        XCTAssertFalse(workspace.monitoring)
+        XCTAssertNil(workspace.aiReport)
+        XCTAssertNil(workspace.aiBaseline)
         let monthly = try XCTUnwrap(plans.products.first { $0.id.hasSuffix(".monthly") })
         await plans.buy(monthly)
         try await waitFor(plans,true)
