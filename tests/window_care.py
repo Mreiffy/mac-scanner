@@ -9,6 +9,7 @@ import fixture_care_core as care
 
 # The UI test has no network dependency. Live tests exercise both official sources.
 import skill_preflight
+import ai_indicators
 import system_review
 from functools import partial
 system_review.review_startup = partial(system_review.review_startup,library=care.HOME.resolve()/"test-library")
@@ -33,6 +34,13 @@ def maintain(state, force=False):
 
 
 scanner.maintain_definitions = maintain
+def reports(*args, **kwargs):
+    now = int(time.time())
+    return ai_indicators.Indicators(107, now, now+86400, now, {"0"*64})
+
+
+ai_indicators.refresh = reports
+ai_indicators.cached = reports
 real_preflight = skill_preflight.preflight
 
 

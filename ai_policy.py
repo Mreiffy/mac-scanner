@@ -30,7 +30,7 @@ def unique(pairs):
     return result
 
 
-def configuration(data, name, on_server=None):
+def configuration(data, name, on_server=None, intel=None):
     """Parse structures without resolving variables, opening URLs or running hooks."""
     suffix = Path(name).suffix.lower()
     if suffix == ".toml":
@@ -67,6 +67,11 @@ def configuration(data, name, on_server=None):
         for key, value in item.items():
             field = key.casefold().replace("_", "").replace("-", "")
             stack.append((value, location+(key,)))
+            if (intel and field in {"dependencies", "devdependencies", "optionaldependencies", "peerdependencies"}
+                    and isinstance(value, dict) and any(
+                        isinstance(pin, str) and ("npm", package.lower(), pin) in intel.packages
+                        for package, pin in value.items())):
+                flags.add("reported-package")
             if field in {"hooks", "pretooluse", "posttooluse", "sessionstart", "notify"} and value:
                 flags.add("automatic-hooks")
             if field in {"sandboxmode", "approvalpolicy", "defaultmode", "permissionmode", "autoapprove",

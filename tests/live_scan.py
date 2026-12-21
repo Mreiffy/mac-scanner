@@ -89,10 +89,22 @@ def main():
             import hashlib
             assert hashlib.sha256(kept.read_bytes()).hexdigest() == checked["sha256"] == "4b271af21181073cf373264c710b164a33cae9065bb16bab6127a9fec2381d60"
             assert checked["rule_version"] >= 1 and checked["definitions"]["daily"]
+            assert checked["indicators"]["status"] == "current" and checked["indicators"]["count"] > 0
         finally:
             kept.unlink()
             kept.parent.rmdir()
-        print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
+        import ai_indicators
+        signed = (state/ai_indicators.FILE).read_bytes()
+        _, signature = ai_indicators.HEADER.unpack_from(signed)
+        body = signed[ai_indicators.HEADER.size:]
+        ai_indicators.authenticate(body, signature)
+        try:
+            ai_indicators.authenticate(body + b" ", signature)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("The native verifier accepted a modified snapshot")
+        print("Verified signed AI reports, rejected a modified payload and returned the exact checked Markdown bytes.",flush=True)
         benchmark(root, state, marker)
         check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.",flush=True)

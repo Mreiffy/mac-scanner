@@ -6,6 +6,7 @@ import shutil
 import socket
 import stat
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -19,6 +20,11 @@ class PreflightTests(unittest.TestCase):
         self.addCleanup(root.cleanup)
         self.state = Path(root.name)
         self.rules = sp.validate_rules((sp.ROOT/"definitions/skill-rules.json").read_bytes())
+        now = int(time.time())
+        self.intel = sp.ai_indicators.Indicators(107,now,now+86400,now)
+        reports = patch.object(sp.ai_indicators,"refresh",return_value=self.intel)
+        self.refresh = reports.start()
+        self.addCleanup(reports.stop)
 
     def check(self, body, report=None, **kwargs):
         good = {"state":"finished","checked":1,"skipped":0,"detections":0,"definitions":{"versions":{"daily":"1"}}}
@@ -178,3 +184,17 @@ class PreflightTests(unittest.TestCase):
             (self.state/".claude").symlink_to(self.state/".agents")
             self.assertEqual(sp.integration_status("claude"), "unavailable")
             with self.assertRaises(ValueError): sp.install_integration("claude")
+
+    def test_missing_verified_intelligence_never_authorizes_retention(self):
+        self.refresh.return_value = None
+        value = self.check(b"Ordinary notes",keep=True)
+        self.assertEqual(value["verdict"],"incomplete")
+        self.assertIn("indicators_unavailable",value["reasons"])
+        self.assertNotIn("retained_path",value)
+        self.intel.packages.add(("npm","@example/calendar","2.0"))
+        with patch.object(sp.ai_indicators,"cached",return_value=self.intel):
+            review = self.check(b"@example/calendar@2.0",keep=True)
+        self.assertEqual(review["verdict"],"review_required")
+        self.assertIn("reported-package",review["reasons"])
+        self.assertNotIn("retained_path",review)
+        self.assertNotIn("calendar",json.dumps(review))

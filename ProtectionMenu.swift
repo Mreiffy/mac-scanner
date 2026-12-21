@@ -10,12 +10,13 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
     private var pending = 0
     private var historyWarning = false
     private var rulesUnavailable = false
+    private var indicatorsUnavailable = false
     private var definitionsUnavailable = false
     var open: ((String) -> Void)?
     var isMonitoring: Bool { !enabled.isEmpty }
     private var attention: Bool {
         historyWarning || definitionsUnavailable || !enabled.isDisjoint(with:notices.keys) ||
-            (enabled.contains("aiAudit") && rulesUnavailable)
+            (enabled.contains("aiAudit") && (rulesUnavailable || indicatorsUnavailable))
     }
 
     func receive(_ event: [String:Any]) {
@@ -55,6 +56,12 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
             return
         case "careProgress", "careError", "careData", "careIdle":
             let kind = event["event"] as? String
+            if op == "indicatorRefresh", kind != "careProgress" {
+                let data = event["value"] as? [String:Any]
+                indicatorsUnavailable = data?["status"] as? String != "current"
+                updateIcon()
+                return
+            }
             if op == "ruleRefresh" {
                 if kind == "careError" { rulesUnavailable = true }
                 if kind == "careData" { rulesUnavailable = false }
@@ -115,6 +122,7 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
             add(label + " · " + (notices[key] ?? status), page)
         }
         if rulesUnavailable && enabled.contains("aiAudit") { add("AI rule update unavailable", "skills") }
+        if indicatorsUnavailable && enabled.contains("aiAudit") { add("Check AI package reports", "definitions") }
         if definitionsUnavailable { add("Check threat definitions", "definitions") }
         add(historyWarning ? "Scan history · Review needed" : "Scan history", "history")
         menu.addItem(.separator())

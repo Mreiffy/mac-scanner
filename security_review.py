@@ -9,6 +9,7 @@ import zipfile
 import zlib
 
 import ai_activity
+import ai_indicators
 import ai_changes
 import ai_policy
 import scanner
@@ -160,6 +161,7 @@ def local_rules(state):
 
 def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False):
     rules, source = local_rules(state)
+    intel = ai_indicators.cached(state)
     review = Review()
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
@@ -179,7 +181,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
 
         if ext == ".zip":
             try:
-                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False)
+                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False, intel=intel)
                 reasons.update(hits)
             except (ValueError, OSError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error, OverflowError):
                 reasons.add("archive-incomplete")
@@ -188,7 +190,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                 reasons.add("additional-code-or-binary")
             if not data.strip():
                 reasons.add("opaque-content")
-            sp.check_text(data, rules, reasons, path.name, server if comparison else None)
+            sp.check_text(data, rules, reasons, path.name, server if comparison else None, intel)
         if comparison and not INCOMPLETE.intersection(reasons):
             comparison.collect(path, data, info, reasons, servers, group)
             details = comparison.extras[str(path)]
@@ -206,6 +208,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
             break
     result = dict(review.result(), ruleVersion=rules["version"], source=source, policy=ai_policy.VERSION)
     result["rulesChecked"] = ai_activity.rule_date(state,rules)
+    result["indicators"] = intel.status() if intel else {"status":"unavailable"}
     if comparison:
         comparison.finish(result, save_token)
         if save_token is not None:

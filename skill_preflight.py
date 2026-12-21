@@ -25,6 +25,7 @@ import struct
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanner
 import ai_policy
+import ai_indicators
 
 ROOT = Path(__file__).resolve().parent
 FEED = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/main/definitions/skill-rules.json"
@@ -75,7 +76,7 @@ class PublicConnection(http.client.HTTPSConnection):
         raise Incomplete("connection_failed")
 
 
-def fetch(url, limit, *, feed=False, hosts=None):
+def fetch(url, limit, *, feed=False, hosts=None, origin=None):
     deadline = time.monotonic() + 45
     for _ in range(5):
         parts = endpoint(url)
@@ -83,7 +84,7 @@ def fetch(url, limit, *, feed=False, hosts=None):
             # The app can explain where the staged bytes came from. Never
             # include paths, user info, query parameters or redirect URLs.
             hosts.append(parts.hostname)
-        if feed and parts.hostname != "raw.githubusercontent.com":
+        if (feed and parts.hostname != "raw.githubusercontent.com") or (origin and parts.hostname != origin):
             raise Incomplete("unexpected_rule_source")
         path = urlunsplit(("", "", parts.path or "/", parts.query, ""))
         ca = "/etc/ssl/cert.pem"
@@ -170,7 +171,9 @@ def bundled_minimum():
     return validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
 
 
-def check_text(data, rules, findings, name="", on_server=None):
+def check_text(data, rules, findings, name="", on_server=None, intel=None):
+    if intel:
+        intel.check_bytes(data, findings)
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -183,7 +186,16 @@ def check_text(data, rules, findings, name="", on_server=None):
         findings.add("hidden-formatting")
         text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     if name.lower().endswith((".toml", ".json")):
-        findings.update(ai_policy.configuration(data, name, on_server))
+        def inspect_server(location, spec, risks, only):
+            if intel and isinstance(spec.get("args"), list):
+                for arg in spec["args"]:
+                    if isinstance(arg, str):
+                        intel.check_text(arg, findings)
+            if on_server:
+                on_server(location, spec, risks, only)
+        findings.update(ai_policy.configuration(data, name, inspect_server, intel))
+    if intel:
+        intel.check_text(text, findings)
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
@@ -197,13 +209,13 @@ def check_text(data, rules, findings, name="", on_server=None):
             findings.add(reason)
 
 
-def inspect(data, path, media, rules, require_package, members=None):
+def inspect(data, path, media, rules, require_package, members=None, intel=None):
     hits = set()
     if not zipfile.is_zipfile(io.BytesIO(data)):
         if require_package: raise Incomplete("complete_skill_zip_required")
         if not path.lower().endswith((".md",".markdown")) or media in ("text/html","application/zip") or not data.strip():
             raise Incomplete("expected_markdown_or_zip")
-        check_text(data,rules,hits,Path(path).name)
+        check_text(data,rules,hits,Path(path).name,intel=intel)
         if members is not None:
             name = Path(unquote(path)).name
             if len(name) > 255 or any(unicodedata.category(c).startswith("C") for c in name):
@@ -211,6 +223,8 @@ def inspect(data, path, media, rules, require_package, members=None):
             members.append({"name":name, "reasons":sorted(hits)})
         return "document", 1, hits
     count = size = 0
+    if intel:
+        intel.check_bytes(data, hits)
     seen, directories, files = set(), set(), set()
     manifest = False
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
@@ -259,7 +273,7 @@ def inspect(data, path, media, rules, require_package, members=None):
             if parts[-1] == "SKILL.md" and content.strip(): manifest = True
             if mode & 0o111 or Path(parts[-1]).suffix.lower() not in TEXT_FILES:
                 reasons.add("additional-code-or-binary")
-            check_text(content,rules,reasons,parts[-1])
+            check_text(content,rules,reasons,parts[-1],intel=intel)
             hits.update(reasons)
             if members is not None:
                 members.append({"name":name, "reasons":sorted(reasons)})
@@ -357,6 +371,9 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         state.mkdir(mode=0o700,parents=True,exist_ok=True)
         progress("Refreshing AI risk rules…")
         rules = current_rules(state)
+        progress("Verifying signed AI package reports…")
+        fresh = ai_indicators.refresh(state, fetch)
+        intel = fresh or ai_indicators.cached(state)
         progress("Fetching the candidate into private staging…")
         # Untrusted names are only for direct, local display. Keep them out
         # of the assistant's JSON, even for a successful check.
@@ -374,6 +391,8 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
             if event.get("phase") in stages: progress(stages[event["phase"]])
         report = scanner.run_scan("custom",[candidate],scan_event,state_dir=state,wait=True,preflight=True)
         result = {"sha256":digest,"rule_version":rules["version"],"definitions":(report.get("definitions") or {}).get("versions",{})}
+        if intel:
+            result["indicators"] = intel.status()
         if details:
             result["source"] = source
         if report["detections"]: return dict(result,verdict="blocked",reasons=["malware-signature"])
@@ -381,12 +400,21 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
             return dict(result,verdict="incomplete",reasons=["malware_check_incomplete"])
         progress("Checking Markdown and package contents…")
         members = [] if details else None
-        scope, count, hits = inspect(data,path,media,rules,require_package,members)
+        scope, count, hits = inspect(data,path,media,rules,require_package,members,intel)
+        if intel:
+            intel.check_origin(url,hits)
         if details:
             result["members"] = sorted(members,key=lambda item: (not item["reasons"],item["name"]))
-        result.update(scope=scope,files=count,reasons=sorted(hits),verdict="review_required" if hits else "no_known_matches")
+        verdict = "review_required" if hits else "no_known_matches"
+        if not fresh or not fresh.delay(int(time.time())):
+            if not hits:
+                verdict = "incomplete"
+            hits.add("indicators_unavailable")
+        result.update(scope=scope,files=count,reasons=sorted(hits),verdict=verdict)
         if keep and not hits:
             retained = work/("checked.zip" if scope == "archive" else "checked.md")
+            if hashlib.sha256(candidate.read_bytes()).hexdigest() != digest:
+                raise Incomplete("candidate_changed")
             candidate.rename(retained)
             result["retained_path"] = str(retained)
             work = None

@@ -17,7 +17,7 @@ final class CareController {
     private let window: NSWindow
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
-    private static let feeds: Set<String> = ["definitionRefresh","ruleRefresh"]
+    private static let feeds: Set<String> = ["definitionRefresh", "ruleRefresh", "indicatorRefresh"]
     static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations"]).union(localChecks).union(feeds)
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
@@ -403,7 +403,7 @@ final class CareController {
                     }
                 }
             }
-        case "definitionRefresh", "ruleRefresh":
+        case "definitionRefresh", "ruleRefresh", "indicatorRefresh":
             reply(["event":"careProgress","message":"Checking for protection updates…"])
             query(["op":op, "force":body["force"] as? Bool == true], key:key) { result in
                 reply(["event":"careData", "value":result])

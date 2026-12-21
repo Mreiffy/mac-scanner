@@ -20,6 +20,8 @@ While you opt into watching installed AI tools, Mac Scanner keeps the last 30 di
 
 ## Network connections
 
+Direct Mac Scanner also checks for official definitions between scans while running, once you have started using them. It checks for AI instruction updates from GitHub and signed public AI reports from https://threat.cafe/ at launch and on a six-hour schedule. Requests disclose normal network information such as IP address. The app requests the shared report and signature without sending local names, addresses, file hashes, findings or contents. It stores a private signed snapshot and the time of its last successful check. Matching runs on this Mac. Filtered threat.cafe data is used under https://creativecommons.org/licenses/by/4.0/.
+
 FreshClam contacts ClamAV’s update service for official threat definitions before scanning. This can send network information, software and database versions and a client identifier to the service. File contents and findings stay local.
 
 Fernwatch uses Apple’s StoreKit for prices, purchases and subscription status. Apple processes payment and account details under its own privacy policy. The app checks entitlement information locally. We do not receive card details or operate a purchase server. You can manage or cancel subscriptions in the App Store.
