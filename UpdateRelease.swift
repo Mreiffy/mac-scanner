@@ -86,11 +86,17 @@ struct UpdateRelease {
     }
 
     // The running code supplies the publisher boundary, never the release feed.
+    static let developerID = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+
     static func publisher() throws -> String {
         var code: SecCode?
         var snapshot: SecStaticCode?
         var attributes: CFDictionary?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let current = code,
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(developerID as CFString, [], &requirement) == errSecSuccess,
+              let required = requirement,
+              SecCodeCopySelf([], &code) == errSecSuccess, let current = code,
+              SecCodeCheckValidity(current, [], required) == errSecSuccess,
               SecCodeCopyStaticCode(current,[],&snapshot) == errSecSuccess, let signed = snapshot,
               SecCodeCopySigningInformation(signed,SecCSFlags(rawValue:kSecCSSigningInformation),&attributes) == errSecSuccess,
               let details = attributes as? [String:Any],

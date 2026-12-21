@@ -342,9 +342,14 @@ function retryAdvice(failure) {
   if (/cool-down|rate.limit|429/i.test(failure.message)) return "Retry after the cooldown specified by FreshClam.";
   return "Start a new scan after resolving the update error.";
 }
-function renderHealth(health) {
+function renderHealth(health,build) {
   const detail = el("health-detail");
   detail.replaceChildren();
+  if (build?.number) {
+    const arch=build.arch==="arm64" ? "Apple silicon" : build.arch==="x86_64" ? "Intel" : "";
+    detail.append(node("p",["Build "+build.number,arch,build.developerID ?
+      "Developer ID signing" : "Manual app updates"].filter(Boolean).join(" · "),"meta"));
+  }
   if (!health) {
     el("health-status").textContent = "Status unavailable";
     detail.append(node("p", "The app could not read local definition information. A scan will run a fresh check."));
@@ -856,7 +861,7 @@ window.receiveScanner = function(event) {
       break;
     case "downloadStatus": updateDownloads(event); break;
     case "enginePolicy": setAutomaticControl("keep-ready",event.enabled); break;
-    case "definitionHealth": renderHealth(event.value); break;
+    case "definitionHealth": renderHealth(event.value,event.build); break;
     case "history": setHistory(event.items, event.incomplete); break;
     case "selection":
       if (el("home").hidden) { returnToHistory = false; showScreen("home"); }

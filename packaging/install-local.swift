@@ -26,7 +26,9 @@ func build(at app: URL) throws -> Int {
     let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
     let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String:Any]
     guard plist?["CFBundleIdentifier"] as? String == identifier,
-          let number = plist?["CFBundleVersion"] as? String, let build = Int(number) else {
+          plist?["CFBundleExecutable"] as? String == "MacScanner",
+          let number = plist?["CFBundleVersion"] as? String, let build = Int(number),
+          build > 0, String(build) == number else {
         throw problem("The application identity could not be verified at " + app.path)
     }
     return build
@@ -57,8 +59,11 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
     var keepStaging = false
     defer { if !keepStaging { try? fm.removeItem(at: staging) } }
     try run("/usr/bin/ditto", [source.path, staged.path])
-    try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path])
-    guard try build(at: staged) == number else { throw problem("The staged build changed during the copy.") }
+    func checkStaging() throws {
+        try run("/usr/bin/codesign", ["--verify", "--all-architectures", "--deep", "--strict", staged.path])
+        guard try build(at: staged) == number else { throw problem("The staged build changed during installation.") }
+    }
+    try checkStaging()
 
     let state = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Mac File Scanner")
     try fm.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -88,19 +93,27 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
         break
     }
 
+    // An operation may hold a lock for hours. Verify the staged copy again
+    // before asking an open app to quit, including for a local installation.
+    if announced { try checkStaging() }
     try verify?(staged)
     let replacing = fm.fileExists(atPath: target.path)
     let installed = target.appendingPathComponent("Contents")
     let replacement = staged.appendingPathComponent("Contents")
     if replacing {
         guard try build(at: target) <= number else { throw problem("A newer build is already installed.") }
-        for app in running(at: target) {
+        let openApps = running(at: target)
+        for app in openApps {
             guard app.terminate() else { throw problem("Finish the open operation and quit Mac Scanner to update it.") }
             let deadline = Date().addingTimeInterval(10)
             while !app.isTerminated && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             guard app.isTerminated else { throw problem("Finish the open operation and quit Mac Scanner to update it.") }
         }
-        try verify?(staged)
+        if !openApps.isEmpty {
+            try checkStaging()
+            guard try build(at:target) <= number else { throw problem("A newer build is already installed.") }
+            try verify?(staged)
+        }
         try exchange(installed, replacement)
         keepStaging = true // The previous build remains recoverable through launch verification.
     } else {
@@ -108,7 +121,8 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
     }
 
     do {
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", target.path])
+        try run("/usr/bin/codesign", ["--verify", "--all-architectures", "--strict", "--deep", target.path])
+        guard try build(at:target) == number else { throw problem("The installed build did not match the prepared app.") }
         try run("/usr/bin/open", [target.path])
         let deadline = Date().addingTimeInterval(8)
         while running(at: target).isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }

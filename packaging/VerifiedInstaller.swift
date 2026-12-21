@@ -21,14 +21,17 @@ struct VerifiedInstaller {
         guard args.count == 4, let size = Int(args[2]), let binary = Bundle.main.executableURL else { throw UpdateError.invalid }
         target = binary.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard target.lastPathComponent == "Mac Scanner.app" else { throw UpdateError.untrusted }
-        requirement = "=anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"
+        requirement = "=\(UpdateRelease.developerID) and certificate leaf[subject.OU] = \"\(team)\" and notarized"
         oldBuild = try build(at:target)
         release = try UpdateRelease(version:args[1],size:size,digest:args[3],installed:Self.version(target))
         try verifyApp(target, replacement:false)
     }
 
     func verifyApp(_ app: URL, replacement: Bool) throws {
-        try run("/usr/bin/codesign", ["--verify","--strict","--deep","-R" + requirement,app.path])
+        try run("/usr/bin/codesign", ["--verify","--strict","--all-architectures","--deep","-R" + requirement,app.path])
+        // Helpers have their own signing identifiers. Bind the outer bundle
+        // separately so a different product from the same team is refused.
+        try run("/usr/bin/codesign", ["--verify","--strict","--all-architectures","-R=identifier \"\(identifier)\"",app.path])
         try run("/usr/sbin/spctl", ["--assess","--type","execute",app.path])
         let number = try build(at:app)
         if replacement {

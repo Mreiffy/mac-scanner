@@ -64,18 +64,21 @@ find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -name clamd -o -na
 codesign "${sign[@]}" "$app/Contents/MacOS/CareHelper"
 codesign "${sign[@]}" "$app/Contents/MacOS/VerifiedInstaller"
 codesign "${sign[@]}" "$app"
-codesign --verify --deep --strict "$app"
+codesign --verify --deep --strict --all-architectures "$app"
+codesign --verify --strict --all-architectures -R='identifier "io.github.mreiffy.mac-file-scanner"' "$app"
 "$runtime/clamav/bin/clamd" --config-file=/dev/null --version
 "$runtime/clamav/bin/freshclam" --config-file=/dev/null --version
 mkdir "$work/test-home"
 env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/scanner.py" health
 echo '{"op":"overview"}' | env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/care.py" | grep '"ok": true'
 if [[ $mode == --release ]]; then
+    "$runtime/python/bin/python3" -I -B tests/qualification.py "$app"
     "$runtime/python/bin/python3" -B tests/live_scan.py "$app"
-    codesign --verify --deep --strict "$app"
+    codesign --verify --deep --strict --all-architectures "$app"
     ditto -c -k --keepParent "$app" "$work/notary.zip"
     xcrun notarytool submit "$work/notary.zip" --keychain-profile "$NOTARY_PROFILE" --wait
     xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
     spctl --assess --type execute "$app"
     mkdir "$work/image"
     mv "$app" "$work/image/"
@@ -86,6 +89,8 @@ if [[ $mode == --release ]]; then
     xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait
     xcrun stapler staple "$image"
     xcrun stapler validate "$image"
+    codesign --verify --strict "$image"
+    spctl --assess --type open --context context:primary-signature "$image"
     mv "$image" build/
 else
     dest=${SCANNER_LOCAL_OUTPUT:-"build/local-$arch"}

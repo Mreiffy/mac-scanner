@@ -2,6 +2,7 @@ import Cocoa
 
 final class AppUpdates: NSObject {
     private weak var window: NSWindow?
+    private var reveal: (() -> Void)?
     private let item = NSMenuItem()
     private let automatic = NSMenuItem()
     private let settings = UserDefaults.standard
@@ -23,8 +24,9 @@ final class AppUpdates: NSObject {
         menu.addItem(automatic)
     }
 
-    func start(on window: NSWindow) {
+    func start(on window: NSWindow, reveal: @escaping () -> Void) {
         self.window = window
+        self.reveal = reveal
         checkIfDue()
         timer = Timer.scheduledTimer(withTimeInterval:3600,repeats:true) { [weak self] _ in self?.checkIfDue() }
     }
@@ -42,7 +44,10 @@ final class AppUpdates: NSObject {
         if Date().timeIntervalSince(last) >= 86400 || last > Date() { check(manual:false) }
     }
 
-    @objc private func manual() { check(manual:true) }
+    @objc private func manual() {
+        reveal?()
+        check(manual:true)
+    }
 
     private func check(manual: Bool) {
         guard !checking, installer == nil else { return }
