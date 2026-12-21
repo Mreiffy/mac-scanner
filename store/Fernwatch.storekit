@@ -42,7 +42,12 @@
           "familyShareable": false,
           "groupNumber": 2,
           "internalID": "7700000002",
-          "introductoryOffer": null,
+          "introductoryOffer": {
+            "internalID": "7700000004",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P2W"
+          },
           "localizations": [
             {
               "description": "Monitor AI changes and new files in the folders you choose.",

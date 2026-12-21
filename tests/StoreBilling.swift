@@ -32,6 +32,11 @@ final class BillingTests: XCTestCase {
               app.environment == .xcode else { XCTFail("Expected Xcode StoreKit testing"); return }
         let product = try XCTUnwrap(plans.products.first { $0.id == id })
         XCTAssertEqual(product.price, Decimal(19))
+        let intro = try XCTUnwrap(product.subscription?.introductoryOffer)
+        XCTAssertEqual(intro.paymentMode, .freeTrial)
+        XCTAssertEqual(intro.periodCount, 1)
+        XCTAssertTrue((intro.period.unit == .week && intro.period.value == 2) ||
+                      (intro.period.unit == .day && intro.period.value == 14))
         XCTAssertEqual(plans.products.first(where: { $0.isFamilyShareable })?.price, Decimal(39))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
@@ -41,6 +46,10 @@ final class BillingTests: XCTestCase {
         XCTAssertFalse(workspace.monitoring)
         await plans.buy(product)
         try await waitFor(plans,true)
+        guard case .verified(let trial) = await Transaction.latest(for:id),
+              trial.environment == .xcode, trial.offerType == .introductory else {
+            XCTFail("The Xcode purchase did not start a trial"); return
+        }
         workspace.startAI(in:folder)
         for _ in 0..<20 where workspace.checkingAI { try await Task.sleep(for:.milliseconds(100)) }
         XCTAssertEqual(workspace.aiBaseline?.files.count, 1)
@@ -66,7 +75,7 @@ final class BillingTests: XCTestCase {
               transaction.environment == .xcode else { XCTFail("Expected a simulated transaction"); return }
         try session.refundTransaction(identifier:UInt(transaction.id))
         try await waitFor(plans,false)
-        print("Verified three local products, simulated activation, expiration and refund.")
+        print("Verified three local products, local 14-day offer, AI watch, expiration and refund.")
     }
 
     @MainActor func waitFor(_ plans: Plans,_ target: Bool) async throws {

@@ -474,6 +474,13 @@ struct WorkspaceView: View {
                                 Text(product.displayPrice + (product.id.hasSuffix(".monthly") ? " / month" : " / year"))
                             }.padding(6)
                         }.buttonStyle(.borderedProminent).disabled(plans.pending)
+                        if let intro = product.subscription?.introductoryOffer,
+                           intro.paymentMode == .freeTrial, intro.periodCount == 1,
+                           (intro.period.unit == .week && intro.period.value == 2 ||
+                            intro.period.unit == .day && intro.period.value == 14) {
+                            Text("Eligible subscribers can try \(Plans.names[product.id] ?? product.displayName) for 14 days free. Apple confirms eligibility at checkout. Then \(product.displayPrice) per \(product.id.hasSuffix(".monthly") ? "month" : "year") until cancelled.")
+                                .font(.callout)
+                        }
                     }
                     if plans.products.contains(where:{ $0.id.contains(".family.") }) {
                         Text("Family annual includes Apple Family Sharing. Each person chooses their own folders.").font(.callout)
