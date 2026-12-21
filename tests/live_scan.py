@@ -204,7 +204,8 @@ try:
         assert idle["definitions"]["versions"] != repeat["definitions"]["versions"], idle
     engine.close()
     sample = home / "Downloads/notes-0.txt"
-    sample.write_bytes(sys.stdin.buffer.read())
+    marker = sys.stdin.buffer.read()
+    sample.write_bytes(marker)
     changed = run()
     assert changed["state"] == "finished" and changed["detections"] == 1, changed
     assert changed["findings"][0]["path"] == str(sample)
@@ -212,7 +213,9 @@ try:
     import inspection_benchmark
     comparison = inspection_benchmark.compare(scanner, home, engine.endpoint)
     assert not changed.get("no_reload") and engine.endpoint is not None
-    print(json.dumps([first, repeat["timing"], idle["timing"], changed["timing"], comparison]))
+    engine.close()
+    volume = inspection_benchmark.volume(scanner,home,marker)
+    print(json.dumps([first, repeat["timing"], idle["timing"], changed["timing"], comparison, volume]))
 finally:
     engine.close()
 """
@@ -240,7 +243,7 @@ finally:
                 worker.terminate()
                 worker.wait()
         output.seek(0)
-        report, repeat, idle, changed, comparison = json.load(output)
+        report, repeat, idle, changed, comparison, volume = json.load(output)
     assert worker.returncode == 0 and report["state"] == "finished" and report["checked"] == 67, report
     assert report["detections"] == report["skipped"] == 0, report
     model = subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
@@ -252,11 +255,20 @@ finally:
                    f"Daily definitions {report['definitions']['versions']['daily']}.")
     print(measurement, flush=True)
     print("Inspection benchmark (520 files, warm engine, 5 trials per mode)", json.dumps(comparison),flush=True)
+    print("4096-file whole checks (seconds)",json.dumps(volume),flush=True)
     print("Quick scan phase timings", json.dumps(report["timing"]),flush=True)
     print("After idle release",json.dumps(idle),flush=True)
     print("After replacement",json.dumps(changed),flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("### 4,096 nested text files",file=summary)
+            print("Elapsed time includes the pre-scan definition check, engine preparation and report. "
+                  "The changed run places harmless EICAR in one data file and a separate resource fork.",file=summary)
+            print("| Run | Seconds | Reverified | Detected | Engine load (s) |",file=summary)
+            print("| --- | ---: | ---: | ---: | ---: |",file=summary)
+            for phase,r in volume.items():
+                print(f"| {phase} | {r['wall']} | {r['verified']} | {r['matches']} | {r['load']} |",file=summary)
+            print("",file=summary)
             print("After idle release",json.dumps(idle),file=summary)
             print("Changed file after idle",json.dumps(changed),file=summary)
             print("### Local scan fixtures\n\n"+measurement+"\n",file=summary)

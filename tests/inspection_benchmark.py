@@ -32,3 +32,58 @@ def compare(scanner, home, endpoint):
             if iteration:
                 times[mode].append(round(1000*duration,2))
     return {"workers":workers, "ms":times, "median_ms":{k:statistics.median(v) for k,v in times.items()}}
+
+
+def volume(scanner, home, marker):
+    """Compare whole checks, including definition confirmation and engine startup."""
+    # Controlled nested text tree, not a claim about a whole Mac. Use a fresh
+    # window engine for the first run and no engine in memory before each repeat.
+    folder = Path(home)/"volume-test"
+    folder.mkdir()
+    count = 4096
+    for group in range(64):
+        parent = folder/str(group)
+        parent.mkdir()
+        for index in range(64):
+            line = f"Agenda for project {group}/{index}. Review the budget and next steps.\n"
+            (parent/f"{index}.txt").write_text(line*64)
+
+    engine = scanner.WindowEngine()
+    results = {}
+
+    def run(phase, matches):
+        engine.close()
+        started = time.monotonic()
+        report = scanner.run_scan("quick",[folder],lambda _:None,window_engine=engine)
+        wall = time.monotonic() - started
+        assert report["state"] == "finished" and report["definitions"], report
+        assert report["checked"] == count and not report["skipped"], report
+        assert report["detections"] == len(matches), report
+        assert {Path(f["path"]) for f in report["findings"]} == matches, report
+        timing = report["timing"]
+        results[phase] = {
+            "wall":round(wall,3), "verified":timing["reused"], "matches":report["detections"],
+            "files":report["checked"], "bytes":timing["bytes"], "update":timing["update"],
+            "load":round(timing["load"]+timing.get("deferredLoad",0),3),
+            "inspection":timing["seconds"], "no_reload":report.get("no_reload",False),
+        }
+        return report
+
+    try:
+        first = run("cold",set())
+        assert first["timing"]["reused"] == 0
+        repeated = run("idle",set())
+        if repeated.get("no_reload"):
+            assert repeated["timing"]["reused"] == count and engine.endpoint is None
+        else:
+            assert repeated["definitions"]["versions"] != first["definitions"]["versions"]
+        changed = folder/"45/37.txt"
+        fork = folder/"58/21.txt"
+        changed.write_bytes(marker)
+        (fork/"..namedfork/rsrc").write_bytes(marker)
+        final = run("changed",{changed,fork})
+        assert not final.get("no_reload")
+        assert any(f["path"] == str(fork) and "resource fork" in f["reason"] for f in final["findings"])
+        return results
+    finally:
+        engine.close()
