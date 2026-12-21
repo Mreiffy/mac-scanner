@@ -99,7 +99,7 @@
           <div class="feed-note"><strong>AI instructions</strong><p id="rules-note">Checking the rule feed…</p></div>
           <div class="feed-note"><strong>AI package reports</strong><p id="indicators-note">Verifying the signature…</p></div>
           <div class="refresh-row">
-            <button type="button" id="refresh-protection" class="secondary">Check for updates</button>
+            <button type="button" id="refresh-protection" class="secondary">Refresh protection</button>
             <span class="meta" id="refresh-status" role="status">Every six hours while running</span>
           </div>
         </div>
@@ -127,6 +127,22 @@
       <div class="automatic-option"><div><strong>Keep scanner ready</strong>
         <p id="engine-description">Start repeat scans faster. Keep ClamAV in memory for up to 5 minutes after a scan instead of 30 seconds. Can use over 1 GB of memory.</p></div>
         <button id="keep-ready" class="secondary" role="switch" aria-label="Keep scanner ready" aria-describedby="engine-description" aria-checked="false" disabled>Off</button>
+      </div>
+    </div>
+    <h2 class="section-heading">Mac Scanner updates</h2>
+    <div id="version-card">
+      <div class="release-check">
+        <div><strong id="release-status" role="status">Reading app version…</strong>
+          <p id="release-time">App updates are separate from threat definitions.</p></div>
+        <button id="release-check" class="secondary" disabled>Check now</button>
+      </div>
+      <div class="automatic-option"><div><strong>Check daily</strong>
+        <p id="daily-update-note">Look for new public releases on GitHub while Mac Scanner is running.</p></div>
+        <button id="release-daily" class="secondary" role="switch" aria-label="Check for app updates daily" aria-describedby="daily-update-note" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong id="install-mode">App installation</strong>
+        <p id="install-note">Checking whether this copy supports verified updates.</p></div>
+        <button id="release-install" class="secondary" role="switch" aria-label="Install verified updates on quit" aria-describedby="install-note" aria-checked="false" disabled hidden>Off</button>
       </div>
     </div>
   </section>

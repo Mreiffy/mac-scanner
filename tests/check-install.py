@@ -22,8 +22,40 @@ with tempfile.TemporaryDirectory() as tmp:
     unsigned = subprocess.run([target / "Contents/MacOS/VerifiedInstaller", "2.0.0", "1", "f"*64],
                               env=env,capture_output=True,text=True,timeout=10)
     assert unsigned.returncode != 0 and "Developer ID required" in unsigned.stderr
+    unsigned = subprocess.run([target/"Contents/MacOS/VerifiedInstaller","2.0.0","1","f"*64,"--after-quit"],
+                              env=env,capture_output=True,text=True,timeout=10)
+    assert unsigned.returncode != 0 and "Developer ID required" in unsigned.stderr
     assert (target / "Contents").stat().st_ino == contents_identity
     command = ["/usr/bin/xcrun", "swift", "packaging/install-local.swift"]
+    # Exercise the local swap primitive in isolation. The production installer
+    # above must reject this same ad hoc fixture before it touches the network.
+    harness = root/"main.swift"
+    harness.write_text(Path("packaging/install-local.swift").read_text().split("#if SCANNER_UPDATER")[0]+"""
+    let args = CommandLine.arguments
+    let target = URL(fileURLWithPath:args[2])
+    do {
+        try install(URL(fileURLWithPath:args[1]),at:target,afterQuit:true,verifyInstalled:{ _ in
+            if args[3] == "rollback" { throw problem("fixture rollback") }
+        })
+        if !running(at:target).isEmpty { exit(2) }
+    } catch {
+        print(error.localizedDescription)
+        exit(1)
+    }
+    """)
+    executable = root/"closed-test"
+    subprocess.run(["xcrun","swiftc",harness,"-o",executable],check=True)
+    def closed(case,expected,message=""):
+        result = subprocess.run([executable,source,target,case],env=env,timeout=40,capture_output=True,text=True)
+        assert result.returncode == expected and message in result.stdout, (result.stdout,result.stderr)
+    with (state/"preflight-scan.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        closed("busy",1,"Update deferred")
+    closed("rollback",1,"fixture rollback")
+    assert (target/"Contents").stat().st_ino == contents_identity
+    closed("closed",0,"Installed Mac Scanner")
+    assert target.stat().st_ino == alias_identity and sentinel.read_text() == "keep"
+    contents_identity = (target/"Contents").stat().st_ino
     # Only the disposable copy is touched. An older but otherwise valid build
     # must be refused before the current installation is stopped or swapped.
     older = root / "older/Mac Scanner.app"
@@ -70,6 +102,8 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["/usr/bin/ditto", source, bad], check=True)
     (bad / "Contents/Resources/ui/app.js").write_text("damaged fixture")
     installed = (target / "Contents").stat().st_ino
+    closed("reopened",1,"Update deferred")
+    assert (target/"Contents").stat().st_ino == installed
     assert subprocess.run([*command, bad, target], env=env).returncode != 0
     assert (target / "Contents").stat().st_ino == installed
     subprocess.run(["/usr/bin/osascript", "-e", 'on run argv', "-e",

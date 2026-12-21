@@ -3,10 +3,11 @@ import Security
 import CryptoKit
 
 enum UpdateError: LocalizedError {
-    case unavailable, invalid, wrongMac, untrusted, download
+    case unavailable, invalid, wrongMac, untrusted, download, rateLimited
     var errorDescription: String? {
         switch self {
         case .unavailable: return "No public Mac Scanner release is available yet."
+        case .rateLimited: return "GitHub temporarily limited update requests. Try again in an hour."
         case .invalid: return "The release information couldn’t be verified. No update was installed."
         case .wrongMac: return "This release has no verified disk image for this Mac."
         case .untrusted: return "Automatic installation requires a notarized Mac Scanner release from the same Developer ID team. Local builds must be updated manually."
@@ -15,7 +16,7 @@ enum UpdateError: LocalizedError {
     }
 }
 
-struct UpdateRelease {
+struct UpdateRelease: Equatable {
     #if arch(arm64)
     static let arch = "arm64"
     #else
@@ -88,12 +89,13 @@ struct UpdateRelease {
     // The running code supplies the publisher boundary, never the release feed.
     static let developerID = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
 
-    static func publisher() throws -> String {
+    static func publisher(notarized: Bool = false) throws -> String {
         var code: SecCode?
         var snapshot: SecStaticCode?
         var attributes: CFDictionary?
         var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(developerID as CFString, [], &requirement) == errSecSuccess,
+        let policy = developerID + (notarized ? " and notarized" : "")
+        guard SecRequirementCreateWithString(policy as CFString, [], &requirement) == errSecSuccess,
               let required = requirement,
               SecCodeCopySelf([], &code) == errSecSuccess, let current = code,
               SecCodeCheckValidity(current, [], required) == errSecSuccess,
@@ -109,6 +111,29 @@ struct UpdateRelease {
     static func allowsRedirect(_ url: URL) -> Bool {
         url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil &&
         ["release-assets.githubusercontent.com","objects.githubusercontent.com"].contains(url.host ?? "")
+    }
+
+    static func canReplace(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let parent = url.deletingLastPathComponent()
+        let folders = fm.urls(for:.applicationDirectory,in:[.localDomainMask,.userDomainMask])
+        return url.lastPathComponent == "Mac Scanner.app" &&
+            url.resolvingSymlinksInPath().path == url.standardizedFileURL.path &&
+            folders.contains(where:{ $0.standardizedFileURL.path == parent.standardizedFileURL.path }) &&
+            fm.isWritableFile(atPath:parent.path) && fm.isWritableFile(atPath:url.path)
+    }
+
+    static func permitsInstall(on team: String?, consent: String?, daily: Bool) -> Bool {
+        guard let team = team, !team.isEmpty else { return false }
+        return daily && consent == team
+    }
+
+    static func metadataError(_ response: HTTPURLResponse) -> UpdateError? {
+        if response.statusCode == 404 { return .unavailable }
+        if response.statusCode == 429 || (response.statusCode == 403 &&
+            (response.value(forHTTPHeaderField:"X-RateLimit-Remaining") == "0" ||
+             response.value(forHTTPHeaderField:"Retry-After") != nil)) { return .rateLimited }
+        return response.statusCode == 200 ? nil : .download
     }
 }
 
@@ -129,6 +154,8 @@ final class ReleaseTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Se
         config.timeoutIntervalForResource = metadata ? 30 : 600
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpAdditionalHeaders = ["User-Agent":"Mac-Scanner-Updates/1"]
         let session = URLSession(configuration:config,delegate:self,delegateQueue:nil)
         session.downloadTask(with:release?.image ?? UpdateRelease.latest).resume()
         session.finishTasksAndInvalidate()
@@ -151,7 +178,8 @@ final class ReleaseTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Se
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         delivered = true
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode
-        if status == 404 && metadata { receive(.failure(UpdateError.unavailable)); return }
+        if metadata, let response = downloadTask.response as? HTTPURLResponse,
+           let error = UpdateRelease.metadataError(response) { receive(.failure(error)); return }
         guard status == 200, let size = try? location.resourceValues(forKeys:[.fileSizeKey]).fileSize,
               size > 0, size <= limit, metadata || size == limit else { receive(.failure(UpdateError.download)); return }
         receive(.success(location))

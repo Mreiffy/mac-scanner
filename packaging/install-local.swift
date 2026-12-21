@@ -46,7 +46,8 @@ func exchange(_ a: URL, _ b: URL) throws {
     }
 }
 
-func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = nil) throws {
+func install(_ source: URL, at target: URL, afterQuit: Bool = false,
+             verifyInstalled: ((URL) throws -> Void)? = nil, verify: ((URL) throws -> Void)? = nil) throws {
     guard target.lastPathComponent == "Mac Scanner.app", source.resolvingSymlinksInPath() != target.resolvingSymlinksInPath() else {
         throw problem("Choose the prepared build and a separate Mac Scanner installation.")
     }
@@ -79,6 +80,7 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
         for (index, lock) in locks.enumerated() {
             if flock(lock, LOCK_EX | LOCK_NB) == 0 { continue }
             guard errno == EWOULDBLOCK else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            if afterQuit { throw problem("Another operation is running. Update deferred.") }
             // Let unrelated work continue while the installer waits for this resource.
             for held in locks.prefix(index) { flock(held, LOCK_UN) }
             if !announced {
@@ -98,11 +100,13 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
     if announced { try checkStaging() }
     try verify?(staged)
     let replacing = fm.fileExists(atPath: target.path)
+    if afterQuit && !replacing { throw problem("The original installation is unavailable.") }
     let installed = target.appendingPathComponent("Contents")
     let replacement = staged.appendingPathComponent("Contents")
     if replacing {
         guard try build(at: target) <= number else { throw problem("A newer build is already installed.") }
         let openApps = running(at: target)
+        if afterQuit && !openApps.isEmpty { throw problem("The app reopened. Update deferred.") }
         for app in openApps {
             guard app.terminate() else { throw problem("Finish the open operation and quit Mac Scanner to update it.") }
             let deadline = Date().addingTimeInterval(10)
@@ -123,15 +127,18 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
     do {
         try run("/usr/bin/codesign", ["--verify", "--all-architectures", "--strict", "--deep", target.path])
         guard try build(at:target) == number else { throw problem("The installed build did not match the prepared app.") }
-        try run("/usr/bin/open", [target.path])
-        let deadline = Date().addingTimeInterval(8)
-        while running(at: target).isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-        guard !running(at: target).isEmpty else { throw problem("macOS could not launch the installed build.") }
+        try verifyInstalled?(target)
+        if !afterQuit {
+            try run("/usr/bin/open", [target.path])
+            let deadline = Date().addingTimeInterval(8)
+            while running(at: target).isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+            guard !running(at: target).isEmpty else { throw problem("macOS could not launch the installed build.") }
+        }
     } catch {
         if replacing {
             try exchange(installed, replacement)
             keepStaging = false
-            try? run("/usr/bin/open", [target.path])
+            if !afterQuit { try? run("/usr/bin/open", [target.path]) }
         }
         throw error
     }
@@ -141,7 +148,7 @@ func install(_ source: URL, at target: URL, verify: ((URL) throws -> Void)? = ni
             keepStaging = false
         } catch { print("Previous build retained at " + staged.path) }
     }
-    print("Installed and opened Mac Scanner build \(number) at " + target.path)
+    print((afterQuit ? "Installed" : "Installed and opened") + " Mac Scanner build \(number) at " + target.path)
 }
 
 #if SCANNER_UPDATER
@@ -150,11 +157,15 @@ guard (try? UpdateRelease.publisher()) != nil else {
     fputs("Developer ID required for app updates.\n", stderr)
     exit(1)
 }
-_ = NSApplication.shared
-NSApp.setActivationPolicy(.accessory)
+let quiet = CommandLine.arguments.last == "--after-quit"
+if !quiet {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+}
 do {
     try VerifiedInstaller().perform()
 } catch {
+    if quiet { exit(1) }
     let alert = NSAlert()
     alert.messageText = "The update could not be completed"
     alert.informativeText = error.localizedDescription

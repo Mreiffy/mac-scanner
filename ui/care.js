@@ -31,6 +31,39 @@ function setAutomaticControl(id, enabled) {
   button.setAttribute("aria-checked", String(enabled));
   button.textContent = enabled ? "On" : "Off";
 }
+for (const [id,op] of [["release-check","check"],["release-daily","daily"],["release-install","onQuit"]]) {
+  el(id).onclick=()=>send("appUpdate",{op});
+}
+function showAppUpdates(event) {
+  const status=event.status, check=el("release-check");
+  const labels={
+    never:"No app check yet", checking:"Checking for a new version…", verifying:"Verifying the update…",
+    noRelease:"No public release yet", current:"No newer release available",
+    available:event.version ? "Version "+event.version+" available" : "New release available",
+    deferred:"Installation deferred", rateLimited:"GitHub temporarily limited requests",
+    failed:"Couldn’t check for updates", invalid:"Unverified release information", wrongMac:"No compatible update for this Mac"
+  };
+  const failed=["rateLimited","failed","invalid","wrongMac","deferred"].includes(status);
+  const retry=event.daily && ["rateLimited","failed","deferred"].includes(status);
+  el("release-status").textContent=labels[status] || "Status unavailable";
+  el("release-status").dataset.warning=String(failed);
+  const info=["Installed "+event.installed];
+  if (event.checked) info.push((failed ? "Attempted " : "Checked ")+stamp(event.checked));
+  if (retry) info.push("Retrying in about an hour");
+  if (event.onQuit && status==="available" && event.version) info.push("Scheduled for quit");
+  el("release-time").textContent=info.join(" · ");
+  check.disabled=["checking","verifying"].includes(status);
+  check.textContent=status==="available" ? "Review update…" : "Check now";
+  setAutomaticControl("release-daily",event.daily);
+  setAutomaticControl("release-install",event.onQuit);
+  el("release-install").hidden=!event.eligible;
+  el("release-install").disabled=!event.eligible || !event.daily;
+  el("install-mode").textContent=event.eligible ? "Install on quit" : "Manual installation";
+  el("install-note").textContent=event.eligible ? event.daily ?
+    "Install only verified, notarized updates from this publisher after you quit." :
+    "Enable daily checks to use this option." :
+    "Automatic installation requires a notarized release in a writable Applications folder. Threat definitions still update automatically.";
+}
 for (const [id,action] of [["open-at-login","openAtLogin"],["daily-quick","schedule"],["watch-downloads","watchDownloads"],["keep-ready","keepReady"]]) {
   const button = el(id);
   button.onclick = () => {

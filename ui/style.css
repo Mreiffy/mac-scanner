@@ -182,7 +182,11 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 #workload, #scan-rate { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
 #workload { margin-top: 12px; }
 #scan-rate { color: var(--green); font-weight: 650; }
-#automatic-scans { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 0 17px; }
+#automatic-scans, #version-card { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 0 17px; }
+.release-check { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 14px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.release-check div { flex: 1 1 195px; }
+.release-check p { font-size: 13px; margin: 4px 0 0; color: var(--muted); }
+#release-status[data-warning=true] { color: #8c4316; }
 .automatic-option { padding: 14px 0; font-size: 14px; }
 .automatic-option + .automatic-option { border-top: 1px solid var(--line); }
 .automatic-option p { font-size: 13px; color: var(--muted); margin: 3px 0 0; }
