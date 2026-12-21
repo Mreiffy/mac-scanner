@@ -88,10 +88,15 @@
       <div class="protection-link" id="startupAudit-card"><strong>Startup &amp; add-ons</strong><button class="text-button">Review changes</button></div>
     </div>
     <h2 class="section-heading">Scan settings</h2>
+    <p class="monitor-help">When watching for changes, Mac Scanner stays in the menu bar after you close this window. Quit to stop monitoring.</p>
     <div id="automatic-scans">
       <div class="automatic-option"><div><strong>New downloads</strong>
-        <p id="download-description" role="status">Check new and changed files in Downloads while Mac Scanner is open.</p></div>
+        <p id="download-description" role="status">Check new files in Downloads after they settle.</p></div>
         <button id="watch-downloads" class="secondary" role="switch" aria-label="Scan new downloads" aria-describedby="download-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Open at login</strong>
+        <p id="login-description">Start Mac Scanner and resume enabled checks when you sign in.</p></div>
+        <button id="open-at-login" class="secondary" role="switch" aria-label="Open at login" aria-describedby="login-description" aria-checked="false" disabled>Off</button>
       </div>
       <div class="automatic-option"><div><strong>Daily Quick Scan</strong>
         <p id="daily-description">Scan at 9 AM local time while you’re signed in.</p></div>

@@ -5,6 +5,7 @@
 - **AI security** explains what a skill or integration can do. Check the source, restrict its permissions and remove unnecessary tools from your assistant’s settings. A warning alone does not establish malware. If a configuration is incomplete, inspect it manually before enabling it.
 - **Startup & add-ons** shows requested extension permissions and launch definitions. Investigate unexpected changes in the original app or browser. Save a new comparison only after reviewing the items.
 - **Scan before opening** checks a selected file and leaves it closed. New downloads are monitored only while the direct app is running and the setting is enabled. If a report is incomplete, resolve the access or definition problem and check again before use.
+- **Menu bar shield** appears when you enable monitoring. Closing the window leaves checks running. Select the shield or click the Dock icon to reopen. Quit to stop. Enable **Open at login** under Scan settings if you want macOS to start the app at sign-in.
 - **Keep scanner ready** can reduce waiting between scans. Turn it off under Scan settings to release idle memory. A first scan still needs to load the databases.
 - **App updates** require the same publisher and Apple verification. If verification fails, keep the current installation. Local builds require a manual rebuild. Never disable Gatekeeper to work around an update error.
 

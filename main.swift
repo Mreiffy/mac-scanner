@@ -14,6 +14,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         var automatic = false
     }
     private let appUpdates = AppUpdates()
+    private let protection = ProtectionMenu()
     private let downloads = DownloadWatcher()
     private var retries = DownloadRetries()
     private var activeDownloads: [String]?
@@ -88,6 +89,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         care.didFinish = { [weak self] in self?.finishQuitIfIdle() }
+        protection.open = { [weak self] page in self?.showWindow(page) }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(didWake),
+            name:NSWorkspace.didWakeNotification, object:nil)
         downloads.onChange = { [weak self] snapshot in self?.receiveDownloads(snapshot) }
         window.title = "Mac Scanner"
         window.minSize = NSSize(width: 610, height: 450)
@@ -166,6 +170,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     private func send(_ event: [String: Any]) {
+        protection.receive(event)
         // WebKit serializes native values as arguments; filenames never become script source.
         web.callAsyncJavaScript("window.receiveScanner(event)", arguments: ["event": event], in: nil, in: .page) { _ in }
     }
@@ -225,7 +230,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard message.frameInfo.isMainFrame, message.webView === web,
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","watchDownloads","keepReady"].contains(action) {
+        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","openAtLogin","watchDownloads","keepReady"].contains(action) {
             if action == "care" { send(["event":"careError", "op":body["op"] ?? "", "requestID":body["requestID"] ?? "", "message":"Mac Scanner is closing."]) }
             else { error("Mac Scanner is closing.") }
             return
@@ -240,9 +245,17 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             sendHistory()
             sendDefinitionHealth()
             send(DailyScan.status())
+            send(OpenAtLogin.status())
             if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
         case "localChecks": showLocalChecks()
-        case "scheduleStatus": send(DailyScan.status())
+        case "scheduleStatus":
+            send(DailyScan.status())
+            send(OpenAtLogin.status())
+        case "openAtLogin":
+            guard let enabled = body["enabled"] as? Bool else { return }
+            do { try OpenAtLogin.set(enabled) }
+            catch { self.error("Could not change Open at login. Review Mac Scanner in System Settings → Login Items.") }
+            send(OpenAtLogin.status())
         case "keepReady":
             guard let enabled = body["enabled"] as? Bool else { return }
             UserDefaults.standard.set(enabled, forKey:"keepReady")
@@ -413,7 +426,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             self.recoverPriority()
                             self.worker = nil
                             if let report = event["report"] as? [String:Any], report["automatic"] as? Bool == true,
-                               (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive {
+                               (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive || !self.window.isVisible {
                                 NSApp.requestUserAttention(.informationalRequest)
                             }
                             self.finishDownloads(event["report"] as? [String:Any])
@@ -537,7 +550,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             finishDownloads(report)
         }
         send(event)
-        if (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive {
+        if (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive || !self.window.isVisible {
             NSApp.requestUserAttention(.informationalRequest)
         }
         sendHistory()
@@ -639,8 +652,32 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
+    @objc private func didWake() {
+        guard ready, !awaitingQuit, !care.removingSelf else { return }
+        if watchesDownloads { downloads.refresh() }
+        care.pollProtection()
+    }
+
+    private func showWindow(_ page: String = "open") {
+        guard !awaitingQuit else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        if ready && page != "open" { send(["event":"monitorPage", "page":page]) }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        NSApp.terminate(nil)
+        guard !awaitingQuit, sender.attachedSheet == nil else { return false }
+        if protection.isMonitoring {
+            sender.orderOut(nil)
+        } else {
+            NSApp.terminate(nil)
+        }
         return false
     }
 

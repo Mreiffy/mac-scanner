@@ -91,6 +91,7 @@ func verifyScannerWindow() {
     var checkedPicker = false
     var checkedLocalReview = false
     var testingMonitor = false
+    var monitoringHidden = false
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         let now = ProcessInfo.processInfo.systemUptime
@@ -152,6 +153,15 @@ func verifyScannerWindow() {
             return
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
+        if monitoringHidden {
+            guard web.window?.isVisible == false else { print("Close did not hide the monitored window"); exit(1) }
+            guard FileManager.default.fileExists(atPath:home.appendingPathComponent("watch-attempted").path) else { return }
+            guard let app = NSApp.delegate as? ScannerApp,
+                  app.applicationShouldHandleReopen(NSApp, hasVisibleWindows:false),
+                  web.window?.isVisible == true else { print("Could not reopen the monitoring window"); exit(1) }
+            monitoringHidden = false
+            print("A download started a scan with the window closed. The same window reopened.")
+        }
         let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
         let quarantining = FileManager.default.fileExists(atPath:home.appendingPathComponent("quarantine-started").path)
         let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
@@ -627,6 +637,9 @@ func verifyScannerWindow() {
                         try snapshot.changes(in:folder)
                         app?.receiveDownloads(snapshot)
                     } else if marker == "settle-download" {
+                        web.window?.performClose(nil)
+                        monitoringHidden = true
+                        NSWorkspace.shared.notificationCenter.post(name:NSWorkspace.didWakeNotification, object:NSWorkspace.shared)
                         // The actual OS event and second observation must arrive
                         // before the fallback poll. Do not inject a snapshot.
                         try Data("Fixture".utf8).write(to:folder.appendingPathComponent("watch-test.txt"),options:.withoutOverwriting)

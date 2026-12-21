@@ -80,7 +80,7 @@ final class AppUpdates: NSObject {
                 alert.informativeText = "You’re running version \(installed). No newer release is available."
             }
         } catch { alert.informativeText = error.localizedDescription }
-        guard let window = window, window.attachedSheet == nil, manual || (accept != nil && automatic.state == .on && NSApp.isActive) else { return }
+        guard let window = window, window.isVisible, window.attachedSheet == nil, manual || (accept != nil && automatic.state == .on && NSApp.isActive) else { return }
         alert.beginSheetModal(for:window) { choice in
             if choice == .alertSecondButtonReturn { accept?() }
         }
