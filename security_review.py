@@ -8,6 +8,7 @@ import unicodedata
 import zipfile
 import zlib
 
+import ai_activity
 import ai_changes
 import ai_policy
 import scanner
@@ -157,7 +158,7 @@ def local_rules(state):
     return floor, "bundled"
 
 
-def review_ai(state, home, selection=None, *, session=None, save_token=None):
+def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False):
     rules, source = local_rules(state)
     review = Review()
     home = home.resolve()
@@ -204,8 +205,10 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None):
         if review.limited:
             break
     result = dict(review.result(), ruleVersion=rules["version"], source=source, policy=ai_policy.VERSION)
+    result["rulesChecked"] = ai_activity.rule_date(state,rules)
     if comparison:
         comparison.finish(result, save_token)
         if save_token is not None:
-            return review_ai(state, home)
+            return review_ai(state, home, watching=watching)
+        ai_activity.attach(state, result, comparison.files, watching)
     return result

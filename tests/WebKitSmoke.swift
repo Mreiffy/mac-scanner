@@ -140,7 +140,7 @@ func verifyScannerWindow() {
                 for child in root.subviews { if let b = button(child, title:title) { return b } }
                 return nil
             }
-            if let view = sheet.contentView, let done = button(view,title:"Done") ?? button(view,title:"Save comparison") {
+            if let view = sheet.contentView, let done = button(view,title:"Done") ?? button(view,title:"Save comparison") ?? button(view,title:"Clear history") {
                 done.performClick(nil)
             } else if let view = sheet.contentView,
                let confirm = button(view,title:"Quarantine file") ?? button(view,title:"Restore file") {
@@ -274,7 +274,7 @@ func verifyScannerWindow() {
           if (!window.audited) {
             if (!window.auditStarted) {
               document.querySelector('#aiAudit-card button').click();
-              document.querySelector('#aiAudit-action').click();
+              document.querySelector('#aiAudit-watch').click();
               window.auditStarted = true;
               return false;
             }
@@ -295,6 +295,9 @@ func verifyScannerWindow() {
             if (!window.comparedConnection) {
               if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
                 throw Error("Missing changed-connection details");
+              if (ai.activity?.length!==2 || !document.querySelector("#aiAudit-result .risk-entry[open]") ||
+                  !document.querySelector("#ai-history") || JSON.stringify(ai.activity).includes(".mcp.json"))
+                throw Error("Missing redacted change history or collapsed finding");
               const first = document.querySelector("#aiAudit-result .connection");
               if (!first.textContent.includes("New") || !first.textContent.includes("Connection 2") ||
                   review.includes("Quarantine settings") || review.includes("second-fixture")) throw Error("Incorrect AI change");
@@ -310,6 +313,17 @@ func verifyScannerWindow() {
               return false;
             }
             if (!ai.savedReference || ai.changes || ai.flagged !== 1 || !review.includes("Replace comparison")) return false;
+            if (!window.clearingHistory) {
+              const activity = document.querySelector("#ai-history");
+              if (!activity) throw Error("No AI history after saving");
+              activity.open=true;
+              activity.querySelector("button").click();
+              window.clearingHistory=true;
+              return false;
+            }
+            if (ai.activity.length || document.querySelector("#ai-history")) return false;
+            if (!ai.savedReference || !ai.flagged) throw Error("Clearing erased comparison or warnings");
+            if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();
             window.audited = true;
           }
           if (!window.startupChecked) {

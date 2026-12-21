@@ -230,7 +230,8 @@ final class CareController {
             return
         }
         let key: String
-        if Self.checks.contains(op) { key = op }
+        if op == "clearAIHistory" { key = "aiAudit" }
+        else if Self.checks.contains(op) { key = op }
         else if let id = body["requestID"] as? String, UUID(uuidString:id) != nil { key = id }
         else { return }
         guard !pending.contains(key) else { return }
@@ -243,11 +244,21 @@ final class CareController {
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
         switch op {
+        case "clearAIHistory":
+            guard window.attachedSheet == nil else { fail("Close the current dialog first."); return }
+            confirm(key:key, title:"Clear AI change history?",
+                    body:"This removes the local summaries. Saved comparisons, current warnings and quarantine stay in place. An active watch will record future checks.",
+                    button:"Clear history") {
+                self.query(["op":op], key:key) { _ in reply(["event":"careIdle","historyCleared":true]) }
+            }
         case "aiAudit", "aiSelection", "beforeOpening", "startupAudit":
             let saving = monitors.contains(op) && body["saveReference"] as? Bool == true
             func review(_ paths: [String]) {
                 var request: [String:Any] = ["op":op,"paths":paths]
-                if op == "aiAudit" { request["session"] = self.aiSession }
+                if op == "aiAudit" {
+                    request["session"] = self.aiSession
+                    request["watching"] = UserDefaults.standard.bool(forKey:"watch-aiAudit")
+                }
                 if saving {
                     guard let token = self.baselineTokens[key] else { fail("Complete another check first."); return }
                     request["baseline"] = token

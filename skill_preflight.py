@@ -147,6 +147,13 @@ def current_rules(state):
                 if remote["version"] < known["version"] or (remote["version"] == known["version"] and remote != known):
                     raise Incomplete("rule_feed_rollback")
             if not cache.exists() or previous != remote: scanner.atomic(cache,remote)
+            # Record a successful comparison even if the rules did not change.
+            # A missing receipt must never disable a verified preflight.
+            try:
+                from ai_changes import digest
+                scanner.atomic(state/"ai-rule-check.json", {"digest":digest(remote), "checked":scanner.now()})
+            except OSError:
+                pass
         return remote
     except (ValueError,OSError,http.client.HTTPException):
         raise Incomplete("rule_refresh_failed") from None
