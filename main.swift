@@ -122,7 +122,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        appUpdates.start(on:window)
+        appUpdates.start(on:window) { [weak self] in self?.showWindow() }
     }
 
     @objc private func showLocalChecks() {
@@ -178,6 +178,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private func scanError(_ message: String) { send(["event":"scanError", "message":message]) }
     private func error(_ message: String) { send(["event": "error", "message": message]) }
 
+    // Read the identity from this process once, on the health worker queue.
+    private static let buildInfo: [String:Any] = [
+        "number":Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "",
+        "arch":UpdateRelease.arch,
+        "developerID":(try? UpdateRelease.publisher()) != nil
+    ]
+
     private func sendDefinitionHealth() {
         if readingHealth { refreshHealthAgain = true; return }
         readingHealth = true
@@ -196,6 +203,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     event = ["event": "definitionHealth", "value": health]
                 }
             } catch { /* The window shows a health-read error and still permits a fresh scan. */ }
+            event["build"] = Self.buildInfo
             let result = event
             DispatchQueue.main.async {
                 self.readingHealth = false

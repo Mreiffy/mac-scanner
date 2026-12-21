@@ -1,6 +1,7 @@
 """Verify in-place upgrades on a disposable macOS runner."""
 import fcntl
 import os
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +24,33 @@ with tempfile.TemporaryDirectory() as tmp:
     assert unsigned.returncode != 0 and "Developer ID required" in unsigned.stderr
     assert (target / "Contents").stat().st_ino == contents_identity
     command = ["/usr/bin/xcrun", "swift", "packaging/install-local.swift"]
+    # Only the disposable copy is touched. An older but otherwise valid build
+    # must be refused before the current installation is stopped or swapped.
+    older = root / "older/Mac Scanner.app"
+    older.parent.mkdir()
+    subprocess.run(["/usr/bin/ditto", source, older], check=True)
+    info = older / "Contents/Info.plist"
+    fields = plistlib.loads(info.read_bytes())
+    fields["CFBundleVersion"] = str(int(fields["CFBundleVersion"]) - 1)
+    info.write_bytes(plistlib.dumps(fields))
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", older], check=True)
+    rejected = subprocess.run([*command, older, target], env=env, text=True, capture_output=True, timeout=60)
+    assert rejected.returncode != 0 and "newer build" in rejected.stderr, rejected.stderr
+    assert (target / "Contents").stat().st_ino == contents_identity
+    # Rechecking only the original source is insufficient if the staged copy
+    # changes while waiting for an active file operation.
+    with (state/"care.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with subprocess.Popen([*command, source, target], stdout=subprocess.PIPE, text=True, env=env) as install:
+            try:
+                assert "Waiting for the current scan" in install.stdout.readline()
+                staged, = target.parent.glob(".mac-scanner-install-*/Mac Scanner.app")
+                (staged/"Contents/Resources/ui/app.js").write_text("modified test fixture")
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            assert install.wait(timeout=40) != 0
+    assert (target/"Contents").stat().st_ino == contents_identity and sentinel.read_text() == "keep"
+    assert not any(target.parent.glob(".mac-scanner-install-*"))
     with (state / "scan.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with subprocess.Popen([*command, source, target], stdout=subprocess.PIPE, text=True, env=env) as install:
@@ -46,4 +74,4 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (target / "Contents").stat().st_ino == installed
     subprocess.run(["/usr/bin/osascript", "-e", 'on run argv', "-e",
                     'tell application (item 1 of argv) to quit', "-e", 'end run', str(target)], timeout=15)
-    print("In-place upgrade waited for the scan lock, preserved the bundle identity and data, relaunched, and rejected a damaged build.")
+    print("In-place upgrade preserved identity and data, waited for scans, relaunched, and rejected downgraded, damaged and edited staging builds.")

@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import Security
 
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
@@ -16,7 +17,10 @@ func verifyScannerWindow() {
         func candidate(_ text: String, installed: String = "1.9.9") -> UpdateRelease? {
             try? UpdateRelease.parse(Data(text.utf8),installed:installed)
         }
-        guard let release = candidate(metadata), candidate(metadata,installed:"1.11.0") == nil,
+        var requirement: SecRequirement?
+        let policy = UpdateRelease.developerID + " and certificate leaf[subject.OU] = \"ABCD123456\" and notarized"
+        guard SecRequirementCreateWithString(policy as CFString, [], &requirement) == errSecSuccess,
+              requirement != nil, let release = candidate(metadata), candidate(metadata,installed:"1.11.0") == nil,
               candidate(metadata,installed:"2.0.0") == nil,
               candidate(metadata.replacingOccurrences(of:"false",with:"true")) == nil,
               candidate(metadata.replacingOccurrences(of:UpdateRelease.arch,with:"other")) == nil,
@@ -226,6 +230,8 @@ func verifyScannerWindow() {
             if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
             if (!document.querySelector('#health-detail').textContent.includes('12345') ||
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
+            if (!document.querySelector('#health-detail').textContent.includes('Manual app updates'))
+              throw Error("Expected local update policy");
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
             const box = document.createElement('div');
