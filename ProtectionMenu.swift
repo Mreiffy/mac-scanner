@@ -10,10 +10,11 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
     private var pending = 0
     private var historyWarning = false
     private var rulesUnavailable = false
+    private var definitionsUnavailable = false
     var open: ((String) -> Void)?
     var isMonitoring: Bool { !enabled.isEmpty }
     private var attention: Bool {
-        historyWarning || !enabled.isDisjoint(with:notices.keys) ||
+        historyWarning || definitionsUnavailable || !enabled.isDisjoint(with:notices.keys) ||
             (enabled.contains("aiAudit") && rulesUnavailable)
     }
 
@@ -21,6 +22,12 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
         let op = event["op"] as? String ?? ""
         let key: String
         switch event["event"] as? String {
+        case "definitionHealth":
+            let value = event["value"] as? [String:Any]
+            definitionsUnavailable = value == nil || value?["failure"] != nil ||
+                (value?["success"] != nil && (value?["missing"] as? [String] ?? []).count > 0)
+            updateIcon()
+            return
         case "downloadStatus":
             key = "downloads"
             pending = ["checking","pending","queued"].reduce(0) { $0 + (event[$1] as? Int ?? 0) }
@@ -108,6 +115,7 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
             add(label + " · " + (notices[key] ?? status), page)
         }
         if rulesUnavailable && enabled.contains("aiAudit") { add("AI rule update unavailable", "skills") }
+        if definitionsUnavailable { add("Check threat definitions", "definitions") }
         add(historyWarning ? "Scan history · Review needed" : "Scan history", "history")
         menu.addItem(.separator())
         menu.addItem(withTitle:"Quit Mac Scanner and stop monitoring", action:#selector(NSApplication.terminate(_:)), keyEquivalent:"")

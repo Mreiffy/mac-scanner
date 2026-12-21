@@ -37,6 +37,10 @@ The installer installs ClamAV through Homebrew if needed, compiles the native ap
 
 In Finder, select files or folders and use **Services → Scan with Mac Scanner**, drop them onto the app icon, or drag them into the window. Review the selected paths, then choose **Scan selection**. The Finder service can be enabled in System Settings under Keyboard → Keyboard Shortcuts → Services.
 
+### Protection updates
+
+Expand **Threat definitions** to see the versions of all three ClamAV databases and the latest AI rule check. **Check for updates** refreshes protection data without scanning personal files. The first download can exceed 100 MB. It starts with a scan or a manual check. After that Mac Scanner checks every six hours while running, including after wake when due. Connection failures schedule another attempt in 15 minutes. FreshClam cooldowns take precedence. A concurrent definition check takes priority, and the background worker tries again a minute later. A background refresh never replaces a scan's own check.
+
 ### Automatic scans
 
 **Scan before opening** checks one file without opening it. This check can run during a full scan. It shares the preflight queue with AI checks, refreshes definitions and saves an actionable report. Concurrent scans can load a second engine. A later change requires a new check.

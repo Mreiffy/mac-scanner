@@ -144,6 +144,58 @@ class UpdateFailure(RuntimeError):
         self.retry_after = retry_after
 
 
+def maintenance_delay(health, current, force=False):
+    """Throttle only the background job. Scans always call FreshClam."""
+    def remaining(value, interval, cap):
+        try:
+            delta = datetime.datetime.fromisoformat(value) - current
+        except (ValueError, TypeError, OverflowError):
+            return 0
+        seconds = delta.total_seconds()
+        if seconds > 0 and interval:
+            return 0  # A receipt from the future is not proof of freshness.
+        return max(0, min(cap, int(seconds + interval)))
+
+    if health.get("failure"):
+        failure = health["failure"]
+        cooldown = remaining(failure.get("retry_after"), 0, 86400)
+        retry = remaining(failure.get("at"), 900, 900) if not force else 0
+        return max(cooldown, retry)
+    success = health.get("success") or {}
+    daily = health.get("daily") or {}
+    versions = success.get("versions")
+    if (force or health["missing"] or not isinstance(versions, dict) or
+            not all(versions.get(db) for db in DATABASES) or daily.get("version") != versions["daily"]):
+        return 0
+    return remaining(success.get("checked"), 6*3600, 6*3600)
+
+
+def maintain_definitions(state, force=False):
+    """Coordinate with all scan lanes. Never load clamd or create a scan report."""
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state/"definitions.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"status":"busy", "delay":60}
+        health = definition_health(state)
+        delay = maintenance_delay(health, datetime.datetime.now(datetime.timezone.utc), force)
+        if delay:
+            return {"status":"retry" if health.get("failure") else "current", "delay":delay}
+        # Avoid a large unsolicited first download before the first use.
+        if not force and len(health["missing"]) == len(DATABASES) and not health.get("failure") and not health.get("success"):
+            return {"status":"first", "delay":3600}
+        database = state/"definitions"
+        database.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="macscan-", dir="/tmp") as scratch:
+            try:
+                result = check_for_scan({}, database, Path(scratch), state)
+            except (RuntimeError, OSError):
+                delay = maintenance_delay(definition_health(state), datetime.datetime.now(datetime.timezone.utc))
+                return {"status":"retry", "delay":delay or 900}
+            return {"status":"current", "delay":21600, "checked":result["checked"]}
+
+
 def engine_environment():
     env = dict(os.environ, LC_ALL="C", TZ="UTC")
     # The database self-test creates a separate libclamav engine and reads this

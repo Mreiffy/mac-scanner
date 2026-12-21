@@ -232,6 +232,12 @@ func verifyScannerWindow() {
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
             if (!document.querySelector('#health-detail').textContent.includes('Manual app updates'))
               throw Error("Expected local update policy");
+            if (document.querySelector('#refresh-protection').disabled) return false;
+            if (!window.didManualUpdate) {
+              window.didManualUpdate = true;
+              document.querySelector('#refresh-protection').click();
+              return false;
+            }
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
             const box = document.createElement('div');
