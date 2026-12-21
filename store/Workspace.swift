@@ -23,6 +23,10 @@ final class Lifetime: NSObject, NSApplicationDelegate {
 
 @MainActor
 final class Workspace: ObservableObject {
+    #if DEBUG
+    // XCTest exercises the same model that drives the menu bar scene.
+    static weak var testHost: Workspace?
+    #endif
     enum Page: String, CaseIterable {
         case scan = "Scanner", reports = "Recent scans", vault = "Quarantine", pro = "Folder watch"
         var icon: String {
@@ -82,12 +86,15 @@ final class Workspace: ObservableObject {
         state = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("Fernwatch",isDirectory:true)
         refreshVault()
         planUpdates = self.plans.$active.removeDuplicates().sink { [weak self] active in
-            if !active { self?.stopAll() }
+            if !active && self?.monitoring == true { self?.stopAll() }
         }
         wake = NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)
             .receive(on:DispatchQueue.main).sink { [weak self] _ in
                 Task { await self?.pollWatches() }
             }
+        #if DEBUG
+        Self.testHost = self
+        #endif
     }
 
     private func syncMonitoring() {
@@ -137,7 +144,8 @@ final class Workspace: ObservableObject {
         guard plans.active, let folder = aiFolder, !checkingAI, !Lifetime.quitting else { return }
         checkingAI = true
         let generation = aiGeneration
-        let job = Task.detached(priority:.utility) { try AIReview.read(folder) }
+        let expected = aiBaseline?.rootStamp
+        let job = Task.detached(priority:.utility) { try AIReview.read(folder,expected:expected) }
         aiJob = job
         Task { [weak self] in
             let result = await job.result
@@ -155,7 +163,12 @@ final class Workspace: ObservableObject {
                     self.aiReport?.incomplete != report.incomplete
                 self.aiReport = report
                 self.aiComparison = diff
-                if self.aiBaseline == nil && report.incomplete == 0 { self.aiBaseline = report }
+                // An unrelated skip must not disable comparisons on readable
+                // files. Never silently acknowledge a change or a partial pass.
+                if self.aiBaseline == nil ||
+                    (self.aiBaseline?.incomplete != 0 && report.incomplete == 0 && diff.changes.isEmpty) {
+                    self.aiBaseline = report
+                }
                 if changed && (!diff.changes.isEmpty || !diff.warnings.isEmpty || report.incomplete > 0) && !NSApp.isActive {
                     NSApp.requestUserAttention(.informationalRequest)
                 }

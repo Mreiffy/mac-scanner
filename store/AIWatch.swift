@@ -59,6 +59,11 @@ struct AIFile {
                     guard let servers = item as? [String:Any] else { incomplete = true; continue }
                     for (server, raw) in servers {
                         guard links.count < 1024, server.utf8.count <= 512, let settings = raw as? [String:Any] else { incomplete = true; continue }
+                        for flag in ["disabled","enabled"] where settings[flag] != nil {
+                            if !Self.isFlag(settings[flag],true) && !Self.isFlag(settings[flag],false) {
+                                incomplete = true
+                            }
+                        }
                         if Self.isFlag(settings["disabled"],true) || Self.isFlag(settings["enabled"],false) { continue }
                         guard let identity = try? JSONEncoder().encode(location+[name,server]),
                               let value = try? JSONSerialization.data(withJSONObject:settings,options:.sortedKeys) else {
@@ -127,6 +132,7 @@ struct AIFile {
 
 struct AIReview {
     let time = Date()
+    private(set) var rootStamp: FileStamp?
     var files = [URL:AIFile]()
     var gaps = [ScanNote]()
     var incomplete = 0
@@ -151,14 +157,18 @@ struct AIReview {
                 result.warnings.append(ScanNote(url:url,title:entry.signals.sorted().joined(separator:" ")))
             }
             guard let previous = previous, !entry.incomplete else { continue }
-            let before = previous.files[url]
+            // The first pass might have skipped a linked or unreadable entry.
+            // Compare its readable subset without claiming when a file appeared.
+            let before = previous.files[url].flatMap { $0.incomplete ? nil : $0 }
             guard before?.digest != entry.digest else { continue }
-            var notes = [before == nil ? "File added." : "File changed."]
+            var notes = [before == nil ? (previous.incomplete > 0 ? "First seen in this check." : "File added.") : "File changed."]
             let oldLinks = before?.links ?? [:]
             let added = entry.links.keys.filter { oldLinks[$0] == nil }.count
             let edited = entry.links.filter { oldLinks[$0.key] != nil && oldLinks[$0.key] != $0.value }.count
             let gone = oldLinks.keys.filter { entry.links[$0] == nil }.count
-            if added > 0 { notes.append(added == 1 ? "One new connection." : String(added) + " new connections.") }
+            if added > 0 && (before != nil || previous.incomplete == 0) {
+                notes.append(added == 1 ? "One new connection." : String(added) + " new connections.")
+            }
             if edited > 0 { notes.append("Connections changed · " + String(edited)) }
             if gone > 0 { notes.append("Removed or disabled · " + String(gone)) }
             if let prior = before {
@@ -168,7 +178,7 @@ struct AIReview {
             result.changes.append(ScanNote(url:url,title:notes.joined(separator:" ")))
         }
         if let previous = previous, incomplete == 0 {
-            for url in previous.files.keys.sorted(by:{ $0.path < $1.path }) where files[url] == nil {
+            for url in previous.files.keys.sorted(by:{ $0.path < $1.path }) where files[url] == nil && previous.files[url]?.incomplete == false {
                 result.changes.append(ScanNote(url:url,title:"File removed or renamed."))
             }
         }
@@ -179,7 +189,7 @@ struct AIReview {
 extension AIReview {
     /// Walk only a folder the user selected. Pin every directory with an
     /// open descriptor and never follow links, make network calls or run tools.
-    static func read(_ root: URL) throws -> AIReview {
+    static func read(_ root: URL, expected: FileStamp? = nil) throws -> AIReview {
         let rules = try SkillPatterns.bundled()
         let flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
         let fd = open(root.path, flags | O_DIRECTORY)
@@ -191,6 +201,10 @@ extension AIReview {
         guard fstat(fd,&rootInfo) == 0, rootInfo.st_flags & 0x40000000 == 0 else {
             throw ScanFailure("Choose a folder stored on this Mac.")
         }
+        if let expected = expected, !expected.sameFile(rootInfo) {
+            throw ScanFailure("The selected folder was replaced. Choose the AI folder again.")
+        }
+        result.rootStamp = FileStamp(rootInfo)
         func walk(_ directory: Int32, _ folder: URL, _ depth: Int) throws {
             let copy = dup(directory)
             guard copy >= 0, let stream = fdopendir(copy) else {

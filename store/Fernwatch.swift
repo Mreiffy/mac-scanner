@@ -24,7 +24,14 @@ struct Fernwatch: App {
             #endif
         }.defaultSize(width:930,height:625).windowResizability(.contentMinSize)
         MenuBarExtra("Fernwatch", systemImage:model.needsReview ? "exclamationmark.shield" : "shield",
-                     isInserted:Binding(get:{ model.monitoring },set:{ if !$0 { model.stopAll() } })) {
+                     isInserted:Binding(get:{ model.monitoring },set:{ visible in
+            // SwiftUI also writes the initial hidden state during rendering.
+            // Only a transition from an active watch can remove the icon.
+            guard !visible, model.monitoring else { return }
+            Task { @MainActor in
+                if model.monitoring { model.stopAll() }
+            }
+        })) {
             Button("Open Fernwatch") { show(.scan) }
             if model.aiFolder != nil {
                 Button("AI changes · " + String(model.aiComparison.changes.count)) { show(.pro) }
@@ -149,6 +156,7 @@ struct WorkspaceView: View {
             Button("Cancel",role:.cancel) {}
             Button("Use this check") { model.acceptComparison(date) }
         } message:{ _ in Text("Changes will be compared with this check until you stop watching or quit. Permission warnings stay visible.") }
+        .task { plans.start() }
         .onChange(of:scenePhase) { _, phase in if phase == .active { Task { await plans.refresh() } } }
     }
 
@@ -282,13 +290,14 @@ struct WorkspaceView: View {
         noteList("Skipped items",r.gaps,r.skipped)
     }
 
-    @ViewBuilder private func noteList(_ title: String, _ items: [ScanNote], _ count: Int) -> some View {
+    @ViewBuilder private func noteList(_ title: String, _ items: [ScanNote], _ count: Int, reveal: Bool = false) -> some View {
         if !items.isEmpty {
             Card {
                 Text(title).font(.headline)
                 NotePages(items:items) { item in
                     Text(item.title).bold()
                     Text(display(item.url)).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
+                    if reveal { revealFile(item.url) }
                     if let stamp = item.identity {
                         if model.held.contains(where:{ $0.identity == stamp }) { Text("In quarantine") }
                         else { Button("Quarantine…") { model.pendingHold = item }.disabled(model.verifying) }
@@ -335,52 +344,101 @@ struct WorkspaceView: View {
         }
     }
 
+    private func revealFile(_ file: URL) -> some View {
+        Button("Show in Finder") {
+            // Select the entry, never launch it. A removed file can only be
+            // reviewed by returning to its containing folder.
+            let target = FileManager.default.fileExists(atPath:file.path) ? file : file.deletingLastPathComponent()
+            NSWorkspace.shared.activateFileViewerSelecting([target])
+        }.help("Select the file or its folder without opening the file")
+    }
+
+    private func quantity(_ count: Int, _ name: String) -> String {
+        String(count) + " " + name + (count == 1 ? "" : "s")
+    }
+
+    private func changes(_ review: AIReview, _ comparison: AIReview.Comparison) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            if let first = comparison.changes.first {
+                VStack(alignment:.leading,spacing:8) {
+                    Label(first.title,systemImage:"exclamationmark.circle").font(.headline).foregroundStyle(pine)
+                    Text(display(first.url)).font(.callout).textSelection(.enabled)
+                    Text("Check that you expected this change before using the tool.")
+                    HStack {
+                        revealFile(first.url)
+                        if comparison.changes.count > 1 {
+                            Text(quantity(comparison.changes.count - 1,"more change") + " below").font(.callout)
+                        }
+                    }
+                }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(Color(red:1,green:0.96,blue:0.85),in:RoundedRectangle(cornerRadius:12))
+            } else if review.incomplete == 0 {
+                if review.files.isEmpty {
+                    Text("No supported files found. Choose a folder with Markdown or MCP settings.")
+                } else if let warning = comparison.warnings.first {
+                    Label("Review before using",systemImage:"exclamationmark.circle").bold()
+                    Text(warning.title)
+                    Text(display(warning.url)).font(.callout).textSelection(.enabled)
+                    revealFile(warning.url)
+                } else {
+                    Label("No changes or matching warnings",systemImage:"checkmark.circle").foregroundStyle(leaf)
+                }
+            }
+            if review.incomplete > 0 {
+                Label("Check incomplete. Only readable files can be compared. Review skipped items below.",systemImage:"exclamationmark.triangle")
+                    .foregroundStyle(Color(red:0.51,green:0.27,blue:0.04))
+            }
+            Text([quantity(review.files.count,"file"),quantity(comparison.connections,"connection"),
+                  quantity(comparison.changes.count,"change")].joined(separator:" · ")).font(.headline)
+            if let baseline = model.aiBaseline {
+                Text((baseline.incomplete == 0 ? "Compared with " : "Partial comparison from ") + baseline.time.formatted())
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if !comparison.changes.isEmpty && review.incomplete == 0 {
+                Button("Use this check for comparison…") { model.pendingComparison = review.time }.disabled(model.checkingAI)
+            }
+        }
+    }
+
     private var monitor: some View {
         VStack(alignment:.leading,spacing:16) {
             heading("Folder watch")
-            Text("Fernwatch Pro keeps watching from the menu bar when you close this window. Quit to stop. Choose folders again after relaunch.").foregroundStyle(.secondary)
+            Text(model.monitoring ? "Watching from the menu bar. Quit to stop. Choose folders again after relaunch." :
+                    "Fernwatch Pro keeps checking your folders when you close this window. Quit to stop.").foregroundStyle(.secondary)
             Card {
-                Label("AI changes",systemImage:"sparkles").font(.title3.bold())
-                Text("Watch a skills or project folder for new connections, permission changes and edited instructions. Checks run locally every minute, including subfolders.")
-                Text("This checks settings and text with bundled rules. Use Scanner for malware checks. No tool is run or blocked.").foregroundStyle(.secondary)
-                if plans.active {
-                    if let folder = model.aiFolder {
-                        Text(display(folder)).textSelection(.enabled).font(.callout)
-                        HStack {
-                            Button(model.checkingAI ? "Checking…" : "Check now") { model.checkAI() }.disabled(model.checkingAI)
-                            Button("Stop AI watch") { model.stopAI() }
-                        }
+                HStack {
+                    Label("AI changes",systemImage:"sparkles").font(.title3.bold())
+                    Spacer()
+                    if plans.active && model.aiFolder != nil {
+                        Button(model.checkingAI ? "Checking…" : "Check now") { model.checkAI() }.disabled(model.checkingAI)
+                        Button("Stop AI watch") { model.stopAI() }
+                    }
+                }
+                if plans.active, let folder = model.aiFolder {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(display(folder)).textSelection(.enabled)
                         if let review = model.aiReport {
-                            Divider()
-                            let comparison = model.aiComparison
-                            Text("\(review.files.count) files · \(comparison.connections) connections · \(comparison.changes.count) changes").font(.headline)
-                            Text("Last check " + review.time.formatted()).font(.callout).foregroundStyle(.secondary)
-                            if let baseline = model.aiBaseline {
-                                Text("Compared with " + baseline.time.formatted()).font(.callout).foregroundStyle(.secondary)
-                            }
-                            if review.incomplete > 0 {
-                                Text("Check incomplete. Review skipped items before comparing the whole folder.").foregroundStyle(.orange)
-                            } else if review.files.isEmpty {
-                                Text("No supported files found. Choose a folder with Markdown or MCP settings.").foregroundStyle(.secondary)
-                            } else if comparison.changes.isEmpty && comparison.warnings.isEmpty {
-                                Text("No changes or matching review signals. Check the publisher before trusting a new tool.")
-                            }
-                            if !comparison.changes.isEmpty && review.incomplete == 0 {
-                                Button("Use this check for comparison…") { model.pendingComparison = review.time }.disabled(model.checkingAI)
-                            }
+                            Text("Checked " + review.time.formatted() + " · Every minute").font(.callout).foregroundStyle(.secondary)
                         }
-                    } else {
+                    }
+                    if let review = model.aiReport { changes(review,model.aiComparison) }
+                } else {
+                    Text("Watch a skills or project folder for new connections, permission changes and edited instructions. Checks run locally every minute, including subfolders.")
+                    if plans.active {
                         Button("Choose AI folder…") { model.chooseAI() }.buttonStyle(.borderedProminent)
                     }
                 }
+                Text("Bundled rules check settings and text. No tools run or get blocked. Use Scanner for malware checks.").font(.callout).foregroundStyle(.secondary)
                 DisclosureGroup("Which files are checked?") {
                     Text("Markdown, MDC, mcp.json, .mcp.json, Claude Desktop JSON, settings.json, settings.local.json and hooks.json. Up to six folder levels, 3,000 entries, 2 MiB per file and 32 MiB total. Links and cloud placeholders are skipped.").font(.callout).foregroundStyle(.secondary)
                 }
             }
             if let ai = model.aiReport {
                 let comparison = model.aiComparison
-                noteList("What changed",comparison.changes,comparison.changes.count)
-                noteList("Review before using",comparison.warnings,comparison.warnings.count)
+                let summarizedWarning = comparison.changes.isEmpty && ai.incomplete == 0
+                noteList("More changes",Array(comparison.changes.dropFirst()),max(0,comparison.changes.count - 1),reveal:true)
+                let warnings = summarizedWarning ? Array(comparison.warnings.dropFirst()) : comparison.warnings
+                noteList("Review before using",warnings,warnings.count,reveal:true)
                 noteList("AI items not fully checked",ai.gaps,ai.incomplete)
             }
             Card {

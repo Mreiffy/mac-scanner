@@ -15,7 +15,10 @@ final class Plans: ObservableObject {
     private var listener: Task<Void,Never>?
     private var revision = 0
 
-    init() {
+    // Start only after the main view exists. A headless Xcode test host must
+    // not contact StoreKit before SKTestSession has set its local storefront.
+    func start() {
+        guard listener == nil else { return }
         listener = Task { [weak self] in
             for await status in Transaction.updates {
                 guard let self = self else { break }

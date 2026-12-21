@@ -144,6 +144,8 @@ struct EngineTest {
         precondition(AIFile(config,ambiguous,patterns).incomplete)
         let invalid = Data(#"{"mcpServers":{"broken":{"url":"file:///example"}}}"#.utf8)
         precondition(AIFile(config,invalid,patterns).incomplete)
+        let flag = Data(#"{"servers":{"test":{"enabled":"false","command":"tool"}}}"#.utf8)
+        precondition(AIFile(config,flag,patterns).incomplete)
         let commands = Data(#"{"permissions":{"allow":["Bash(*)"]},"hooks":{"PreToolUse":[]},"servers":{"one":{"command":"sample","args":["/"]}}}"#.utf8)
         let file = AIFile(config,commands,patterns)
         precondition(file.signals.count == 4 && file.links.count == 1)
@@ -159,6 +161,19 @@ struct EngineTest {
         let addition = partial.compared(to:next)
         precondition(addition.changes.count == 1 && addition.warnings.count == 1)
         precondition(!addition.changes[0].title.contains("removed"))
+        let notes = skill.appendingPathComponent("SKILL.md")
+        try Data("Changed local notes".utf8).write(to:notes)
+        let changed = try AIReview.read(folder,expected:partial.rootStamp)
+        precondition(changed.compared(to:partial).changes.first?.title == "File changed.")
+        try fm.removeItem(at:config)
+        try Data(first.utf8).write(to:config)
+        let recovered = try AIReview.read(folder,expected:partial.rootStamp)
+        precondition(recovered.incomplete == 0)
+        precondition(recovered.compared(to:partial).changes.contains { $0.title == "First seen in this check." })
+        do {
+            _ = try AIReview.read(skill,expected:partial.rootStamp)
+            preconditionFailure("A different folder was accepted")
+        } catch is ScanFailure {}
         print("AI comparison, redaction, settings, nested skills, incomplete coverage and linked folders verified.")
     }
 

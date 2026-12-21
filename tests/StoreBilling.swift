@@ -1,6 +1,7 @@
 import Foundation
 import StoreKitTest
 import StoreKit
+import AppKit
 
 import XCTest
 @testable import Fernwatch
@@ -13,7 +14,9 @@ final class BillingTests: XCTestCase {
         session.disableDialogs = true
         session.clearTransactions()
         defer { session.clearTransactions(); session.resetToDefaultState() }
-        let plans = Plans()
+        let workspace = try XCTUnwrap(Workspace.testHost)
+        let plans = workspace.plans
+        plans.start()
         for _ in 0..<4 {
             try await Task.sleep(for:.milliseconds(500))
             await plans.load()
@@ -30,7 +33,6 @@ final class BillingTests: XCTestCase {
         let product = try XCTUnwrap(plans.products.first { $0.id == id })
         XCTAssertEqual(product.price, Decimal(19))
         XCTAssertEqual(plans.products.first(where: { $0.isFamilyShareable })?.price, Decimal(39))
-        let workspace = Workspace(plans:plans)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:folder) }
@@ -43,10 +45,19 @@ final class BillingTests: XCTestCase {
         for _ in 0..<20 where workspace.checkingAI { try await Task.sleep(for:.milliseconds(100)) }
         XCTAssertEqual(workspace.aiBaseline?.files.count, 1)
         XCTAssertTrue(workspace.monitoring)
+        XCTAssertFalse(Lifetime().applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        try Data("Revised notes".utf8).write(to:folder.appendingPathComponent("SKILL.md"))
+        workspace.checkAI()
+        for _ in 0..<20 where workspace.checkingAI { try await Task.sleep(for:.milliseconds(100)) }
+        XCTAssertEqual(workspace.aiComparison.changes.count, 1)
+        XCTAssertTrue(workspace.needsReview)
+        workspace.acceptComparison(try XCTUnwrap(workspace.aiReport?.time))
+        XCTAssertTrue(workspace.aiComparison.changes.isEmpty)
         try session.expireSubscription(productIdentifier:id)
         try await waitFor(plans,false)
         XCTAssertFalse(workspace.monitoring)
         XCTAssertNil(workspace.aiReport)
+        XCTAssertTrue(Lifetime().applicationShouldTerminateAfterLastWindowClosed(NSApp))
         XCTAssertNil(workspace.aiBaseline)
         let monthly = try XCTUnwrap(plans.products.first { $0.id.hasSuffix(".monthly") })
         await plans.buy(monthly)
