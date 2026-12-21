@@ -784,7 +784,20 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
     if op in ("aiAudit", "aiSelection"):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")
-        return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None)
+        return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None,
+                         session=req.get("session"), save_token=req.get("baseline"))
+    if op in ("aiName", "aiQuarantine"):
+        from ai_changes import verified_target
+        path = Path(req["path"])
+        if op == "aiName":
+            return verified_target(path, HOME, req["token"], req["number"])
+        with target_locks(state, path, {}):
+            kind, info, parent = verified_target(path, HOME, req["token"])
+            if kind != req["kind"]:
+                raise ValueError("The reviewed item changed. Check again.")
+            reason = "AI skill instructions" if kind == "skill" else "Dedicated MCP settings"
+            quarantine(dict(path=str(path), identity=identity(info), parent=parent, reason=reason), state)
+        return {"done":True}
     if op == "ruleRefresh":
         from skill_preflight import current_rules
         rules = current_rules(state)
@@ -897,6 +910,8 @@ def operation_locks(req, state, progress=lambda message: None):
                 progress("Waiting for the operation using the same resource…")
                 fcntl.flock(lock, mode)
 
+        if op == "aiAudit":
+            acquire("ai-reference", fcntl.LOCK_EX)
         if op == "startupAudit":
             acquire("startup-reference", fcntl.LOCK_EX)
         if op in ("inventory", "combined"):
@@ -911,7 +926,7 @@ def operation_locks(req, state, progress=lambda message: None):
             if action == "upgrade" or app_related:
                 acquire("packages", fcntl.LOCK_EX if action == "upgrade" else fcntl.LOCK_SH)
         reseal = False
-        if op == "apply" and action in ("restore", "erase", "quarantine"):
+        if op == "aiQuarantine" or (op == "apply" and action in ("restore", "erase", "quarantine")):
             acquire("vault", fcntl.LOCK_SH)
         elif op == "overview":
             # Read a snapshot immediately. Repair interrupted permissions only

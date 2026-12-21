@@ -8,6 +8,7 @@ import unicodedata
 import zipfile
 import zlib
 
+import ai_changes
 import ai_policy
 import scanner
 import skill_preflight as sp
@@ -156,30 +157,55 @@ def local_rules(state):
     return floor, "bundled"
 
 
-def review_ai(state, home, selection=None):
+def review_ai(state, home, selection=None, *, session=None, save_token=None):
     rules, source = local_rules(state)
     review = Review()
+    home = home.resolve()
+    comparison = ai_changes.Comparison(state, home, session) if selection is None else None
 
     def inspect(path, data, info):
         ext = path.suffix.casefold()
         reasons = set()
+        servers = []
+
+        def server(location, spec, risks, only):
+            if comparison.links >= ai_changes.MAX_CONNECTIONS:
+                comparison.overflow = True
+                reasons.add("size-limit")
+                return
+            comparison.links += 1
+            servers.append((location, spec, risks, only))
+
         if ext == ".zip":
             try:
                 _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False)
-                return hits
+                reasons.update(hits)
             except (ValueError, OSError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error, OverflowError):
-                return {"archive-incomplete"}
-        if ext not in sp.TEXT_FILES | {".mdc", ".rules", ".instructions"} or info.st_mode & 0o111:
-            reasons.add("additional-code-or-binary")
-        if not data.strip():
-            reasons.add("opaque-content")
-        sp.check_text(data, rules, reasons, path.name)
+                reasons.add("archive-incomplete")
+        else:
+            if ext not in sp.TEXT_FILES | {".mdc", ".rules", ".instructions"} or info.st_mode & 0o111:
+                reasons.add("additional-code-or-binary")
+            if not data.strip():
+                reasons.add("opaque-content")
+            sp.check_text(data, rules, reasons, path.name, server if comparison else None)
+        if comparison and not INCOMPLETE.intersection(reasons):
+            comparison.collect(path, data, info, reasons, servers, group)
+            details = comparison.extras[str(path)]
+            if details.get("skill"):
+                details["skill"] = label(path.parent.name)
         return reasons
 
     if selection is None:
-        home = home.resolve()
         roots = [(group, home/path) for group, paths in AI_LOCATIONS.items() for path in paths]
     else:
         roots = [("Selection", Path(path)) for path in selection]
-    review.scan(roots, inspect, optional=selection is None)
-    return dict(review.result(), ruleVersion=rules["version"], source=source, policy=ai_policy.VERSION)
+    for group, root in roots:
+        review.scan([(group, root)], inspect, optional=selection is None)
+        if review.limited:
+            break
+    result = dict(review.result(), ruleVersion=rules["version"], source=source, policy=ai_policy.VERSION)
+    if comparison:
+        comparison.finish(result, save_token)
+        if save_token is not None:
+            return review_ai(state, home)
+    return result
