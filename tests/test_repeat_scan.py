@@ -46,6 +46,7 @@ class ReleasedEngineTests(unittest.TestCase):
                 self.assertTrue(result["no_reload"])
                 self.assertEqual(result["timing"]["reused"],1)
                 self.assertEqual(self.engine.endpoint,None)
+                self.assertFalse(any(e["engineReady"] for e in self.events if e["event"] == "progress"))
                 self.assertNotIn("loading",[event.get("phase") for event in self.events])
             self.assertEqual((self.updates.call_count,self.load.call_count,self.inspect.call_count),(4,1,1))
             self.assertEqual((hash_file.call_count,forks.call_count),(3,3))
@@ -66,6 +67,9 @@ class ReleasedEngineTests(unittest.TestCase):
         self.assertEqual(result["findings"][0]["path"], str(self.sample))
         self.assertIn("identity",result["findings"][0])
         self.assertIn("deferredLoad",result["timing"])
+        readiness = [e["engineReady"] for e in self.events if e["event"] == "progress"]
+        self.assertFalse(readiness[0])
+        self.assertTrue(readiness[-1])
         self.assertEqual(self.load.call_count,2)
         self.assertEqual([e.get("phase") for e in self.events].count("loading"),1)
 

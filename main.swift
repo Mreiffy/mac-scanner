@@ -405,7 +405,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             return
                         }
                         if event["event"] as? String == "progress" && self.manualScan {
-                            self.canLendEngine = true
+                            self.canLendEngine = event["engineReady"] as? Bool == true
                             self.prioritizeDownloads()
                         }
                         self.send(event)

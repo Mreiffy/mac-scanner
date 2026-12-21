@@ -753,6 +753,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         emit({"event":"progress", "path":str(path), "checked":report["checked"],
               "detections":report["detections"], "skipped":report["skipped"],
               "workers":workers, "inFlight":len(pending), "reused":timing["reused"],
+              "engineReady":connections is not None,
               "inFlightBytes":sum(size for _, size, _ in pending.values()),
               "bytes":timing["bytes"], "seconds":round(clock - started - paused_time, 3)})
 
@@ -794,7 +795,7 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
                 os.close(parent)
 
     def inspect(path, meta, directory_fd=None):
-        nonlocal connections, paused_time
+        nonlocal connections, paused_time, last_progress
         if path in selected:
             visited.add(path)
         if full and meta.st_dev not in startup_devices:
@@ -833,7 +834,10 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
             timing["deferredLoad"] = round(delayed_load, 3)
             if "firstResult" not in timing:
                 timing["beforeFirst"] = timing["deferredLoad"]
-            check_cancel()
+            # Only now can the native queue lend this engine to settled downloads.
+            # Publish immediately, even after a sub-250 ms engine start.
+            last_progress = None
+            progress(path)
         while len(pending) >= workers:
             collect(0.25)
             progress(path)
