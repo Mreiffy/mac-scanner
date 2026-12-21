@@ -7,6 +7,8 @@ struct VerifiedInstaller {
     let requirement: String
     let target: URL
     let oldBuild: Int
+    let afterQuit: Bool
+    let team: String
 
     static func version(_ url: URL) throws -> String {
         let data = try Data(contentsOf:url.appendingPathComponent("Contents/Info.plist"))
@@ -17,14 +19,36 @@ struct VerifiedInstaller {
 
     init() throws {
         let args = CommandLine.arguments
-        let team = try UpdateRelease.publisher()
-        guard args.count == 4, let size = Int(args[2]), let binary = Bundle.main.executableURL else { throw UpdateError.invalid }
+        team = try UpdateRelease.publisher()
+        afterQuit = args.count == 5 && args.last == "--after-quit"
+        guard (args.count == 4 || afterQuit), let size = Int(args[2]), let binary = Bundle.main.executableURL else { throw UpdateError.invalid }
         target = binary.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard target.lastPathComponent == "Mac Scanner.app" else { throw UpdateError.untrusted }
         requirement = "=\(UpdateRelease.developerID) and certificate leaf[subject.OU] = \"\(team)\" and notarized"
         oldBuild = try build(at:target)
         release = try UpdateRelease(version:args[1],size:size,digest:args[3],installed:Self.version(target))
         try verifyApp(target, replacement:false)
+    }
+
+    private func checkConsent() throws {
+        guard let preferences = UserDefaults(suiteName:identifier),
+              UpdateRelease.canReplace(target),
+              UpdateRelease.permitsInstall(on:team,consent:preferences.string(forKey:"installUpdatesTeam"),
+                                            daily:preferences.bool(forKey:"dailyAppUpdates")),
+              running(at:target).isEmpty else { throw UpdateError.untrusted }
+    }
+
+    private func verifyCurrentOffer() throws {
+        // The caller cannot pick a superseded, withdrawn or prerelease image.
+        let done = DispatchSemaphore(value:0)
+        let version = try Self.version(target)
+        var metadata: Result<UpdateRelease?,Error> = .failure(UpdateError.download)
+        _ = ReleaseTransfer { result in
+            metadata = Result { try UpdateRelease.parse(Data(contentsOf:result.get()),installed:version) }
+            done.signal()
+        }
+        done.wait()
+        guard try metadata.get() == release else { throw UpdateError.invalid }
     }
 
     func verifyApp(_ app: URL, replacement: Bool) throws {
@@ -44,6 +68,18 @@ struct VerifiedInstaller {
     }
 
     func perform() throws {
+        if afterQuit {
+            // The launching app may still be unwinding its quit notification.
+            // Never send quit or termination to a process in this mode.
+            for app in running(at:target) where app.processIdentifier == getppid() {
+                let deadline = Date().addingTimeInterval(10)
+                while !app.isTerminated && Date() < deadline {
+                    RunLoop.current.run(until:Date().addingTimeInterval(0.1))
+                }
+            }
+            try checkConsent()
+            try verifyCurrentOffer()
+        }
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         let mount = directory.appendingPathComponent("volume")
@@ -72,6 +108,16 @@ struct VerifiedInstaller {
         mounted = true
         let source = mount.appendingPathComponent("Mac Scanner.app")
         try verifyApp(source,replacement:true)
+        if afterQuit {
+            try install(source,at:target,afterQuit:true,verifyInstalled:{ final in
+                try verifyApp(final,replacement:true)
+            }) { staged in
+                try verifyApp(target,replacement:false)
+                try verifyApp(staged,replacement:true)
+                try checkConsent()
+            }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Install Mac Scanner \(release.version) and restart?"
         alert.informativeText = "The publisher, download and Apple notarization checks passed. Mac Scanner will wait for current scans, then replace the app at \(target.path). Your files and reports stay in place."
@@ -79,9 +125,9 @@ struct VerifiedInstaller {
         alert.addButton(withTitle:"Install and restart")
         NSApp.activate(ignoringOtherApps:true)
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        try install(source,at:target) { staged in
+        try install(source,at:target,verify:{ staged in
             try verifyApp(target,replacement:false)
             try verifyApp(staged,replacement:true)
-        }
+        })
     }
 }

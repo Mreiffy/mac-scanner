@@ -122,6 +122,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        appUpdates.notify = { [weak self] event in
+            guard let self = self, self.ready else { return }
+            self.send(event)
+        }
         appUpdates.start(on:window) { [weak self] in self?.showWindow() }
     }
 
@@ -241,7 +245,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard message.frameInfo.isMainFrame, message.webView === web,
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","openAtLogin","watchDownloads","keepReady"].contains(action) {
+        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","openAtLogin","watchDownloads","keepReady","appUpdate"].contains(action) {
             if action == "care" { send(["event":"careError", "op":body["op"] ?? "", "requestID":body["requestID"] ?? "", "message":"Mac Scanner is closing."]) }
             else { error("Mac Scanner is closing.") }
             return
@@ -251,6 +255,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             if !ready && watchesDownloads { downloads.setEnabled(true) }
             if !ready { care.startProtection() }
             ready = true
+            appUpdates.publish()
             send(["event":"enginePolicy","enabled":keepReady])
             sendDownloadStatus()
             sendHistory()
@@ -258,6 +263,13 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             send(DailyScan.status())
             send(OpenAtLogin.status())
             if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
+        case "appUpdate":
+            switch body["op"] as? String {
+            case "check": appUpdates.manual()
+            case "daily": appUpdates.toggle()
+            case "onQuit": appUpdates.toggleInstall()
+            default: break
+            }
         case "localChecks": showLocalChecks()
         case "scheduleStatus":
             send(DailyScan.status())
@@ -665,6 +677,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     @objc private func didWake() {
         guard ready, !awaitingQuit, !care.removingSelf else { return }
+        appUpdates.checkIfDue()
         if watchesDownloads { downloads.refresh() }
         care.pollProtection()
     }
@@ -690,6 +703,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             NSApp.terminate(nil)
         }
         return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if !care.removingSelf && !care.busy && worker == nil && scanQueue.isEmpty {
+            appUpdates.afterQuit()
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

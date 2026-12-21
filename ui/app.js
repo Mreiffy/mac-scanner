@@ -871,6 +871,7 @@ window.receiveScanner = function(event) {
       }
       break;
     case "downloadStatus": updateDownloads(event); break;
+    case "appUpdateStatus": showAppUpdates(event); break;
     case "enginePolicy": setAutomaticControl("keep-ready",event.enabled); break;
     case "definitionHealth": renderHealth(event.value,event.build); break;
     case "history": setHistory(event.items, event.incomplete); break;

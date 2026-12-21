@@ -10,6 +10,26 @@ func verifyScannerWindow() {
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:folder) }
         let checksum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let reference = Date()
+        let team = "TEST123456"
+        precondition(!UpdateRelease.permitsInstall(on:nil,consent:nil,daily:true))
+        precondition(!UpdateRelease.permitsInstall(on:team,consent:nil,daily:true))
+        precondition(!UpdateRelease.permitsInstall(on:team,consent:team,daily:false))
+        precondition(!UpdateRelease.permitsInstall(on:team,consent:"OTHER12345",daily:true))
+        precondition(UpdateRelease.permitsInstall(on:team,consent:team,daily:true))
+        precondition(!UpdateRelease.canReplace(folder))
+        precondition(!AppCheck.failed.due(since:reference,now:reference.addingTimeInterval(3599)))
+        precondition(AppCheck.failed.due(since:reference,now:reference.addingTimeInterval(3600)))
+        precondition(!AppCheck.noRelease.due(since:reference,now:reference.addingTimeInterval(3600)))
+        precondition(AppCheck.noRelease.due(since:reference,now:reference.addingTimeInterval(86400)))
+        precondition(AppCheck.current.due(since:reference,now:reference.addingTimeInterval(-1)))
+        func status(_ code: Int, _ headers: [String:String] = [:]) -> AppCheck {
+            let response = HTTPURLResponse(url:UpdateRelease.latest,statusCode:code,httpVersion:nil,headerFields:headers)!
+            return UpdateRelease.metadataError(response).map { AppCheck($0) } ?? .current
+        }
+        precondition(status(200) == .current && status(404) == .noRelease)
+        precondition(status(429) == .rateLimited && status(403,["X-RateLimit-Remaining":"0"]) == .rateLimited)
+        precondition(status(403) == .failed && status(503) == .failed)
         let metadata = """
         {"tag_name":"v1.11.0","draft":false,"prerelease":false,
           "assets":[{"name":"Mac-Scanner-1.11.0-\(UpdateRelease.arch).dmg","size":3,"state":"uploaded","digest":"sha256:\(checksum)"}]}
@@ -236,6 +256,11 @@ func verifyScannerWindow() {
               throw Error("Expected local update policy");
             if (document.querySelector('#refresh-protection').disabled) return false;
             if (!document.querySelector('#indicators-note').textContent.includes('threat.cafe v107')) return false;
+            if (document.querySelector('#release-check').disabled) return false;
+            if (!document.querySelector('#release-install').hidden ||
+                !document.querySelector('#release-install').disabled ||
+                !document.querySelector('#install-mode').textContent.includes('Manual installation'))
+              throw Error("An untrusted build offered automatic installation");
             if (!window.didManualUpdate) {
               window.didManualUpdate = true;
               document.querySelector('#refresh-protection').click();
