@@ -102,6 +102,7 @@ def main():
                                  env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
         decision = json.loads(flagged.stdout)
         assert flagged.returncode == 1 and decision["verdict"] == "review_required", decision
+        assert "members" not in decision and "source" not in decision
         assert "override-instructions" in decision["reasons"] and decision["files"] == 2 and "retained_path" not in decision
         print("A harmless quoted pattern in a GitHub skill's helper document stopped installation.",flush=True)
 

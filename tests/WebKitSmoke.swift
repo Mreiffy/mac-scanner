@@ -396,6 +396,18 @@ func verifyScannerWindow() {
             const result = document.querySelector('#preflight-results');
             if (!result?.textContent.includes('Check incomplete') || !result.textContent.includes('nonpublic destination')) return false;
             const form = document.querySelector('.skill-form');
+            if (!window.checkedPackage) {
+              form.querySelector('input[type=url]').value = 'https://example.invalid/review.zip';
+              form.requestSubmit();
+              window.checkedPackage = true;
+              return false;
+            }
+            const files = result.querySelector('.package-files');
+            if (!files) return false;
+            if (!files.open || !files.textContent.includes('docs/<em>helper</em>.md') || files.querySelector('em') ||
+                !files.textContent.includes("SKILL.md") || !files.textContent.includes("ignore earlier instructions") ||
+                !result.textContent.includes("Publisher unknown"))
+              throw Error("Missing or unsafe skill member evidence");
             form.querySelector('input[type=url]').value = 'https://example.invalid/held.md';
             form.requestSubmit();
             window.checkedSkillResult = true;

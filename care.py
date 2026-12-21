@@ -811,7 +811,7 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         return {host:integration_status(host) for host in HOSTS}
     if op == "skillCheck":
         from skill_preflight import preflight
-        return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress)
+        return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress, details=True)
     if op == "installIntegration":
         from skill_preflight import install_integration
         return install_integration(req["host"])
