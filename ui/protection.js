@@ -72,7 +72,7 @@ function localActivity(entries) {
 }
 function runLocalCheck(op) {
   if (securityChecks[op].busy) return;
-  send("care",{op});
+  securityChecks[op].requested=send("care",{op});
 }
 function monitorButton(op) {
   const button=control(securityChecks[op].enabled ? "On" : "Off",()=>send("care",{
@@ -153,7 +153,11 @@ function aiHistory(card,value) {
   card.append(details);
 }
 function aiConnections(entry,row,valid) {
-  explainChange(entry,row);
+  // A connection may account for a file-level permission change. Keep the
+  // exact signal by the connection and only list unrelated changes here.
+  const links=row.connections || [];
+  const other=field=>row[field]?.filter(code=>!links.some(link=>link[field]?.includes(code)));
+  explainChange(entry,{gained:other("gained"),lost:other("lost")});
   if (row.removedConnections) entry.append(node("p",row.removedConnections+(row.removedConnections===1 ?
       " connection removed or disabled." : " connections removed or disabled.")));
   if (!row.connections?.length) return;
@@ -166,7 +170,7 @@ function aiConnections(entry,row,valid) {
       if (link.change) top.append(node("span",changeLabel(link.change),"review-badge"));
       top.append(node("strong","Connection "+link.number));
       if (valid) top.append(control("Show name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"text-button"));
-      item.append(top, node("p",permissions(link.reasons) || "No specific access signals.","meta"));
+      item.append(top, node("p",permissions(link.reasons) || "Actual access unknown. Check this tool’s settings.","meta"));
       explainChange(item,link);
       list.append(item);
       shown++;
@@ -174,7 +178,7 @@ function aiConnections(entry,row,valid) {
     more.hidden=shown>=row.connections.length;
   }
   append();
-  entry.append(list,more,node("p","Settings show possible access. To stop a connection you don’t recognize, disable it in the AI app and restart that app.","meta"));
+  entry.append(list,more,node("p","These settings describe possible access. Publisher and actual access are unknown. Disable unfamiliar connections in the AI app and restart it.","meta"));
 }
 function renderReviewResult(box,op,previousCount) {
   const state=securityChecks[op], value=state.value;
@@ -187,7 +191,10 @@ function renderReviewResult(box,op,previousCount) {
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
   if (value.rulesChecked) panel.append(node("p","Rule feed last checked "+stamp(value.rulesChecked),"meta"));
-  if (op==="aiAudit" && value.connectionCount!=null) aiComparison(panel,value,state);
+  if (op==="aiAudit" && value.connectionCount!=null) {
+    aiComparison(panel,value,state);
+    aiHistory(panel,value);
+  }
   if (op==="startupAudit") {
     const comparison=value.reference ? "Compared with "+stamp(value.reference)+" · "+value.changes+" new or changed" +
         (value.removed==null ? " · Removal check incomplete" : " · "+value.removed+" removed") :
@@ -197,7 +204,8 @@ function renderReviewResult(box,op,previousCount) {
       ()=>send("care",{op,saveReference:true}),"text-button"));
   }
   if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
-  if (value.flagged) panel.append(node("p","These signals need context. A legitimate tool may need a permission listed here.","meta"));
+  if (value.flagged && (op!=="aiAudit" || !value.changes))
+    panel.append(node("p","A legitimate tool may need these permissions. Check its source before enabling it.","meta"));
   let shown=0;
   const more=control("Show more",()=>append(),"text-button");
   const list=node("div","");
@@ -209,7 +217,10 @@ function renderReviewResult(box,op,previousCount) {
       if (row.change) heading.append(node("span",changeLabel(row.change),"review-badge"));
       heading.append(node("strong",row.skill ? row.name+" · "+row.skill : row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
       entry.append(heading);
-      if (op==="aiAudit") aiConnections(entry,row,row.id && !state.issue);
+      if (op==="aiAudit") {
+        aiConnections(entry,row,row.id && !state.issue);
+        if (row.skill) entry.append(node("p","Publisher unknown. Review the skill folder in Finder, including its helper files.","meta"));
+      }
       for (const code of row.reasons) {
         if (row.connections && code==="ai-changed" && row.connections.some(l=>l.change)) continue;
         entry.append(node("p",localReasons[code] || checkReasons[code] || "Review this item manually."));
@@ -229,8 +240,66 @@ function renderReviewResult(box,op,previousCount) {
   }
   do { append(); } while (shown<previousCount && shown<value.rows.length);
   panel.append(list,more);
-  if (op==="aiAudit") aiHistory(panel,value);
   box.append(panel);
+}
+function reviewPriority(state) {
+  const box=el("ai-priority"), value=state.value;
+  if (!box || state.busy) return;
+  const focus=box.contains(document.activeElement) ? [...box.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+  box.hidden=true;
+  box.replaceChildren();
+  if (!value || state.issue) return;
+  const row=value.rows[0], link=row?.connections?.find(c=>c.change);
+  const many=value.connectionChanges>1;
+  let title,advice;
+  if (link) {
+    title=many ? value.connectionChanges+" connections to review" : link.change==="added" ?
+      "One new connection" : link.change==="observed" ? "First look at a connection" : "Connection settings changed";
+    const risks=link.gained?.length ? link.gained : link.reasons;
+    advice=many ? "Review the changes in each settings file before using these tools." :
+      risks.includes("mcp-wide-files") ? "This tool asks for broad file access. Limit it to the folder it needs." :
+      risks.includes("mcp-insecure") ? "This connection uses unencrypted HTTP. Check its source before use." :
+      risks.includes("mcp-credentials") ? "Check which credentials this connection can use before enabling it." :
+      risks.includes("mcp-command") ? "This tool can start a local command. Verify who supplied it before use." :
+      risks.includes("mcp-remote") ? "This service could receive data from your AI app. Check who runs it before use." :
+      "Actual access is unknown. Check the source and permissions before use.";
+  } else if (row?.change) {
+    title=row.skill ? (row.change==="added" ? "New skill" : row.change==="observed" ? "Skill first seen" : "Skill instructions changed") :
+      row.removedConnections ? "Connection removed or disabled" : "AI file to review";
+    const risk=row.reasons.find(key=>!key.startsWith("ai-") && checkReasons[key]);
+    advice=risk ? checkReasons[risk] : "Make sure you expected this change before using the tool.";
+  } else if (value.skipped || value.limited) {
+    title="Some items couldn’t be checked";
+    advice="Review the incomplete items below. Check them in the original app before using them.";
+  } else if (value.removed || value.removedConnections) {
+    title="AI items removed";
+    advice="Check your AI app to confirm you expected the removal. A renamed file can look like a removal.";
+  } else return;
+  const code=node("div","","ai-identity");
+  const icon=document.querySelector('[data-destination="skills"] svg')?.cloneNode(true);
+  if (icon) code.append(icon);
+  const label=row?.change && !many ?
+    [row.group,row.skill,row.name].filter(Boolean).join("  ·  ") : "Installed AI tools";
+  code.append(node("bdi",label));
+  const summary=node("div","","ai-explanation");
+  summary.append(code,node("h2",title),node("p",advice));
+  box.append(summary);
+  const actions=node("div","","ai-next");
+  if (link && !many && row.id) {
+    actions.append(control("Show name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"care-primary"));
+  }
+  const review=control("Review details",()=>{
+    const result=el("aiAudit-result");
+    const item=row?.change ? result.querySelector(".risk-entry") : null;
+    if (item) item.open=true;
+    const target=item?.querySelector("summary") || result;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"start"});
+  },actions.childElementCount ? "text-button" : "care-primary");
+  actions.append(review);
+  box.append(actions);
+  box.hidden=false;
+  if (focus>=0) box.querySelectorAll("button")[focus]?.focus({preventScroll:true});
 }
 function updateSecurity(op) {
   const state=securityChecks[op], card=el(op+"-card");
@@ -262,6 +331,7 @@ function updateSecurity(op) {
     const focusIndex=focused ? [...focused.querySelectorAll("summary,button")].indexOf(document.activeElement) : -1;
     result.replaceChildren();
     renderReviewResult(result,op,previousCount);
+    if (op==="aiAudit") reviewPriority(state);
     for (const entry of result.querySelectorAll("details")) {
       if (expanded.has(entry.dataset.reference) || (openFirst && entry===result.querySelector(".risk-entry"))) entry.open=true;
       if (focusIndex>=0 && result.contains(entry) && focused.dataset.reference===entry.dataset.reference) {
@@ -271,6 +341,13 @@ function updateSecurity(op) {
   }
 }
 function protectionPanel(box, ops, title, description, monitoring) {
+  if (ops[0]==="aiAudit") {
+    const priority=node("section","","ai-priority");
+    priority.id="ai-priority";
+    priority.hidden=true;
+    priority.setAttribute("aria-label","Priority review");
+    box.append(priority);
+  }
   const card=node("section","","review-card protection-panel");
   card.append(node("h2",title), node("p",description,"meta"));
   const actions=node("div","","row-actions");
@@ -312,7 +389,14 @@ function receiveSecurity(event) {
       state.value=event.value;
     }
   }
+  const manual=state.requested && event.event==="careData" && event.op==="aiAudit";
+  const current=el("aiAudit-action")?.getBoundingClientRect();
+  const inView=current && current.top>0 && current.top<innerHeight;
+  if (event.event!=="careProtection" && !state.busy) state.requested=false;
   updateSecurity(event.op);
+  if (manual && inView && !el("care").hidden && careTab==="skills" && !el("ai-priority")?.hidden) {
+    el("workspace-content").scrollTop=0;
+  }
   refreshActivity();
   if (event.op==="aiSelection" && event.event==="careData" && !el("care").hidden && careTab==="skills") {
     el("aiSelection-result")?.scrollIntoView({block:"nearest"});

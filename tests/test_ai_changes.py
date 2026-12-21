@@ -57,6 +57,20 @@ class AIChanges(unittest.TestCase):
                 self.assertTrue(file.exists())
                 file.unlink()
 
+    def test_connection_does_not_disappear_behind_many_skill_changes(self):
+        self.config({"First":{"url":"https://example.invalid"}})
+        initial = self.scan()
+        for index in range(30):
+            target = self.home/".agents"/"skills"/str(index)/"SKILL.md"
+            target.parent.mkdir(parents=True)
+            target.write_text("Summarize this folder.")
+        self.config({"First":{"url":"https://example.invalid"}, "New":{"command":"inert"}})
+        review = self.scan(session=initial["sessionReference"])
+        self.assertEqual(review["connectionChanges"],1)
+        self.assertEqual(len(review["rows"]),31)
+        self.assertEqual(review["rows"][0]["connections"][0]["change"],"added")
+        self.assertEqual(sum(bool(r.get("skill")) for r in review["rows"]),30)
+
     def test_same_name_new_endpoint_new_permissions_and_removal(self):
         file = self.config({"First":{"url":"https://example.invalid"}})
         initial = self.scan()
