@@ -16,7 +16,7 @@ struct AIFile {
         settings.contains(file.lastPathComponent.lowercased()) || ["md","markdown","mdc"].contains(file.pathExtension.lowercased())
     }
 
-    init(_ file: URL, _ bytes: Data, _ rules: SkillPatterns) {
+    init(_ file: URL, _ bytes: Data, _ rules: SkillPatterns, identify: ((Data,String) -> Void)? = nil) {
         digest = Data(SHA256.hash(data:bytes))
         guard Self.settings.contains(file.lastPathComponent.lowercased()) else {
             if let reason = rules.review(bytes) { signals.insert(reason) }
@@ -69,7 +69,9 @@ struct AIFile {
                               let value = try? JSONSerialization.data(withJSONObject:settings,options:.sortedKeys) else {
                             incomplete = true; continue
                         }
-                        links[Data(SHA256.hash(data:identity))] = Data(SHA256.hash(data:value))
+                        let id = Data(SHA256.hash(data:identity))
+                        links[id] = Data(SHA256.hash(data:value))
+                        identify?(id,server)
                         check(settings)
                     }
                 case "hooks", "pretooluse", "posttooluse", "sessionstart":
@@ -174,6 +176,9 @@ struct AIReview {
             if let prior = before {
                 let new = entry.signals.subtracting(prior.signals)
                 if !new.isEmpty { notes.append("New signals · " + new.sorted().joined(separator:" ")) }
+                if !prior.signals.subtracting(entry.signals).isEmpty {
+                    notes.append("A previous warning no longer appears. Verify permissions in your AI app.")
+                }
             }
             result.changes.append(ScanNote(url:url,title:notes.joined(separator:" ")))
         }
@@ -187,9 +192,42 @@ struct AIReview {
 }
 
 extension AIReview {
+    func canIdentify(_ file: URL, since previous: AIReview?) -> Bool {
+        guard let old = previous, let item = files[file], !item.incomplete else { return false }
+        let prior = old.files[file]?.links ?? [:]
+        return item.links.contains { prior[$0.key] != $0.value }
+    }
+
+    /// The report stores hashes only. On request, repeat the same guarded
+    /// traversal and show names only for the matching, unchanged file.
+    func identify(in root: URL, file: URL, since previous: AIReview) throws -> String {
+        let stale = ScanFailure("This review has changed. Check the folder again.")
+        guard rootStamp != nil, canIdentify(file,since:previous), let item = files[file] else { throw stale }
+        let prior = previous.files[file]?.links ?? [:]
+        var names = [String]()
+        let latest = try AIReview.read(root,expected:rootStamp) { url,id,name in
+            guard url == file, item.links[id] != nil, prior[id] != item.links[id] else { return }
+            // A settings key is untrusted text. Keep control and directional
+            // characters out of the native dialog and never show endpoints.
+            let label = name.unicodeScalars.map { scalar -> String in
+                switch scalar.properties.generalCategory {
+                case .control,.format,.lineSeparator,.paragraphSeparator:
+                    return "\\u{" + String(scalar.value,radix:16) + "}"
+                default: return scalar == "\\" ? "\\\\" : String(scalar)
+                }
+            }.joined()
+            names.append(label.isEmpty || label.count > 160 ? "(Check the name in settings)" : label)
+        }
+        guard latest.files[file]?.digest == item.digest, latest.files[file]?.incomplete == false,
+              !names.isEmpty else { throw stale }
+        let remaining = names.count > 10 ? "\nCheck settings for \(names.count - 10) more." : ""
+        return names.sorted().prefix(10).map { "• " + $0 }.joined(separator:"\n") + remaining
+    }
+
     /// Walk only a folder the user selected. Pin every directory with an
     /// open descriptor and never follow links, make network calls or run tools.
-    static func read(_ root: URL, expected: FileStamp? = nil) throws -> AIReview {
+    static func read(_ root: URL, expected: FileStamp? = nil,
+                     identify: ((URL,Data,String) -> Void)? = nil) throws -> AIReview {
         let rules = try SkillPatterns.bundled()
         let flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
         let fd = open(root.path, flags | O_DIRECTORY)
@@ -263,7 +301,7 @@ extension AIReview {
                 }
                 if isFolder { try walk(child,file,depth+1) }
                 else if let data = LocalReview.read(child) {
-                    let item = AIFile(file,data,rules)
+                    let item = AIFile(file,data,rules) { id,name in identify?(file,id,name) }
                     result.files[file] = item
                     if item.incomplete { result.skip(file,"Incomplete AI settings or text. Check the original.") }
                 } else { result.skip(file,"Couldn’t read a stable file") }

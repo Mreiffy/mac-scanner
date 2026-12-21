@@ -59,6 +59,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var aiComparison = AIReview.Comparison()
     @Published private(set) var aiBaseline: AIReview?
     @Published private(set) var checkingAI = false
+    @Published private(set) var identifyingAI = false
+    @Published var connectionNames: String?
     @Published var pendingComparison: Date?
     var monitoring: Bool { folder != nil || aiFolder != nil }
     var needsReview: Bool {
@@ -70,6 +72,7 @@ final class Workspace: ObservableObject {
     private var wake: AnyCancellable?
     private var monitoringTask: Task<Void,Never>?
     private var aiJob: Task<AIReview,Error>?
+    private var nameJob: Task<String,Error>?
     private var aiGeneration = 0
     @Published var waiting = 0
     @Published var cancelling = false
@@ -141,7 +144,7 @@ final class Workspace: ObservableObject {
     }
 
     func checkAI() {
-        guard plans.active, let folder = aiFolder, !checkingAI, !Lifetime.quitting else { return }
+        guard plans.active, let folder = aiFolder, !checkingAI, !identifyingAI, !Lifetime.quitting else { return }
         checkingAI = true
         let generation = aiGeneration
         let expected = aiBaseline?.rootStamp
@@ -176,8 +179,29 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func identify(_ file: URL) {
+        guard plans.active, let folder = aiFolder, let latest = aiReport, let old = aiBaseline,
+              !checkingAI, !identifyingAI, !Lifetime.quitting else { return }
+        identifyingAI = true
+        let generation = aiGeneration
+        let job = Task.detached(priority:.userInitiated) {
+            try latest.identify(in:folder,file:file,since:old)
+        }
+        nameJob = job
+        Task { [weak self] in
+            let result = await job.result
+            guard let self = self, self.aiGeneration == generation else { return }
+            self.identifyingAI = false
+            self.nameJob = nil
+            switch result {
+            case .success(let text): self.connectionNames = text
+            case .failure(let error): self.issue = error.localizedDescription
+            }
+        }
+    }
+
     func acceptComparison(_ date: Date) {
-        guard let latest = aiReport, latest.time == date, latest.incomplete == 0, !checkingAI else {
+        guard let latest = aiReport, latest.time == date, latest.incomplete == 0, !checkingAI, !identifyingAI else {
             issue = "A newer check is available or the review is incomplete. Review it first."
             return
         }
@@ -189,6 +213,10 @@ final class Workspace: ObservableObject {
         aiGeneration += 1
         aiJob?.cancel()
         aiJob = nil
+        nameJob?.cancel()
+        nameJob = nil
+        identifyingAI = false
+        connectionNames = nil
         aiFolder = nil
         aiReport = nil
         pendingComparison = nil

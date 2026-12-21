@@ -152,6 +152,11 @@ struct WorkspaceView: View {
         } message:{ item in Text("The file may still be harmful. Restore only if you trust it. No existing file will be replaced.\n\n" + display(item.original)) }
         .alert("Action needs attention",isPresented:present($model.issue)) { Button("OK") {} }
             message:{ Text(model.issue ?? "") }
+        .alert("New or changed connections",isPresented:present($model.connectionNames),presenting:model.connectionNames) { _ in
+            Button("Done") {}
+        } message:{ names in
+            Text(verbatim:names + "\n\nNames come from settings. Publisher and actual access are unknown. Disable unfamiliar connections in your AI app and restart it.")
+        }
         .alert("Use this check for comparison?",isPresented:present($model.pendingComparison),presenting:model.pendingComparison) { date in
             Button("Cancel",role:.cancel) {}
             Button("Use this check") { model.acceptComparison(date) }
@@ -297,7 +302,7 @@ struct WorkspaceView: View {
                 NotePages(items:items) { item in
                     Text(item.title).bold()
                     Text(display(item.url)).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
-                    if reveal { revealFile(item.url) }
+                    if reveal { HStack { identify(item.url); revealFile(item.url) } }
                     if let stamp = item.identity {
                         if model.held.contains(where:{ $0.identity == stamp }) { Text("In quarantine") }
                         else { Button("Quarantine…") { model.pendingHold = item }.disabled(model.verifying) }
@@ -344,6 +349,13 @@ struct WorkspaceView: View {
         }
     }
 
+    @ViewBuilder private func identify(_ file: URL) -> some View {
+        if model.aiReport?.canIdentify(file,since:model.aiBaseline) == true {
+            Button("Show names…") { model.identify(file) }
+                .buttonStyle(.borderedProminent).disabled(model.checkingAI || model.identifyingAI)
+        }
+    }
+
     private func revealFile(_ file: URL) -> some View {
         Button("Show in Finder") {
             // Select the entry, never launch it. A removed file can only be
@@ -365,6 +377,7 @@ struct WorkspaceView: View {
                     Text(display(first.url)).font(.callout).textSelection(.enabled)
                     Text("Check that you expected this change before using the tool.")
                     HStack {
+                        identify(first.url)
                         revealFile(first.url)
                         if comparison.changes.count > 1 {
                             Text(quantity(comparison.changes.count - 1,"more change") + " below").font(.callout)
@@ -395,7 +408,7 @@ struct WorkspaceView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if !comparison.changes.isEmpty && review.incomplete == 0 {
-                Button("Use this check for comparison…") { model.pendingComparison = review.time }.disabled(model.checkingAI)
+                Button("Use this check for comparison…") { model.pendingComparison = review.time }.disabled(model.checkingAI || model.identifyingAI)
             }
         }
     }
@@ -410,7 +423,7 @@ struct WorkspaceView: View {
                     Label("AI changes",systemImage:"sparkles").font(.title3.bold())
                     Spacer()
                     if plans.active && model.aiFolder != nil {
-                        Button(model.checkingAI ? "Checking…" : "Check now") { model.checkAI() }.disabled(model.checkingAI)
+                        Button(model.checkingAI || model.identifyingAI ? "Checking…" : "Check now") { model.checkAI() }.disabled(model.checkingAI || model.identifyingAI)
                         Button("Stop AI watch") { model.stopAI() }
                     }
                 }

@@ -137,7 +137,13 @@ struct EngineTest {
             precondition(!diff.changes[0].title.contains(text) && !diff.warnings[0].title.contains(text))
         }
         precondition(next.compared(to:next).changes.isEmpty && next.compared(to:next).warnings.count == 1)
+        let names = try next.identify(in:folder,file:config,since:baseline)
+        precondition(names == "• notes" && !next.canIdentify(config,since:next))
         try Data(two.replacingOccurrences(of:"two.invalid",with:"third.invalid").utf8).write(to:config)
+        do {
+            _ = try next.identify(in:folder,file:config,since:baseline)
+            preconditionFailure("Revealed an outdated name")
+        } catch is ScanFailure {}
         let edited = try AIReview.read(folder)
         precondition(edited.compared(to:next).changes.first?.title.contains("Connections changed") == true)
         let ambiguous = Data(#"{"servers":{"a":{"command":"tool"}},"servers":{}}"#.utf8)
