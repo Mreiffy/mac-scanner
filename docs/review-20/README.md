@@ -32,6 +32,12 @@ The same synthetic connection contains a sample package version in both screensh
 | --- | --- |
 | ![Previous local permission review](ai-report-19.webp) | ![Reported package and review action](ai-report-20.webp) |
 
+Some signed reports cover a package name without specifying a release. In this second example, the version falls outside the sample exact match. The [name-only warning](https://github.com/Mreiffy/mac-scanner/issues/28) asks you to check the publisher and release. It leaves the actual version’s safety unresolved.
+
+| Build 19 | Build 20 |
+| --- | --- |
+| ![Earlier view of the second sample version](ai-name-19.webp) | ![Package name warning with no version claim](ai-name-20.webp) |
+
 ## Confirm a protection check
 
 Expand **Threat definitions**. Look for all three ClamAV versions, the project rule version and the signed package reports. Use **Refresh protection** to retry an incomplete update. A provider cooldown may delay the next attempt.

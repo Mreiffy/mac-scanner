@@ -68,10 +68,10 @@ def configuration(data, name, on_server=None, intel=None):
             field = key.casefold().replace("_", "").replace("-", "")
             stack.append((value, location+(key,)))
             if (intel and field in {"dependencies", "devdependencies", "optionaldependencies", "peerdependencies"}
-                    and isinstance(value, dict) and any(
-                        isinstance(pin, str) and ("npm", package.lower(), pin) in intel.packages
-                        for package, pin in value.items())):
-                flags.add("reported-package")
+                    and isinstance(value, dict)):
+                for package, pin in value.items():
+                    if isinstance(pin, str):
+                        intel.check_package("npm", package, pin, flags)
             if field in {"hooks", "pretooluse", "posttooluse", "sessionstart", "notify"} and value:
                 flags.add("automatic-hooks")
             if field in {"sandboxmode", "approvalpolicy", "defaultmode", "permissionmode", "autoapprove",

@@ -384,6 +384,7 @@ const verdicts = {no_known_matches:"No known matches",review_required:"Review re
 const checkReasons = {
   "reported-artifact":"This file exactly matches a file reported as harmful by threat.cafe. Don’t use it.",
   "reported-package":"This names a package version reported as harmful by threat.cafe. Check the version before using it.",
+  "reported-package-name":"The package name matches a threat.cafe report that lists no specific version. Check the publisher and release before using it.",
   "reported-repository":"The requested repository has a harmful release reported by threat.cafe. Verify this specific revision before use.",
   indicators_unavailable:"Signed AI package reports are unavailable or out of date. Retry before using this file.",
   candidate_changed:"The file changed during the check. It wasn’t saved.",

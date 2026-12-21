@@ -199,6 +199,7 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None):
     if name.lower().endswith((".toml", ".json")):
         def inspect_server(location, spec, risks, only):
             if intel and isinstance(spec.get("args"), list):
+                intel.check_launcher(spec.get("command"), spec["args"], findings)
                 for arg in spec["args"]:
                     if isinstance(arg, str):
                         intel.check_text(arg, findings)

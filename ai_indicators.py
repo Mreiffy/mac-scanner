@@ -49,9 +49,14 @@ def pypi_name(name):
     return re.sub(r"[-_.]+", "-", name.lower())
 
 
-# Only compare complete, literal version pins. Do not interpret shell fragments,
-# version ranges or package installer options. Avoid matches inside other names.
-PIN = re.compile(r"(?<![\w@./+-])((?:@[\w.-]{1,128}/)?[\w.-]{1,214})(@|==)([0-9][\w.+-]{0,95})(?![\w./+-])", re.ASCII)
+# A report with versions=["*"] identifies a name, never a particular release.
+# Match literal package references. Do not resolve a tag, range or shell command.
+PACKAGE_NAME = r"(?:@[\w.-]{1,128}/)?[\w.-]{1,214}"
+PIN = re.compile(
+    rf"(?<![\w@./+-])({PACKAGE_NAME})(@|==)([~^]?[0-9][\w.+-]{{0,95}}|\*|latest)(?![\w@./+*-])", re.ASCII)
+NPM_LAUNCH = re.compile(
+    rf"(?<![\w./+-])(?:npx|npm[ \t]+(?:exec|i|install))(?:[ \t]+(?:--yes|-y|--)){{0,3}}"
+    rf"[ \t]+(?!-)({PACKAGE_NAME})(?![\w@./+-])", re.ASCII)
 
 
 @dataclass
@@ -80,13 +85,36 @@ class Indicators:
         if hashlib.sha256(data).hexdigest() in self.hashes:
             findings.add("reported-artifact")
 
+    def check_package(self, kind, name, version, findings):
+        key = (kind, pypi_name(name) if kind == "pypi" else name.lower())
+        if version and version[0].isdigit() and (*key, version) in self.packages:
+            findings.add("reported-package")
+        elif (*key, "*") in self.packages:
+            findings.add("reported-package-name")
+
     def check_text(self, text, findings):
-        for pin in PIN.finditer(text):
-            name, separator, version = pin.groups()
-            target = ("npm", name.lower()) if separator == "@" else ("pypi", pypi_name(name))
-            if (*target, version) in self.packages:
-                findings.add("reported-package")
-                break
+        if "@" in text or "==" in text:
+            for pin in PIN.finditer(text):
+                name, separator, version = pin.groups()
+                self.check_package("npm" if separator == "@" else "pypi", name, version, findings)
+        if "npx" in text or "npm" in text:
+            for match in NPM_LAUNCH.finditer(text):
+                self.check_package("npm", match[1], None, findings)
+
+    def check_launcher(self, command, args, findings):
+        # Only the first package argument of a recognized launcher. Later
+        # arguments can be arbitrary values passed to the launched application.
+        tool = Path(command).name if isinstance(command, str) else ""
+        if tool == "npm" and args and args[0] in ("exec", "install", "i"):
+            args = args[1:]
+        elif tool != "npx":
+            return
+        for arg in args:
+            if arg in ("--yes", "-y", "--"):
+                continue
+            if isinstance(arg, str) and not arg.startswith("-") and re.fullmatch(PACKAGE_NAME, arg, re.ASCII):
+                self.check_package("npm", arg, None, findings)
+            return
 
     def check_origin(self, url, findings):
         parts = urlsplit(url)
