@@ -317,7 +317,14 @@ func verifyScannerWindow() {
               const first = document.querySelector("#aiAudit-result .connection");
               if (!first.textContent.includes("New") || !first.textContent.includes("Connection 2") ||
                   review.includes("Quarantine settings") || review.includes("second-fixture")) throw Error("Incorrect AI change");
-              first.querySelector('button').click();
+              const priority = document.querySelector("#ai-priority");
+              if (priority.hidden || !priority.textContent.includes("One new connection") ||
+                  priority.textContent.includes("second-fixture") || !priority.querySelector(".care-primary"))
+                throw Error("The first action must identify the change without exposing a name");
+              priority.querySelector(".text-button").click();
+              if (document.activeElement !== document.querySelector("#aiAudit-result .risk-entry summary"))
+                throw Error("Review details did not focus the affected file");
+              priority.querySelector(".care-primary").click();
               window.comparedConnection = true;
               return false;
             }
@@ -329,6 +336,8 @@ func verifyScannerWindow() {
               return false;
             }
             if (!ai.savedReference || ai.changes || ai.flagged !== 1 || !review.includes("Replace comparison")) return false;
+            if (!document.querySelector("#ai-priority").hidden)
+              throw Error("Stale priority message after accepting a comparison");
             if (!window.clearingHistory) {
               const activity = document.querySelector("#ai-history");
               if (!activity) throw Error("No AI history after saving");
