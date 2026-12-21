@@ -71,7 +71,7 @@
       <p id="description">Recommended for routine checks. Scan startup locations and all of Downloads.</p>
       <details id="selection-details" hidden><summary id="selection-count"></summary><ul id="selected-paths"></ul></details>
       <button id="choose" class="text-button" hidden>Change selection…</button>
-      <div class="scan-actions">
+      <div class="scanner-choices">
         <button class="primary" id="start">Start quick scan</button>
         <button class="text-button" id="before-open" aria-describedby="before-open-status">Scan before opening…</button>
         <button class="text-button" id="open-download" aria-controls="checked-download" aria-expanded="false">Check a download…</button>
@@ -79,7 +79,7 @@
       <div id="before-open-status" role="status" hidden></div>
       <section id="checked-download" aria-labelledby="download-title" hidden>
         <h2 id="download-title">Check before saving</h2>
-        <p>Paste a direct public link. Mac Scanner checks a private copy, then asks before saving to Downloads. Your browser downloads are checked after arrival when monitoring is on.</p>
+        <p id="download-explainer">Check a private copy before saving to Downloads. The separate browser download monitor checks files after they arrive.</p>
         <form id="download-form">
           <input id="download-url" type="url" maxlength="8192" placeholder="https://example.org/file.pdf" aria-label="Public HTTPS download link" required autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none">
           <button class="care-primary">Check file</button>
@@ -93,7 +93,7 @@
     <div class="summary-grid">
       <button class="summary-card" id="recent-scan"><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg></span><span><strong>Last scan</strong><small id="last">No scans yet</small></span><span class="chevron" aria-hidden="true">›</span></button>
       <details id="definition-health" class="summary-card">
-        <summary><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span><span>Threat definitions<small id="health-status">Checked before every scan</small></span></summary>
+        <summary><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span><span>Threat definitions<small id="health-status">Checked before every scan</small><small id="feed-alert" hidden></small></span></summary>
         <div id="health-detail"><p>Reading local definition information…</p></div>
         <div class="health-controls">
           <div class="feed-note"><strong>AI instructions</strong><p id="rules-note">Checking the rule feed…</p></div>
