@@ -192,6 +192,16 @@ try:
     assert repeat["state"] == "finished" and repeat["checked"] == 67 and repeat["skipped"] == 0
     if repeat["engine_reused"]:
         assert repeat["timing"]["reused"] > 0, repeat
+    # Release the engine exactly as the idle timer does, keeping only the
+    # verified, in-memory index. A changed definition set requires a reload.
+    engine.close()
+    idle = run()
+    assert idle["state"] == "finished" and idle["checked"] == 67 and not idle["skipped"], idle
+    if idle.get("no_reload"):
+        assert idle["timing"]["reused"] == 67 and engine.endpoint is None, idle
+    else:
+        assert idle["definitions"]["versions"] != repeat["definitions"]["versions"], idle
+    engine.close()
     sample = home / "Downloads/notes-0.txt"
     sample.write_bytes(sys.stdin.buffer.read())
     changed = run()
@@ -200,7 +210,8 @@ try:
     sys.path.insert(0,sys.argv[2])
     import inspection_benchmark
     comparison = inspection_benchmark.compare(scanner, home, engine.endpoint)
-    print(json.dumps([first, repeat["timing"], comparison]))
+    assert not changed.get("no_reload") and engine.endpoint is not None
+    print(json.dumps([first, repeat["timing"], idle["timing"], changed["timing"], comparison]))
 finally:
     engine.close()
 """
@@ -228,7 +239,7 @@ finally:
                 worker.terminate()
                 worker.wait()
         output.seek(0)
-        report, repeat, comparison = json.load(output)
+        report, repeat, idle, changed, comparison = json.load(output)
     assert worker.returncode == 0 and report["state"] == "finished" and report["checked"] == 67, report
     assert report["detections"] == report["skipped"] == 0, report
     model = subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
@@ -241,8 +252,12 @@ finally:
     print(measurement, flush=True)
     print("Inspection benchmark (520 files, warm engine, 5 trials per mode)", json.dumps(comparison),flush=True)
     print("Quick scan phase timings", json.dumps(report["timing"]),flush=True)
+    print("After idle release",json.dumps(idle),flush=True)
+    print("After replacement",json.dumps(changed),flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("After idle release",json.dumps(idle),file=summary)
+            print("Changed file after idle",json.dumps(changed),file=summary)
             print("### Local scan fixtures\n\n"+measurement+"\n",file=summary)
             print("Quick phases in seconds",json.dumps(report["timing"]),file=summary)
             print("\n520-file connection comparison in milliseconds",json.dumps(comparison),file=summary)

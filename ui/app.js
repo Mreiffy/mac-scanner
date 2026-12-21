@@ -256,6 +256,12 @@ function showPhase(phase, scanScope, reveal=true) {
     elapsedTimer = window.setInterval(tick, 1000);
   }
   if (el("working").dataset.cancelling) return;
+  if (phase==="loading") {
+    lastProgressTime=null;
+    el("scan-rate").hidden=true;
+    el("estimate").textContent="";
+    showInFlight(0);
+  }
   el("working").dataset.phase = phase;
   el("pause").hidden = phase !== "scanning";
   if (scanScope) el("work-scope").textContent = automaticScan ? "New downloads" : scopes[scanScope][0];
@@ -807,9 +813,10 @@ function addScanDetails(box, r) {
     box.append(node("p", sizeText(t.bytes) + " checked · " + duration(t.seconds) + " inspecting files · Up to " + t.workers + " at once", "meta"));
     if (Number.isFinite(t.load)) {
       const elapsed=seconds=>seconds<1 ? Math.round(seconds*1000)+" ms" : seconds.toFixed(1)+" s";
-      const phases=["Definitions "+elapsed(t.update), "Engine "+elapsed(t.load)];
+      const phases=["Definitions "+elapsed(t.update), r.no_reload ? "No engine reload needed" :
+        "Engine "+elapsed(t.load+(t.deferredLoad || 0))];
       if (t.wait>=0.1) phases.unshift("Waiting "+elapsed(t.wait));
-      if (Number.isFinite(t.firstResult)) phases.push("First result "+elapsed(t.wait+t.update+t.load+t.firstResult));
+      if (Number.isFinite(t.firstResult)) phases.push("First result "+elapsed(t.wait+t.update+t.load+(t.beforeFirst || 0)+t.firstResult));
       box.append(node("p", phases.join(" · "), "meta"));
     }
     if (t.reused) box.append(node("p", t.reused.toLocaleString() + " unchanged files matched a previously clean SHA-256 digest with the same engine and definitions. Use Files & folders for a fresh inspection.", "meta"));

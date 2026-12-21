@@ -96,7 +96,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")
-    progress = dict(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
+    progress = dict(event="progress", engineReady=True, path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
                     seconds=2, reused=0, bytes=4194304, inFlight=3, inFlightBytes=16777216)
     emit(**progress)
     for line in sys.stdin:
