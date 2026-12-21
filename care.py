@@ -767,6 +767,9 @@ def execute_checked(state, ref, action, target, expected):
 
 def dispatch(req, state, progress=lambda message: None, reseal=True):
     op = req["op"]
+    if op == "secureDownload":
+        from checked_download import run
+        return run(req["url"],state,HOME,progress)
     if op == "beforeOpening":
         from scanner import run_scan
         phases = {"updating":"Updating definitions…", "scanning":"Inspecting the selected file…",
@@ -961,7 +964,15 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     os.umask(0o077)
     try:
-        req = json.load(sys.stdin)
+        if sys.argv[1:] == ["--download"]:
+            # Leave the pipe open for one possible native save decision.
+            req = json.loads(sys.stdin.buffer.readline(65536))
+            if req.get("op") != "secureDownload":
+                raise ValueError("Invalid download request.")
+        else:
+            req = json.load(sys.stdin)
+            if req.get("op") == "secureDownload":
+                raise ValueError("Use the download check in Mac Scanner.")
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
         def progress(message):
             if req.get("streamProgress"):

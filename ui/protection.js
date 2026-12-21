@@ -56,6 +56,9 @@ function reviewWarning(state) {
 }
 function localActivity(entries) {
   const alerts=[];
+  if (downloadCheck.running) {
+    entries.push([downloadCheck.ready ? "Download awaiting approval" : "Checking a download",openCheckedDownload,el("download-result").textContent]);
+  } else if (downloadCheck.unread) alerts.push(["Download result",openCheckedDownload,el("download-result").textContent]);
   if (checkingOneFile) entries.push(["Checking file",()=>{
     showScreen("home");
     el("before-open").focus();
@@ -439,4 +442,105 @@ function receiveFileCheck(e) {
   el("announce").textContent=box.textContent;
   send("history");
   send("definitionHealth");
+}
+
+// The only save handle in WebKit is a single-use native ticket.
+const downloadCheck={running:false,ready:false,unread:false};
+const downloadMessages={
+  public_https_required:"Use a public HTTPS link without a username or password.",
+  unsupported_url:"Enter a complete public HTTPS address.",
+  unsupported_download:"Use a direct file link with a supported filename. Web pages and links without a filename aren’t supported.",
+  download_limit:"Choose a file no larger than 128 MiB.",
+  large_ai_download:"Text files and ZIPs must be 4 MiB or smaller for instruction review.",
+  unverified_length:"The server did not confirm the file size or a complete transfer.",
+  truncated_response:"The download ended early. Try again.",
+  download_limit_or_timeout:"The download took too long. Try again.",
+  quarantine_failed:"macOS download protection couldn’t be applied. Check your disk and try again.",
+  download_exists:"This name is already in Downloads. Your existing file is unchanged.",
+  save_unavailable:"Couldn’t save to Downloads. Check folder access and available space.",
+  fetch_or_inspection_failed:"The file couldn’t be fully downloaded or checked. Verify the public link and try again."
+};
+function openCheckedDownload() {
+  downloadCheck.unread=false;
+  if (el("home").hidden) showScreen("home");
+  el("activity").open=false;
+  el("open-download").setAttribute("aria-expanded","true");
+  el("checked-download").hidden=false;
+  (el("download-result").hidden ? el("download-url") : el("download-result")).focus({preventScroll:true});
+  el("checked-download").scrollIntoView({block:"nearest"});
+  refreshActivity();
+}
+el("open-download").onclick=()=>{
+  if (el("checked-download").hidden) openCheckedDownload();
+  else {
+    el("checked-download").hidden=true;
+    el("open-download").setAttribute("aria-expanded","false");
+  }
+};
+el("download-form").onsubmit=event=>{
+  event.preventDefault();
+  const field=el("download-url"), url=field.value.trim();
+  if (downloadCheck.running || !url || !send("care",{op:"secureDownload",url})) return;
+  field.value="";
+  receiveDownloadCheck({event:"careProgress",message:"Preparing a private check…"});
+};
+function receiveDownloadCheck(event) {
+  const result=el("download-result"),actions=el("download-actions");
+  const value=event.offer || event.value || {};
+  const ready=!!event.offer, running=event.event==="careProgress";
+  const verdict=value.verdict || (event.event==="careIdle" ? "discarded" : "incomplete");
+  const failed=!running && ["blocked","incomplete","review_required"].includes(verdict);
+  downloadCheck.running=running;
+  downloadCheck.ready=ready;
+  downloadCheck.unread=!running && (el("home").hidden || el("checked-download").hidden);
+  el("download-form").hidden=el("download-help").hidden=true;
+  result.hidden=false;
+  result.dataset.working=String(running && !ready);
+  result.dataset.warning=String(failed);
+  actions.replaceChildren();
+  result.replaceChildren();
+  const titles={
+    ready:"No known threats matched",saved:"Saved to Downloads",discarded:"Private copy discarded",
+    expired:"Check expired · Nothing saved",review_required:"Review needed · Nothing saved",
+    incomplete:"Check incomplete · Nothing saved",blocked:"Threat detected · Nothing saved"
+  };
+  result.append(node("strong",running && !ready ? event.message : titles[verdict]));
+  if (ready || verdict==="saved") {
+    result.append(node("p",[value.name,sizeText(value.size),value.source].join(" · ")),
+      node("p",ready ? "Save only if you trust the source. This copy expires after five minutes." :
+        "The file hasn’t been opened. macOS download protection is in place."));
+  }
+  if (failed) {
+    const reasons=node("ul","");
+    for (const reason of value.reasons || []) {
+      reasons.append(node("li",downloadMessages[reason] || checkReasons[reason] || "A complete check wasn’t possible. Try again."));
+    }
+    if (reasons.childElementCount) result.append(reasons);
+    else result.append(node("p",event.message || "Please check your connection and try again."));
+  }
+  if (ready) {
+    actions.append(control("Save to Downloads…",()=>send("care",{op:"saveDownload",ticket:event.ticket}),"care-primary"));
+  }
+  if (running && !event.saving) {
+    actions.append(control(ready ? "Discard" : "Cancel check",()=>{
+      if (send("care",{op:"discardDownload"})) {
+        actions.replaceChildren();
+        result.textContent="Discarding private copy…";
+      }
+    },ready ? "text-button" : "secondary"));
+  }
+  if (!running) {
+    send("definitionHealth");
+    actions.append(control("Check another link",()=>{
+      actions.hidden=result.hidden=true;
+      result.replaceChildren();
+      el("download-form").hidden=el("download-help").hidden=false;
+      el("download-url").focus();
+    },"secondary"));
+  }
+  actions.hidden=!actions.childElementCount;
+  if (!el("home").hidden && !el("checked-download").hidden && (ready || !running)) {
+    actions.scrollIntoView({block:"nearest"});
+  }
+  refreshActivity();
 }

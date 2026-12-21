@@ -18,7 +18,16 @@ final class CareController {
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
     private static let feeds: Set<String> = ["definitionRefresh", "ruleRefresh", "indicatorRefresh"]
-    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations"]).union(localChecks).union(feeds)
+    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations", "secureDownload"]).union(localChecks).union(feeds)
+    private struct DownloadOffer {
+        let id = UUID().uuidString
+        let name: String
+        let source: String
+        let writer: FileHandle
+    }
+    private var downloadOffer: DownloadOffer?
+    private var publishingDownload = false
+    private var closing = false
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
     private var nextRefresh = [String:Date]()
@@ -71,6 +80,9 @@ final class CareController {
 
     func stopRefreshes() {
         protectionTimer?.invalidate()
+        closing = true
+        try? downloadOffer?.writer.close()
+        downloadOffer = nil
         for key in refreshes.union(automatic) {
             if let process = jobs[key], process.isRunning { process.terminate() }
         }
@@ -95,6 +107,10 @@ final class CareController {
                 nextRefresh[key] = Date().addingTimeInterval(TimeInterval(max(60, min(86400, interval))))
             }
             pending.remove(key)
+            if key == "secureDownload" {
+                downloadOffer = nil
+                publishingDownload = false
+            }
             automatic.remove(key)
             skillChecks.remove(key)
             if removalID == key { removalID = nil }
@@ -112,6 +128,8 @@ final class CareController {
         let input = Pipe(), output = Pipe()
         proc.executableURL = WorkerRuntime.python
         proc.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
+        let interactive = key == "secureDownload"
+        if interactive { proc.arguments?.append("--download") }
         proc.standardInput = input; proc.standardOutput = output
         let data: Data
         let writer = input.fileHandleForWriting
@@ -125,9 +143,12 @@ final class CareController {
         } catch { failure(error.localizedDescription, for:key); return }
         DispatchQueue.global(qos: .userInitiated).async {
             // A large confirmed batch may exceed the capacity of an OS pipe.
-            do { try writer.write(contentsOf:data) }
+            do {
+                try writer.write(contentsOf:data)
+                if interactive { try writer.write(contentsOf: Data([10])) }
+            }
             catch { if proc.isRunning { proc.terminate() } }
-            try? writer.close()
+            if !interactive { try? writer.close() }
             // Each line is one JSON frame. Search each incoming chunk once, even
             // when the final catalog spans many pipe reads.
             var partial = Data()
@@ -146,6 +167,15 @@ final class CareController {
                                     self.emit(["event":"careProgress", "message":message], for:key)
                                 }
                             }
+                        } else if interactive, let offer = frame["offer"] as? [String:Any] {
+                            DispatchQueue.main.async {
+                                guard self.jobs[key] === proc, !self.closing, !self.cancelledJobs.contains(key),
+                                      let name = offer["name"] as? String, let source = offer["source"] as? String,
+                                      self.downloadOffer == nil else { try? writer.close(); return }
+                                let decision = DownloadOffer(name:name,source:source,writer:writer)
+                                self.downloadOffer = decision
+                                self.emit(["event":"careProgress","offer":offer,"ticket":decision.id], for:key)
+                            }
                         } else { response = frame }
                     }
                     partial.removeAll(keepingCapacity: true)
@@ -157,8 +187,11 @@ final class CareController {
             proc.waitUntilExit()
             DispatchQueue.main.async {
                 self.jobs.removeValue(forKey:key)
+                if interactive { try? writer.close() }
                 if self.cancelledJobs.remove(key) != nil {
-                    if self.skillChecks.contains(key) {
+                    if interactive {
+                        self.emit(["event":"careIdle"],for:key)
+                    } else if self.skillChecks.contains(key) {
                         self.emit(["event":"careIdle", "message":"Skill check cancelled."], for:key)
                     } else {
                         self.failure("Review cancelled. Your files stayed in place.", for:key)
@@ -215,6 +248,34 @@ final class CareController {
 
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
+        if op == "discardDownload" {
+            guard !publishingDownload, let proc = jobs["secureDownload"], proc.isRunning,
+                  cancelledJobs.insert("secureDownload").inserted else { return }
+            proc.terminate()
+            return
+        }
+        if op == "saveDownload" {
+            guard let offer = downloadOffer, body["ticket"] as? String == offer.id,
+                  !cancelledJobs.contains("secureDownload"), !publishingDownload,
+                  window.attachedSheet == nil else { return }
+            let sheet = NSAlert()
+            sheet.messageText = "Save this file to Downloads?"
+            sheet.informativeText = displayPath(offer.name) + "\nFrom " + displayPath(offer.source) +
+                "\n\nNo known threats matched. Check that you trust the source. Mac Scanner won’t open this file."
+            sheet.addButton(withTitle:"Discard")
+            sheet.addButton(withTitle:"Save to Downloads")
+            publishingDownload = true
+            sheet.beginSheetModal(for:window) { answer in
+                guard self.downloadOffer?.id == offer.id else { return }
+                self.downloadOffer = nil
+                if answer == .alertSecondButtonReturn {
+                    self.emit(["event":"careProgress","message":"Verifying the copy and saving…","saving":true],for:"secureDownload")
+                    try? offer.writer.write(contentsOf:Data("save\n".utf8))
+                }
+                try? offer.writer.close()
+            }
+            return
+        }
         if op == "refreshProtection" {
             for feed in Self.feeds where !pending.contains(feed) {
                 handle(["op":feed, "force":true], scanning:scanning) {}
@@ -423,6 +484,12 @@ final class CareController {
                 }
                 if op == "combined" { reviewCompleted() }
                 reply(["event":"careData", "op":op, "value":value])
+            }
+        case "secureDownload":
+            guard let url = body["url"] as? String, url.utf8.count <= 8192 else { fail("Enter a public HTTPS URL."); return }
+            reply(["event":"careProgress","message":"Preparing a private check…"])
+            query(["op":op,"url":url],key:key) { result in
+                reply(["event":"careData","value":result])
             }
         case "skillCheck":
             guard let url = body["url"] as? String, url.utf8.count <= 8192 else { fail("Enter a public HTTPS URL."); return }

@@ -105,6 +105,22 @@ def main():
         else:
             raise AssertionError("The native verifier accepted a modified snapshot")
         print("Verified signed AI reports, rejected a modified payload and returned the exact checked Markdown bytes.",flush=True)
+        import checked_download
+        downloads = root/"download-check/Downloads"
+        downloads.mkdir(parents=True)
+        def approve(offer):
+            assert offer["sha256"] == checked["sha256"] and offer["name"] == "README.md"
+            assert not (downloads/offer["name"]).exists()
+            return "save"
+        saved = checked_download.run(url,state,downloads.parent,lambda _:None,approve)
+        assert saved["verdict"] == "saved", saved
+        public = downloads/"README.md"
+        assert hashlib.sha256(public.read_bytes()).hexdigest() == checked["sha256"]
+        assert public.stat().st_mode & 0o177 == 0
+        attr = subprocess.check_output(["/usr/bin/xattr","-p","com.apple.quarantine",str(public)])
+        assert b"Mac Scanner" in attr
+        public.unlink()
+        print("Verified the private download, exact approved bytes and macOS quarantine attribute.",flush=True)
         benchmark(root, state, marker)
         check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.",flush=True)
