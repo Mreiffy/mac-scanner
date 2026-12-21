@@ -128,6 +128,11 @@ final class FolderMonitor {
         queue.async { fresh.poll() }
     }
 
+    // Reuse the pre-sleep snapshot. Restarting would miss files from the gap.
+    func refresh() {
+        if let current = session { queue.async { current.soon() } }
+    }
+
     deinit { stop() }
 
     // Only the serial queue touches the descriptor, timer and snapshot.

@@ -30,7 +30,7 @@ function setAutomaticControl(id, enabled) {
   button.setAttribute("aria-checked", String(enabled));
   button.textContent = enabled ? "On" : "Off";
 }
-for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchDownloads"],["keep-ready","keepReady"]]) {
+for (const [id,action] of [["open-at-login","openAtLogin"],["daily-quick","schedule"],["watch-downloads","watchDownloads"],["keep-ready","keepReady"]]) {
   const button = el(id);
   button.onclick = () => {
     if (send(action,{enabled:button.getAttribute("aria-checked") !== "true"})) button.disabled = true;
@@ -39,20 +39,20 @@ for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchD
 function updateDownloads(value) {
   setAutomaticControl("watch-downloads", value.enabled);
   if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
-  const description = "Check new or changed files directly in Downloads after they settle, while the app is open.";
+  const description = "Check new files in Downloads once they settle. Files can open before checks finish.";
   const notices = [];
   if (value.priority) notices.push("Checking new downloads between files in the current scan.");
   else if (value.checking) notices.push("Checking " + value.checking + (value.checking === 1 ? " file." : " files."));
   if (value.queued) notices.push(value.queued + (value.queued === 1 ? " file queued." : " files queued."));
   if (value.pending) notices.push(value.pending + (value.pending === 1 ? " file" : " files") +
-    " waiting. Next check around " + stamp(value.retryAt) + ". Keep Mac Scanner open.");
+    " waiting. Next check around " + stamp(value.retryAt) + ". Keep Mac Scanner running.");
   if (value.unchecked) notices.push(value.unchecked + (value.unchecked === 1 ? " file" : " files") +
     " still unchecked after three retries. Scan these files manually.");
-  if (value.lastCheck && !notices.length) notices.push("Watching Downloads while open. Last completed check " + stamp(value.lastCheck) + ".");
+  if (value.lastCheck && !notices.length) notices.push("Watching Downloads. Last completed check " + stamp(value.lastCheck) + ".");
   el("download-description").textContent = !value.enabled ? description :
     value.state === "denied" ? "Paused. Allow access to Downloads in System Settings → Privacy & Security." :
     value.state === "starting" ? "Checking folder access…" :
-    notices.length ? notices.join(" ") : "Watching Downloads while open. Files can open before checks finish.";
+    notices.length ? notices.join(" ") : "Watching Downloads. Files can open before checks finish.";
 }
 function scheduleControls(box) {
   const section = node("div", "", "detail");
@@ -252,7 +252,7 @@ function renderCare() {
   if (careTab === "skills") renderSkillChecks(box);
   else if (careTab==="startup") protectionPanel(box,["startupAudit"],"What can run automatically?",
     "Review launch agents, daemons and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
-    "Check once a minute while the app is open. The saved comparison stays unchanged until you replace it.");
+    "Recheck each minute, even with this window closed. Quit to stop.");
   else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
@@ -382,7 +382,7 @@ const checkReasons = {
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
     "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
-    "Recheck installed AI locations every minute while open. Selected folders are checked once.");
+    "Recheck installed tools each minute, even with this window closed. Quit to stop. Selected folders are checked once.");
   box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
   const form = node("form","","review-card skill-form");
   const url = document.createElement("input");
@@ -663,7 +663,4 @@ el("stop-review").onclick = () => {
 showScreen("home");
 if (window.webkit?.messageHandlers?.scanner) {
   send("ready");
-  const refreshRules = () => requestCare("ruleRefresh",{},"Refreshing AI risk rules…");
-  refreshRules();
-  window.setInterval(refreshRules, 6 * 60 * 60 * 1000);
 }

@@ -832,6 +832,21 @@ window.receiveScanner = function(event) {
   if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
     case "schedule": updateSchedule(event); break;
+    case "loginStatus":
+      setAutomaticControl("open-at-login",event.enabled || event.approval);
+      el("login-description").textContent=event.approval ? "Allow Mac Scanner in System Settings → Login Items." :
+        "Start Mac Scanner and resume enabled checks when you sign in.";
+      if (event.approval) el("open-at-login").textContent="Pending";
+      break;
+    case "monitorPage":
+      if (event.page==="history") showHistory();
+      if (event.page==="skills" || event.page==="startup") goCare(event.page);
+      if (event.page==="downloads") {
+        showScreen("home");
+        el("watch-downloads").focus();
+        el("automatic-scans").scrollIntoView({block:"nearest"});
+      }
+      break;
     case "downloadStatus": updateDownloads(event); break;
     case "enginePolicy": setAutomaticControl("keep-ready",event.enabled); break;
     case "definitionHealth": renderHealth(event.value); break;

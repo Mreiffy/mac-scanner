@@ -43,9 +43,25 @@ enum DailyScan {
     }
 }
 
+enum OpenAtLogin {
+    static var service: SMAppService { SMAppService.mainApp }
+
+    static func status() -> [String:Any] {
+        let value = service.status
+        return ["event":"loginStatus", "enabled":value == .enabled, "approval":value == .requiresApproval]
+    }
+
+    static func set(_ enabled: Bool) throws {
+        if enabled { try service.register() }
+        else if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
+    }
+}
+
 final class DownloadWatcher {
     private let monitor = FolderMonitor()
     var onChange: ((DownloadSnapshot?) -> Void)?
+
+    func refresh() { monitor.refresh() }
 
     func setEnabled(_ enabled: Bool) {
         guard enabled else { monitor.stop(); return }

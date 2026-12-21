@@ -20,6 +20,7 @@ final class CareController {
     static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "ruleRefresh", "integrations"]).union(localChecks)
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
+    private var nextRuleCheck = Date.distantPast
     private var automatic = Set<String>()
     private let monitors = ["aiAudit", "startupAudit"]
     private var baselineTokens = [String:String]()
@@ -43,13 +44,20 @@ final class CareController {
         for op in monitors {
             let enabled = UserDefaults.standard.bool(forKey:"watch-" + op)
             send(["event":"careProtection", "op":op, "enabled":enabled])
-            if enabled { runMonitor(op) }
         }
+        pollProtection()
         protectionTimer = Timer.scheduledTimer(withTimeInterval:60, repeats:true) { [weak self] _ in
-            guard let self = self else { return }
-            for op in self.monitors where UserDefaults.standard.bool(forKey:"watch-" + op) {
-                self.runMonitor(op)
-            }
+            self?.pollProtection()
+        }
+        protectionTimer?.tolerance = 3
+    }
+
+    // Native scheduling also works when WebKit suspends timers for a hidden window.
+    func pollProtection() {
+        for op in monitors where UserDefaults.standard.bool(forKey:"watch-" + op) { runMonitor(op) }
+        if Date() >= nextRuleCheck || nextRuleCheck.timeIntervalSinceNow > 21600 {
+            nextRuleCheck = Date().addingTimeInterval(21600)
+            runMonitor("ruleRefresh")
         }
     }
 
@@ -457,6 +465,7 @@ final class CareController {
                         fail("The scanner was moved or replaced. Uninstall was cancelled."); return
                     }
                     do {
+                        try OpenAtLogin.set(false)
                         let service = DailyScan.service
                         if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
                         try FileManager.default.trashItem(at:url,resultingItemURL:nil)
