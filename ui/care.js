@@ -73,6 +73,7 @@ for (const [id,action] of [["open-at-login","openAtLogin"],["daily-quick","sched
 function updateDownloads(value) {
   setAutomaticControl("watch-downloads", value.enabled);
   if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
+  if (value.enabled && value.state === "starting") el("watch-downloads").textContent = "Starting…";
   const description = "Check new files in Downloads once they settle. Files can open before checks finish.";
   const notices = [];
   if (value.priority) notices.push("Checking new downloads between files in the current scan.");
@@ -102,7 +103,7 @@ function scheduleControls(box) {
   }, "text-button"));
   box.append(section);
 }
-window.addEventListener("focus", () => { if (!el("home").hidden || (!el("care").hidden && careTab === "review")) send("scheduleStatus"); });
+window.addEventListener("focus", () => { if (!el("home").hidden || !el("overview").hidden || (!el("care").hidden && careTab === "review")) send("scheduleStatus"); });
 const completedActions = new Map();
 const selectedItems = new Set();
 const expandedGroups = new Set();
@@ -836,7 +837,8 @@ function receiveCare(e) {
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;
   button.onclick = () => {
-    if (route === "scan") openScanner();
+    if (route === "overview") openOverview();
+    else if (route === "scan") openScanner();
     else if (route === "history") showHistory();
     else goCare(route);
   };
@@ -853,7 +855,3 @@ el("stop-review").onclick = () => {
     refreshActivity();
   }
 };
-showScreen("home");
-if (window.webkit?.messageHandlers?.scanner) {
-  send("ready");
-}

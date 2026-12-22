@@ -68,6 +68,8 @@ final class CareController {
         UserDefaults.standard.bool(forKey:"watch-" + key)
     }
 
+    var hasEnabledWatches: Bool { monitors.contains(where:watching) }
+
     // One deadline for all watches and feeds. With the watches disabled there
     // is no minute timer. An in-flight refresh schedules its next check on exit.
     private func scheduleProtection() {
@@ -75,7 +77,7 @@ final class CareController {
         protectionTimer = nil
         guard !closing else { return }
         var dates = Self.feeds.compactMap { pending.contains($0) ? nil : nextRefresh[$0] }
-        if monitors.contains(where:watching) { dates.append(nextReview) }
+        if hasEnabledWatches { dates.append(nextReview) }
         guard let first = dates.min() else { return }
         let delay = max(1,first.timeIntervalSinceNow)
         protectionTimer = Timer.scheduledTimer(withTimeInterval:delay, repeats:false) { [weak self] _ in

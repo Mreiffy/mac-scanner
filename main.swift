@@ -133,8 +133,12 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         ])
         window.center()
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        let login = OpenAtLogin.backgroundLaunch(event:NSAppleEventManager.shared().currentAppleEvent,
+            monitoring:watchesDownloads || care.hasEnabledWatches)
+        if !login || !selected.isEmpty {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         appUpdates.notify = { [weak self] event in
             guard let self = self, self.ready else { return }
             self.send(event)
@@ -331,14 +335,14 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "localChecks": showLocalChecks()
         case "scheduleStatus":
             publishSchedule()
-        case "retryDownloads":
-            if watchesDownloads { downloads.refresh() }
-            sendDownloadStatus()
         case "openAtLogin":
             guard let enabled = body["enabled"] as? Bool else { return }
-            do { try OpenAtLogin.set(enabled) }
-            catch { self.error("Could not change Open at login. Review Mac Scanner in System Settings → Login Items.") }
-            send(OpenAtLogin.status())
+            do { try OpenAtLogin.set(enabled) } catch {
+                self.error("Could not change Open at login. Review Mac Scanner in System Settings → Login Items.")
+            }
+            var status = OpenAtLogin.status()
+            status["requested"] = enabled
+            send(status)
         case "keepReady":
             guard let enabled = body["enabled"] as? Bool else { return }
             UserDefaults.standard.set(enabled, forKey:"keepReady")
@@ -369,7 +373,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     if enabled { try DailyScan.service.register() } else { try DailyScan.service.unregister() }
                 }
             } catch { self.error("Could not change the daily scan. Review Mac Scanner in System Settings → Login Items.") }
-            send(DailyScan.status())
+            var status = DailyScan.status()
+            status["requested"] = enabled
+            send(status)
         case "history": sendHistory()
         case "retryReport":
             guard let id = body["id"] as? String, let saved = history.report(id),

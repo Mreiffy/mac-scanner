@@ -49,6 +49,12 @@ enum DailyScan {
 enum OpenAtLogin {
     static var service: SMAppService { SMAppService.mainApp }
 
+    static func backgroundLaunch(event: NSAppleEventDescriptor?, monitoring: Bool) -> Bool {
+        // Ordinary launches, Finder selections and ambiguous events should show the window.
+        monitoring && event?.eventID == kAEOpenApplication &&
+            event?.paramDescriptor(forKeyword:keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
     static func status() -> [String:Any] {
         let value = service.status
         return ["event":"loginStatus", "enabled":value == .enabled, "approval":value == .requiresApproval]
