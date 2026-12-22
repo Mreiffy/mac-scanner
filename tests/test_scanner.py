@@ -150,6 +150,47 @@ class ScannerTests(unittest.TestCase):
                          ("finished", 2, 1, 3, 1))
         self.assertEqual(r["findings"][0]["path"], str(self.files / "flag\nme"))
 
+    def test_manual_scan_resolves_only_complete_download_checks(self):
+        checked, missed, other = self.files/"ok", self.files/"too large", self.root/"not selected"
+        checked.write_bytes(b"sample")
+        other.write_bytes(b"other")
+        with missed.open("wb") as stream:
+            stream.truncate(scanner.FILE_LIMIT + 1)
+        events = []
+        with patch.object(scanner, "update_definitions", return_value={}), \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", return_value=("clear","")) as inspect:
+            report = scanner.run_scan("quick", [self.files], events.append, self.data,
+                                      recheck_downloads=[other, checked, missed])
+        self.assertEqual((report["state"], report["checked"], report["skipped"]), ("finished", 1, 1))
+        self.assertEqual(events[-1]["recheckedDownloads"], [1])
+        self.assertNotIn("recheckedDownloads", report)
+        self.assertNotIn(str(other), json.dumps(events))
+        self.assertEqual(json.loads((self.data/"history"/(report["id"]+".json")).read_text()), report)
+        inspect.assert_called_once()
+
+    def test_partial_detection_cancel_error_and_unsaved_scan_keep_download_warning(self):
+        path = self.files/"candidate"
+        path.touch()
+        for failure in ("partial", "cancel", "error", "unsaved"):
+            events = []
+            result = scanner.Inspection(checked=True)
+            if failure == "partial":
+                result.finding = {"path":str(path), "reason":"Test"}
+                result.issue = ("Resource fork not checked", "access")
+            with self.subTest(failure=failure), patch.object(scanner, "update_definitions", return_value={}), \
+                 patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+                 patch.object(scanner, "inspect_candidate", return_value=result), \
+                 patch.object(scanner, "save", side_effect=OSError("full") if failure=="unsaved" else None), \
+                 patch.object(scanner, "next_completed", wraps=scanner.next_completed,
+                              side_effect={"cancel":KeyboardInterrupt(), "error":OSError("stopped")}.get(failure)):
+                report = scanner.run_scan("custom", [path], events.append, self.data, recheck_downloads=[path])
+                self.assertFalse(events[-1].get("recheckedDownloads"))
+                if failure == "partial":
+                    self.assertEqual((report["detections"], report["skipped"]), (1, 1))
+                if failure == "unsaved":
+                    self.assertFalse(report["saved"])
+
     def test_replaced_path_is_reported_as_uninspected(self):
         path = self.files/"document"
         path.write_text("first version")

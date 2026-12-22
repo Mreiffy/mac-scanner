@@ -1,0 +1,141 @@
+// Synthetic settings and reports in an isolated WebKit view. No native access.
+(() => {
+  "use strict";
+  const q=id=>document.getElementById(id);
+  const click=id=>q(id).click();
+  const respond=(event,data)=>window.receiveScanner({event,...data});
+  const title=()=>q("overview-title").textContent;
+  const take=()=>window.requests.splice(0);
+  let checks=0;
+  function expect(ok,reason) {
+    if (!ok) throw Error(reason);
+    checks++;
+  }
+  expect(take().every(r=>["ready","scheduleStatus"].includes(r.action)),"Startup changed a setting");
+  expect(!q("overview").hidden && q("overview-action").disabled,"Unconfirmed statuses looked ready");
+  const checked=new Date().toISOString();
+  const definitions={success:{checked},missing:[]};
+  const report={id:"example",scope:"quick",state:"finished",checked:10,detections:0,skipped:0,
+    finished:checked,links:0,findings:[],issues:[],roots:[],definitions:{checked,versions:{daily:"12345"}}};
+  const app={daily:false,installed:"1.16.0",status:"never",eligible:false,onQuit:false};
+  const review={checked:1,skipped:0,flagged:0,rows:[],finished:checked};
+  respond("enginePolicy",{enabled:false});
+  respond("history",{items:[]});
+  respond("definitionHealth",{value:{missing:["daily"]}});
+  respond("appUpdateStatus",app);
+  respond("downloadStatus",{enabled:false,state:"starting"});
+  respond("schedule",{enabled:false});
+  respond("loginStatus",{enabled:false});
+  respond("alertStatus",{requested:false,enabled:false});
+  for (const op of ["aiAudit","startupAudit"]) respond("careProtection",{op,enabled:false});
+  expect(title()==="Set up your Mac" && !q("overview-action").disabled,"Setup missing");
+  click("overview-action");
+  expect(q("guided-setup").open && document.activeElement===q("setup-title"),"Dialog focus");
+  expect(getComputedStyle(q("guided-setup")).opacity==="1" && q("setup-enable").offsetWidth>0,
+    "The consent dialog must be visible even if WebKit suspends animations");
+  click("setup-cancel");
+  expect(!q("guided-setup").open && !take().length,"Cancel sent a request");
+  click("more-tools");
+  expect(q("more-tools").getAttribute("aria-expanded")==="true","More tools did not open");
+  click("advanced-mode");
+  expect(!q("home").hidden && q("advanced-mode").getAttribute("aria-pressed")==="true","Advanced view");
+  click("inspect-engine");
+  expect(document.activeElement===q("keep-ready") && q("keep-ready").getAttribute("aria-checked")==="false",
+    "Engine link changed the memory policy");
+  click("simple-mode");
+  const modes=take();
+  expect(!q("overview").hidden && modes.length===2 && modes.every(r=>r.action==="interfaceMode") &&
+    modes[0].advanced && !modes[1].advanced,"View settings affected protection");
+  respond("interfaceMode",{advanced:true});
+  expect(!q("home").hidden && !take().length,"View restoration sent a request");
+  click("simple-mode");
+  take();
+  click("overview-action");
+  click("setup-enable");
+  click("setup-enable");
+  const actions=take();
+  expect(actions.length===8 && actions.filter(r=>r.enabled===true).length===7,"Consent should enable each check once");
+  expect(["watchDownloads","openAtLogin","schedule","protectionAlerts"].every(key=>actions.some(r=>r.action===key)),"Missing switch");
+  expect(["aiAudit","startupAudit"].every(op=>actions.some(r=>r.op==="watchProtection" && r.review===op)),"Missing watch");
+  expect(actions.some(r=>r.action==="appUpdate" && r.op==="daily") &&
+    actions.some(r=>r.action==="start" && r.scope==="quick"),"Wrong update or scan policy");
+  expect(!actions.some(r=>r.op==="onQuit" || r.action==="keepReady"),"Installation or memory preferences changed");
+  expect(q("overview-action").disabled,"Premature setup acknowledgement");
+  respond("downloadStatus",{enabled:true,state:"denied"});
+  respond("loginStatus",{enabled:false,approval:true});
+  respond("schedule",{enabled:false,requested:true});
+  respond("alertStatus",{requested:true,enabled:false});
+  respond("appUpdateStatus",{...app,daily:true});
+  for (const op of ["aiAudit","startupAudit"]) {
+    respond("careProtection",{op,enabled:true});
+    respond("careData",{op,value:review});
+  }
+  respond("scanStarted",{id:"scan",scope:"quick"});
+  expect(!q("working").hidden && !q("check-notice").hidden,"Missing permission notice during scan");
+  click("advanced-mode");
+  click("simple-mode");
+  expect(!q("working").hidden && take().every(r=>r.action==="interfaceMode"),"Mode interrupted a scan");
+  click("check-notice");
+  expect(title()==="Allow Downloads access" && q("watch-downloads").textContent==="Paused","Denied access shown as on");
+  click("overview-action");
+  expect(take().some(r=>r.op==="open" && r.destination==="downloads"),"Missing Downloads settings link");
+  respond("downloadStatus",{enabled:true,state:"ready"});
+  expect(title()==="Allow login items" && !q("login-help").hidden,"Missing login approval");
+  respond("loginStatus",{enabled:true});
+  expect(title()==="Check login settings" && !q("daily-help").hidden,"Registration failure lost");
+  respond("schedule",{enabled:true,requested:true});
+  expect(title()==="Allow notifications" && !q("alerts-help").hidden,"Notification denial lost");
+  respond("alertStatus",{requested:true,enabled:true});
+  expect(q("check-notice").hidden && title()==="Checks in progress","Permissions did not recover");
+  click("quick-now");
+  expect(!q("working").hidden && !take().some(r=>r.action==="start"),"Duplicate scan requested");
+  respond("result",{report});
+  expect(!q("results").hidden && document.querySelector(".expert-stats").textContent.includes("12345"),"No database details");
+  click("advanced-mode");
+  expect(!q("results").hidden && getComputedStyle(document.querySelector(".expert-stats")).display!=="none","Advanced report unavailable");
+  click("simple-mode");
+  expect(!q("results").hidden && getComputedStyle(document.querySelector(".expert-stats")).display==="none","Simple report too technical");
+  document.querySelector('[data-destination="overview"]').click();
+  respond("history",{items:[report]});
+  expect(title()==="Get threat updates","Missing databases reported ready");
+  respond("definitionHealth",{value:{...definitions,failure:{message:"network unavailable"}}});
+  expect(title()==="An update didn’t finish","Failed update hidden");
+  respond("definitionHealth",{value:{success:{checked:"2020-01-01T00:00:00Z"},missing:[]}});
+  expect(title()==="Check for updates","Old databases reported verified");
+  respond("definitionHealth",{value:definitions});
+  expect(title()==="Checks are on","Verified settings did not recover");
+  respond("history",{items:[report,{...report,id:"older",detections:1,older:true}]});
+  expect(title()==="Review flagged files","Last clean result hid an outstanding detection");
+  respond("history",{items:[report]});
+  respond("appUpdateStatus",{...app,status:"failed",daily:true});
+  expect(title()==="Check for a new version","App update failure hidden");
+  respond("appUpdateStatus",{...app,daily:true});
+  respond("downloadStatus",{enabled:true,state:"ready",unchecked:2});
+  expect(title()==="Check missed downloads","Exhausted retries hidden");
+  respond("history",{items:[{...report,skipped:1}]});
+  expect(title()==="Review missed downloads","Repeated incomplete scan offered no explanation");
+  respond("history",{items:[report]});
+  respond("downloadStatus",{enabled:true,state:"ready"});
+  expect(title()==="Checks are on","Resolved download warning remained visible");
+  respond("alertStatus",{requested:false,enabled:false});
+  respond("schedule",{enabled:false,approval:true});
+  respond("careProtection",{op:"aiAudit",enabled:false});
+  click("overview-secondary");
+  expect(q("guided-setup").open,"Cannot complete partial setup");
+  q("setup-alerts").checked=false;
+  q("setup-scan").checked=false;
+  take();
+  click("setup-enable");
+  const remaining=take();
+  expect(remaining.length===1 && remaining[0].review==="aiAudit" && remaining[0].enabled,
+    "Partial setup reset active settings, duplicated an approval or ignored an opt-out");
+  respond("careProtection",{op:"aiAudit",enabled:true});
+  click("pick-now");
+  expect(take().some(r=>r.action==="choose"),"Picker not connected");
+  respond("selection",{items:["/sample/Test.txt"]});
+  click("advanced-mode");
+  click("simple-mode");
+  expect(!q("home").hidden && q("scope").dataset.selected==="custom" &&
+    q("selected-paths").textContent.includes("Test.txt"),"Selection lost across mode change");
+  return checks;
+})()

@@ -38,13 +38,22 @@ enum DailyScan {
         let task = Process()
         task.executableURL = WorkerRuntime.python
         task.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("scanner.py").path, "--scheduled-quick"]
-        do { try task.run(); task.waitUntilExit(); return task.terminationStatus }
-        catch { return 2 }
+        let code: Int32
+        do { try task.run(); task.waitUntilExit(); code = task.terminationStatus }
+        catch { code = 2 }
+        if code != 0 { ProtectionAlerts.post(.scheduled, wait:true) }
+        return code
     }
 }
 
 enum OpenAtLogin {
     static var service: SMAppService { SMAppService.mainApp }
+
+    static func backgroundLaunch(event: NSAppleEventDescriptor?, monitoring: Bool) -> Bool {
+        // Ordinary launches, Finder selections and ambiguous events should show the window.
+        monitoring && event?.eventID == kAEOpenApplication &&
+            event?.paramDescriptor(forKeyword:keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
 
     static func status() -> [String:Any] {
         let value = service.status
@@ -52,8 +61,9 @@ enum OpenAtLogin {
     }
 
     static func set(_ enabled: Bool) throws {
-        if enabled { try service.register() }
-        else if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
+        let requested = service.status == .enabled || service.status == .requiresApproval
+        guard requested != enabled else { return }
+        if enabled { try service.register() } else { try service.unregister() }
     }
 }
 

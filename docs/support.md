@@ -1,5 +1,20 @@
 # Mac Scanner and Fernwatch support
 
+## Getting started with Mac Scanner
+
+Choose **Set up checks** on Home, review both checkboxes and choose **Turn on checks**. If you already use some checks, choose **Review setup**. To enable just one, choose **Manage checks**. Turning on daily app checks leaves the existing installation choice alone. Each scan checks for current threat definitions separately.
+
+| What you see | What to do |
+| --- | --- |
+| Allow Downloads access | Open **Files & Folders** and allow Downloads Folder for Mac Scanner. Return to Home and run a quick scan to cover files that arrived while access was off. |
+| Allow login items | Open **Login Items** and allow the requested Mac Scanner items. Starting the app when you sign in and running the morning scan are separate controls. |
+| Check login settings | Make sure the app is installed in Applications. Review Login Items, return to **Manage checks** and try the switch again. |
+| Allow notifications | Choose **Open Notifications**, select Mac Scanner and allow banners or alerts. Focus or lock screen settings can delay or hide messages. You can also leave notifications off and check Home yourself. |
+| Review flagged files | Keep them closed. Open the report and use **Quarantine** if you want to isolate a file while you investigate. A confirmation is required. |
+| Check missed downloads | Check your connection and the threat updates first. Keep missed files closed and run **Quick scan** to check Downloads again. |
+
+To stop automatic checks, turn off the watches, **Open at login**, **Daily Quick Scan** and notifications in **Manage checks**. For daily app checks, use **Scanner → Mac Scanner updates**. You can still scan files manually. Switching between Simple and Advanced changes the view only.
+
 ## If a local check needs attention
 
 - **AI security** distinguishes unreadable items from routine supporting files. Choose **See why** to open the first unresolved item. Check its original location and settings before using the tool. A coverage warning alone does not establish an infection. Linked helpers, images and caches can be checked separately by selecting the original folder in **Scanner**.

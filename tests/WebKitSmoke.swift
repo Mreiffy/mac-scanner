@@ -5,6 +5,23 @@ import Security
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
+    let login = NSAppleEventDescriptor(eventClass:kCoreEventClass, eventID:kAEOpenApplication,
+        targetDescriptor:nil, returnID:AEReturnID(kAutoGenerateReturnID), transactionID:AETransactionID(kAnyTransactionID))
+    precondition(!OpenAtLogin.backgroundLaunch(event:nil, monitoring:true))
+    precondition(!OpenAtLogin.backgroundLaunch(event:login, monitoring:true))
+    login.setParam(NSAppleEventDescriptor(enumCode:keyAELaunchedAsLogInItem), forKeyword:keyAEPropData)
+    precondition(OpenAtLogin.backgroundLaunch(event:login, monitoring:true))
+    precondition(!OpenAtLogin.backgroundLaunch(event:login, monitoring:false))
+    // Background notices have a fixed route and never include the file name.
+    let clean: [String:Any] = ["state":"finished", "path":"private-file", "detections":0, "skipped":0]
+    precondition(ProtectionNotice.scan(clean) == nil)
+    precondition(ProtectionNotice.scan(["state":"cancelled"]) == nil)
+    precondition(ProtectionNotice.scan(["automatic":true, "state":"failed", "definition_failure":true]) == nil)
+    precondition(ProtectionNotice.scan(["state":"finished", "skipped":1]) == .incomplete)
+    precondition(ProtectionNotice.scan(["state":"failed", "detections":1, "path":"private-file"]) == .detection)
+    precondition(ProtectionNotice.allCases.allSatisfy {
+        !$0.message.contains("private-file") && ["history","skills","downloads","startup"].contains($0.destination)
+    })
     do {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
@@ -92,11 +109,20 @@ func verifyScannerWindow() {
         }
         retries.failed([item.path],queued:[],after:nil,now:now)
         precondition(retries.exhausted == [item.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        var checked = retries
+        precondition(checked.beginManualCheck() == [item.path])
+        precondition(!checked.resolveManualCheck([1]) && checked.exhausted == [item.path])
+        precondition(checked.beginManualCheck() == [item.path])
+        precondition(checked.resolveManualCheck([0]) && checked.exhausted.isEmpty)
+        precondition(retries.beginManualCheck() == [item.path])
         try Data("Replacement".utf8).write(to:item)
         try watcher.changes(in:folder)
         precondition(retries.collect(watcher,now:cooldown).isEmpty)
         try watcher.changes(in:folder)
         precondition(retries.collect(watcher,now:cooldown) == [item.path] && retries.exhausted.isEmpty)
+        for _ in 0..<4 { retries.failed([item.path],queued:[],after:nil,now:now) }
+        precondition(!retries.resolveManualCheck([0]) && retries.exhausted == [item.path])
+        retries.forget([item.path])
         retries.failed([item.path,other.path],queued:[],after:cooldown,now:now)
         retries.forget([other.path]) // A cancelled batch stays cancelled.
         try FileManager.default.removeItem(at:item)
@@ -243,6 +269,13 @@ func verifyScannerWindow() {
             return toggle.getAttribute("aria-checked") === "false" && !description.includes("waiting");
           }
           if (!window.requestedLocalReview) {
+            if (document.querySelector('#setup-again').disabled) return false;
+            if (document.body.dataset.mode !== 'simple' || document.querySelector('#overview').hidden)
+              throw Error('The default view should be Home');
+            document.querySelector('#advanced-mode').click();
+            if (document.body.dataset.mode !== 'advanced' || document.querySelector('#home').hidden ||
+                document.querySelector('#simple-ai-watch').disabled)
+              throw Error('Could not open the full scanner');
             window.requestedLocalReview = true;
             document.querySelector('#local-checks').click();
             return false;
@@ -545,6 +578,10 @@ func verifyScannerWindow() {
           if (!window.visitedHistory) {
             if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
                 document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
+            document.querySelector('#simple-mode').click();
+            if (document.querySelector('#working').hidden || document.querySelector('#current-path').textContent !== '/fixture/file')
+              throw Error('Mode change interrupted a running scan');
+            document.querySelector('#advanced-mode').click();
             document.querySelector('#show-history').click();
             if (document.querySelectorAll('.history-row').length !== 31) return false;
             document.querySelector('[data-filter=review]').click();
