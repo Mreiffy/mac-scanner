@@ -44,6 +44,17 @@ The [WebKit checks](https://github.com/Mreiffy/mac-scanner/commit/c754695ce11b95
 | Startup, local link and extension checks, Mac care, cleanup, storage, apps, uninstallation and performance | More tools | Full navigation |
 | Progress, queue, pause, cancel, concurrent work, unsaved results and earlier findings | Activity, Scanner and Scan history | Same controls and running tasks |
 
+## When only AI updates are delayed
+
+During qualification, a source rate limit and a temporary interruption to the signed AI report service each stopped a remote skill check. Retention remained unavailable. [Issue #45](https://github.com/Mreiffy/mac-scanner/issues/45) covers the [status change](https://github.com/Mreiffy/mac-scanner/commit/9254121e345197f00c94d808cde774f04fe8f094) and [regression checks](https://github.com/Mreiffy/mac-scanner/commit/298cb7c194243cdbd292dcec3e29a689ae283005). These sample screens show a delayed AI report while the last antivirus check is recent.
+
+| Mac window | Before | After |
+| --- | --- | --- |
+| Standard | ![Generic retry message](updates/before-ai-960.png) | ![AI retry and time of the virus check](updates/after-ai-960.png) |
+| Compact | ![Previous generic message in a narrow window](updates/before-ai-610.png) | ![AI guidance with both actions visible](updates/after-ai-610.png) |
+
+The Home view prioritizes setup, permissions, missed files and findings over this delay. Check **Threat updates** for details. If the virus definitions are also missing, stale or unavailable, Home does not present the issue as limited to AI. No verification or retry rules changed.
+
 ## Verification and rollback
 
 Run the Mac build followed by `tests/check-window.sh`. Its isolated WebKit instance runs [setup scenarios](../../tests/overview.js) without a real message handler. The native window then exercises the production bridge with a disposable home and deterministic workers. The isolated tests cover initial setup, cancel, unchecked choices, recovery, missing or stale definitions, duplicate submissions, registration failure, remaining findings and running work. The visual review includes a suspended WebKit animation clock. Permission fixtures cannot establish notification delivery, real login startup or morning scheduling on a signed release.
