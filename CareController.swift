@@ -46,6 +46,7 @@ final class CareController {
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
+    var watchAlert: ((ProtectionNotice) -> Void)?
     private var skillChecks: Set<String> = []
     private var cancelledJobs: Set<String> = []
     private var running: [String:NSRunningApplication] = [:]
@@ -67,6 +68,8 @@ final class CareController {
         UserDefaults.standard.bool(forKey:"watch-" + key)
     }
 
+    var hasEnabledWatches: Bool { monitors.contains(where:watching) }
+
     // One deadline for all watches and feeds. With the watches disabled there
     // is no minute timer. An in-flight refresh schedules its next check on exit.
     private func scheduleProtection() {
@@ -74,7 +77,7 @@ final class CareController {
         protectionTimer = nil
         guard !closing else { return }
         var dates = Self.feeds.compactMap { pending.contains($0) ? nil : nextRefresh[$0] }
-        if monitors.contains(where:watching) { dates.append(nextReview) }
+        if hasEnabledWatches { dates.append(nextReview) }
         guard let first = dates.min() else { return }
         let delay = max(1,first.timeIntervalSinceNow)
         protectionTimer = Timer.scheduledTimer(withTimeInterval:delay, repeats:false) { [weak self] _ in
@@ -478,9 +481,9 @@ final class CareController {
                         // A repeated inventory after relaunch still shows its
                         // full report. Only a new watch signal needs a Dock bounce.
                         let repeated = value["unchangedReview"] as? Bool == true && self.lastSignals[key] == nil
-                        if !repeated, self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
+                        if !repeated, self.automatic.contains(op), self.watching(op), !NSApp.isActive || !self.window.isVisible,
                            !signals.isSubset(of:self.lastSignals[key] ?? []) {
-                            NSApp.requestUserAttention(.informationalRequest)
+                            self.watchAlert?(op == "aiAudit" ? .ai : .startup)
                         }
                         self.lastSignals[key] = signals
                     }
@@ -632,6 +635,8 @@ final class CareController {
         case "open":
             let destinations = ["activity":"file:///System/Applications/Utilities/Activity%20Monitor.app",
                 "login":"x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+                "downloads":"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+                "notifications":"x-apple.systempreferences:com.apple.Notifications-Settings.extension",
                 "system":"x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
                 "privacy":"x-apple.systempreferences:com.apple.preference.security?Privacy",
                 "store":"macappstore://showUpdatesPage"]

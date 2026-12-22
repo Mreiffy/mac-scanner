@@ -2,7 +2,17 @@
 
 A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a Quick scan, a Full scan, or individual files and folders. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
-![Mac Scanner with Quick scan, custom selection and checked downloads](docs/review-20/scanner-20.webp)
+![Mac Scanner Home with setup, scan choices and the status of each check](docs/review-23/simple-960.png)
+
+## Start with Simple mode
+
+1. Open **Home → Set up checks**. If some checks are on, choose **Review setup**. Review the choices, including notifications and a first quick scan, then choose **Turn on checks**. You can also scan manually or choose each setting in **Manage checks**.
+2. Allow the requested access in macOS for the checks you want. Return to Home. An amber message explains a problem and links to the next step. A pending login item or denied Downloads permission still needs your attention.
+3. Leave Mac Scanner running. You can close the window when the shield is in the menu bar. Quitting stops the watches. A separately enabled daily scan runs at 9 AM while signed in.
+
+New files directly in Downloads are checked after arrival. **Wait for the result before opening a file.** Routine checks can miss threats. If you see a warning, leave the item closed and open the relevant report. Mac Scanner asks before moving or removing anything.
+
+Use **Advanced** for the full sidebar and shortcuts to database versions, scanner memory, scheduling and app updates. Reports show additional engine details where available. Changing views preserves checks, file selections, running tasks and confirmations. **More tools** and **Scanner** keep the same actions accessible in Simple mode. [Compare both views](docs/review-23/)
 
 This repository contains two editions. **Mac Scanner** is the direct Mac app described below. **Fernwatch** is a separate sandboxed Mac App Store development build with a working name and simulated StoreKit products. It has not been submitted to Apple. See the [Store build and launch checklist](docs/app-store.md), [privacy policy](docs/privacy.md) and [support guide](docs/support.md).
 
@@ -43,7 +53,7 @@ In Finder, select files or folders and use **Services → Scan with Mac Scanner*
 
 ### Protection updates
 
-Expand **Threat definitions** to see the versions of all three ClamAV databases and the latest AI rule check. **Check for updates** refreshes protection data without scanning personal files. The first download can exceed 100 MB. It starts with a scan or a manual check. After that Mac Scanner checks every six hours while running, including after wake when due. Connection failures schedule another attempt in 15 minutes. FreshClam cooldowns take precedence. A concurrent definition check takes priority, and the background worker tries again a minute later. A background refresh never replaces a scan's own check.
+Expand **Threat definitions** to see the versions of all three ClamAV databases and the latest AI rule check. **Refresh protection** refreshes protection data without scanning personal files. The first download can exceed 100 MB. It starts with a scan or a manual check. After that Mac Scanner checks every six hours while running, including after wake when due. Connection failures schedule another attempt in 15 minutes. FreshClam cooldowns take precedence. A concurrent definition check takes priority, and the background worker tries again a minute later. A background refresh never replaces a scan's own check.
 
 ### Check a download
 
@@ -65,7 +75,7 @@ Monitoring is optional. Enable new downloads in **Scanner → Scan settings**, o
 
 - **New downloads** checks new or changed files directly inside Downloads while the app is running. It starts with a snapshot of existing files. A native directory event schedules a metadata check. Two stable observations at least 1.5 seconds apart are required. A 20-second reconciliation pass catches missed events and in-place changes. It ignores directories, hidden files, links, cloud placeholders and common temporary download names. Turning it off clears queued automatic checks. An already running check can still finish.
   - During a manual scan, the app checks settled downloads in groups of up to eight files. If more files are waiting, the next group can start as soon as the previous one finishes, even while the manual scan is paused. The app finishes in-flight inspections, checks definitions again, verifies the loaded engine and records a separate download report before resuming the manual work. If the engine changed, another check owns the update lock or the current scan ends first, waiting downloads get the next scan slot. A waiting manual scan can run between download batches. **New downloads** shows queued and active counts and the last fully checked batch in this session. Check Scan history for the verdict.
-  - If the definition check fails or the worker stops unexpectedly, the monitor retries after about 1, 5 and 15 minutes, or later if FreshClam requests a cooldown. New arrivals join the waiting batch. **New downloads** shows the next check or the number still unchecked after all three retries. Scan those files manually after resolving the error.
+  - If the definition check fails or the worker stops unexpectedly, the monitor retries after about 1, 5 and 15 minutes, or later if FreshClam requests a cooldown. New arrivals join the waiting batch. **New downloads** shows the next check or the number still unchecked after all three retries. Run a quick scan after resolving the error. Each missed file is cleared from the watch only when a completed, saved scan checks it without a coverage issue. A changed or removed file is handled by the next folder check.
   - Retries run only while monitoring stays on and Mac Scanner stays running. Turning monitoring back on starts a fresh snapshot. Use Quick scan to cover the gap. A download can open before it is checked.
 - **Daily Quick Scan** checks the usual locations at 9 AM local time while signed in. macOS can request approval in Login Items. A sleeping Mac can run the job after waking. A busy scanner delays the daily check until it is free. Repeated triggers share one pending check and a completed daily scan suppresses duplicate triggers that day. Definitions are checked after the wait. The result appears in Scan history.
 

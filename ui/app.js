@@ -60,8 +60,9 @@ function error(message) {
 }
 function showScreen(id) {
   window.clearTimeout(retryTimer);
-  for (const section of ["home", "working", "results", "history", "care"]) el(section).hidden = section !== id;
-  const destination = id === "care" ? careTab : id === "history" || (id === "results" && returnToHistory) ? "history" : "scan";
+  for (const section of ["overview", "home", "working", "results", "history", "care"]) el(section).hidden = section !== id;
+  const destination = id === "care" ? careTab : id === "overview" ? id :
+    id === "history" || (id === "results" && returnToHistory) ? "history" : "scan";
   setNavigation(destination, {results:"Scan report"}[id]);
   el("activity").open = false;
   refreshActivity();
@@ -69,6 +70,7 @@ function showScreen(id) {
   el("care-feedback").hidden = true;
   error("");
   el("workspace-content").scrollTop = 0;
+  if (id === "overview") renderOverview();
 }
 function toggleMenu(open) {
   el("navigation").classList.toggle("expanded", open);
@@ -80,6 +82,7 @@ function setNavigation(destination, title) {
     const selected = button.dataset.destination === destination;
     if (selected) {
       button.setAttribute("aria-current", "page");
+      if (button.id === "startup-nav" || el("maintenance").contains(button)) setMoreTools(true);
       el("nav-group").textContent = button.parentElement.querySelector("h2").textContent;
       el("nav-page").textContent = title || button.querySelector("span").textContent;
     } else button.removeAttribute("aria-current");
@@ -854,7 +857,13 @@ function showResult(r) {
   }
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   const technical = node("details", "", "scan-details");
-  technical.append(node("summary", "Scan details"));
+  const techSummary=node("summary", "Scan details");
+  const diagnostics=[];
+  if (r.definitions?.versions?.daily) diagnostics.push("Daily "+r.definitions.versions.daily);
+  if (r.timing?.workers) diagnostics.push(r.timing.workers+(r.timing.workers===1 ? " worker" : " workers"));
+  if (r.timing?.reused) diagnostics.push(r.timing.reused.toLocaleString()+" reverified");
+  if (diagnostics.length) techSummary.append(node("span"," · "+diagnostics.join(" · "),"expert-stats"));
+  technical.append(techSummary);
   box.append(technical);
   addScanDetails(technical, r);
   if (combinedReportID && combinedReportID === r.id) box.append(control("View Mac care review",()=>goCare(),"secondary"));
@@ -895,7 +904,7 @@ function addScanDetails(box, r) {
     " · Daily database " + r.definitions.versions.daily +
     (r.definitions.published ? " · Published " + stamp(r.definitions.published) : ""), "meta"));
 }
-window.receiveScanner = function(event) {
+function applyScannerEvent(event) {
   if (event.event.startsWith("care")) { receiveCare(event); return; }
   switch (event.event) {
     case "schedule": updateSchedule(event); break;
@@ -1031,7 +1040,7 @@ window.receiveScanner = function(event) {
       error(event.message);
       break;
   }
-};
+}
 document.querySelectorAll("[data-scope]").forEach(input => input.onchange = () => chooseScope(input.dataset.scope));
 el("choose").onclick = () => send("choose");
 el("definition-health").ontoggle = () => {

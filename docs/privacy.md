@@ -1,10 +1,12 @@
 # Privacy policy
 
-Updated December 21, 2026
+Updated December 22, 2026
 
 Mac Scanner and Fernwatch inspect files locally. The apps do not send your selected files to us or to an online malware scanner. We do not serve ads, collect analytics or sell personal information. Neither app requires an account with us.
 
 ## What stays on your Mac
+
+Mac Scanner stores your preferred view and watch choices on this Mac. If you enable notifications, macOS can show local warnings about a background check, including on the lock screen. These use fixed messages. They may identify the type of check, such as an AI review, but exclude file names, paths, web addresses, configuration values and detection details. Tapping a warning opens the relevant area of the app. Turn notifications off in **Home → Manage checks**, or change how macOS shows them in **System Settings → Notifications**.
 
 The scanner reads files and metadata to look for known threats. Local link checks examine the text you paste without visiting the address. Extension checks read only the manifest you select. We do not keep a history of these two checks. A file you select from a cloud provider may be downloaded by macOS.
 

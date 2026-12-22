@@ -1,4 +1,10 @@
-# Mac Scanner 1.15.0 · build 22
+# Mac Scanner 1.16.0 · build 23
+
+[Setup and mode review](review-23/) · [Guided protection #39](https://github.com/Mreiffy/mac-scanner/issues/39) · [Installer readiness #40](https://github.com/Mreiffy/mac-scanner/issues/40)
+
+The direct app adds a Simple home screen, explicit setup, optional private notifications and Advanced scanner shortcuts. The separate Store build is unchanged. The WebKit permission fixtures exercise denial, recovery and user choices without registering a login item or changing system permissions. Before distribution, test consent, login startup, wake, a scheduled scan, notification delivery and updater trust on signed builds of both architectures. No local test signature establishes public distribution readiness.
+
+## Mac Scanner 1.15.0 · build 22
 
 [Issue #37](https://github.com/Mreiffy/mac-scanner/issues/37) · [Feature PR #38](https://github.com/Mreiffy/mac-scanner/pull/38) · [Owner review #36](https://github.com/Mreiffy/mac-scanner/pull/36) · [Before and after](review-22/)
 

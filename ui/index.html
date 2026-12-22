@@ -7,11 +7,13 @@
   <title>Mac Scanner</title>
   <link rel="icon" href="folder.webp" type="image/webp">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="overview.css">
   <script src="app.js" defer></script>
   <script src="protection.js" defer></script>
   <script src="care.js" defer></script>
+  <script src="overview.js" defer></script>
 </head>
-<body>
+<body data-mode="simple">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
   <symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 2.5 20 6v6c0 4.7-3.3 7.5-8 9.5C7.4 19.5 4 16.7 4 12V6z"/><path d="m9 15 6-7m-4 5-2-2m4 0 2 .2"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3M4 12h16"/></symbol>
@@ -26,6 +28,11 @@
   <symbol id="i-mac" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="1.5"/><path d="m2 19 2-3h16l2 3z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5m-11 9v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-4L20 8M4 16l2.5 3A7 7 0 0 0 19 15"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10H3zM10 20v-6h4v6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2.5 6a2 2 0 0 1 2-2h5l2.5 3h7.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2zM3 10h18"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 15V9a7 7 0 0 1 14 0v6l2 3H3zM10 21h4"/></symbol>
 </defs></svg>
 <aside class="sidebar">
   <div class="brand"><svg class="icon" aria-hidden="true"><use href="#i-brand"></use></svg><span>Mac Scanner</span>
@@ -33,14 +40,16 @@
   </div>
   <nav id="navigation" aria-label="Workspace">
     <div class="nav-group"><h2>Security</h2>
+      <button type="button" data-destination="overview"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span>Home</span></button>
       <button type="button" data-destination="scan"><svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg><span>Scanner</span></button>
       <button type="button" data-destination="skills"><svg class="icon" aria-hidden="true"><use href="#i-skill"></use></svg><span>AI security</span></button>
-      <button type="button" data-destination="startup"><svg class="icon" aria-hidden="true"><use href="#i-apps"></use></svg><span>Startup &amp; add-ons</span></button>
-      <button type="button" id="local-checks" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg><span>Links &amp; extensions</span></button>
       <button type="button" id="show-history" data-destination="history"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg><span>Scan history</span><span id="review-badge" hidden></span></button>
       <button type="button" data-destination="vault"><svg class="icon" aria-hidden="true"><use href="#i-vault"></use></svg><span>Quarantine</span></button>
+      <button type="button" id="more-tools" aria-expanded="false" aria-controls="startup-nav local-checks maintenance"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span>More tools</span></button>
+      <button type="button" id="startup-nav" data-destination="startup"><svg class="icon" aria-hidden="true"><use href="#i-apps"></use></svg><span>Startup &amp; add-ons</span></button>
+      <button type="button" id="local-checks" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg><span>Links &amp; extensions</span></button>
     </div>
-    <div class="nav-group"><h2>Maintenance</h2>
+    <div class="nav-group" id="maintenance"><h2>Maintenance</h2>
       <button type="button" id="show-care" data-destination="review"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg><span>Mac care</span></button>
       <button type="button" data-destination="cleanup"><svg class="icon" aria-hidden="true"><use href="#i-cleanup"></use></svg><span>Cleanup</span></button>
       <button type="button" data-destination="storage"><svg class="icon" aria-hidden="true"><use href="#i-storage"></use></svg><span>Storage</span></button>
@@ -51,10 +60,54 @@
   <div class="device"><svg class="icon" aria-hidden="true"><use href="#i-mac"></use></svg><span>This Mac<small>Local workspace</small></span></div>
 </aside>
 <div class="workspace">
-<header class="topbar"><div class="breadcrumb"><span id="nav-group">Security</span><span aria-hidden="true">/</span><strong id="nav-page">Scanner</strong></div><details id="activity"><summary><span class="sr-only">Workspace activity. </span><span id="activity-state" data-state="idle">Activity</span></summary><div id="activity-list"></div></details></header>
+<header class="topbar">
+  <div class="breadcrumb"><span id="nav-group">Security</span><span aria-hidden="true">/</span><strong id="nav-page">Home</strong></div>
+  <div id="mode" role="group" aria-label="App view">
+    <button id="simple-mode" type="button" aria-pressed="true" title="Show the essentials and a shorter menu">Simple</button>
+    <button id="advanced-mode" type="button" aria-pressed="false" title="Show all tools and scanner settings">Advanced</button>
+  </div>
+  <details id="activity"><summary><span class="sr-only">Workspace activity. </span><span id="activity-state" data-state="idle">Activity</span></summary><div id="activity-list"></div></details>
+</header>
 <main id="workspace-content">
   <p id="alert" role="alert" hidden></p>
-  <section class="home" id="home" aria-labelledby="home-title">
+  <button type="button" id="check-notice" hidden>Automatic checks need attention. Review settings →</button>
+  <section id="overview" aria-labelledby="overview-title">
+    <div class="scan-card welcome" id="welcome">
+      <div class="hero-heading">
+        <div class="hero-copy">
+          <div id="welcome-state"><span id="overview-label">Automatic checks</span></div>
+          <div role="status" aria-atomic="true">
+            <h1 id="overview-title" tabindex="-1">Checking settings…</h1>
+            <p id="overview-note">Reading the settings on this Mac.</p>
+          </div>
+          <div class="welcome-actions">
+            <button type="button" class="care-primary" id="overview-action" disabled>Checking…</button>
+            <button type="button" class="text-button" id="overview-secondary" hidden></button>
+          </div>
+        </div>
+        <div class="art-field"><img class="folder" src="folder.webp" alt="" draggable="false"></div>
+      </div>
+      <div id="quick-actions">
+        <button id="quick-now"><svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg><span>Quick scan</span></button>
+        <button id="pick-now"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span>Files &amp; folders…</span></button>
+        <button id="full-options"><svg class="icon" aria-hidden="true"><use href="#i-mac"></use></svg><span>Full scan</span></button>
+      </div>
+    </div>
+    <div class="overview-heading"><h2>On this Mac</h2><button class="text-button" id="manage-checks">Manage checks</button></div>
+    <div id="overview-list">
+      <button id="summary-latest"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg><span>Last scan</span><strong>Checking…</strong></button>
+      <button id="summary-downloads"><svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg><span>New downloads</span><strong>Checking…</strong></button>
+      <button id="summary-schedule"><svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg><span>Daily quick scan</span><strong>Checking…</strong></button>
+      <button id="summary-ai"><svg class="icon" aria-hidden="true"><use href="#i-skill"></use></svg><span>AI tools</span><strong>Checking…</strong></button>
+      <button id="summary-startup"><svg class="icon" aria-hidden="true"><use href="#i-apps"></use></svg><span>Startup &amp; add-ons</span><strong>Checking…</strong></button>
+      <button id="summary-updates"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>Threat updates</span><strong>Checking…</strong></button>
+      <button id="summary-app"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>App updates</span><strong>Checking…</strong></button>
+      <button id="summary-login"><svg class="icon" aria-hidden="true"><use href="#i-mac"></use></svg><span>Open at login</span><strong>Checking…</strong></button>
+      <button id="summary-alerts"><svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg><span>Notifications</span><strong>Checking…</strong></button>
+    </div>
+    <p class="overview-help">Close the window to keep watches running. Quitting stops them. Wait for the scan result before opening a download.</p>
+  </section>
+  <section class="home" id="home" aria-labelledby="home-title" hidden>
     <button id="review-prompt" hidden><span class="mark" data-outcome="detected" aria-hidden="true">!</span><span><strong id="review-count"></strong><small id="review-description">Review outstanding findings, including earlier scans.</small></span><span class="prompt-action">Review findings →</span></button>
     <div class="scan-card">
       <div class="hero-heading"><div class="hero-copy">
@@ -89,6 +142,12 @@
         <div id="download-actions" class="row-actions" hidden></div>
       </section>
     </div></div>
+    <div class="expert-links" role="group" aria-label="Advanced scanner controls">
+      <button id="inspect-definitions">Threat definitions</button>
+      <button id="inspect-engine">Engine &amp; memory</button>
+      <button id="inspect-schedule">Schedule</button>
+      <button id="inspect-build">App updates</button>
+    </div>
     <h2 class="section-heading">At a glance</h2>
     <div class="summary-grid">
       <button class="summary-card" id="recent-scan"><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg></span><span><strong>Last scan</strong><small id="last">No scans yet</small></span><span class="chevron" aria-hidden="true">›</span></button>
@@ -109,20 +168,36 @@
       <div class="protection-link" id="aiAudit-card"><strong>AI security</strong><button class="text-button">Review tools and permissions</button></div>
       <div class="protection-link" id="startupAudit-card"><strong>Startup &amp; add-ons</strong><button class="text-button">Review changes</button></div>
     </div>
-    <h2 class="section-heading">Scan settings</h2>
-    <p class="monitor-help">When watching for changes, Mac Scanner stays in the menu bar after you close this window. Quit to stop monitoring.</p>
+    <div class="overview-heading" id="settings-heading"><h2 class="section-heading" tabindex="-1" id="settings-title">Scan settings</h2><button id="setup-again" class="text-button">Recommended setup</button></div>
+    <p class="monitor-help">When watching for changes, Mac Scanner stays in the menu bar after you close this window. Quit to stop monitoring. A daily scan can run separately while you’re signed in.</p>
     <div id="automatic-scans">
       <div class="automatic-option"><div><strong>New downloads</strong>
-        <p id="download-description" role="status">Check new files in Downloads after they settle.</p></div>
+        <p id="download-description" role="status">Check new files in Downloads after they settle.</p>
+        <button id="downloads-help" class="text-button" hidden>Open Files &amp; Folders settings</button></div>
         <button id="watch-downloads" class="secondary" role="switch" aria-label="Scan new downloads" aria-describedby="download-description" aria-checked="false" disabled>Off</button>
       </div>
       <div class="automatic-option"><div><strong>Open at login</strong>
-        <p id="login-description">Start Mac Scanner and resume enabled checks when you sign in.</p></div>
+        <p id="login-description">Start Mac Scanner and resume enabled checks when you sign in.</p>
+        <button id="login-help" class="text-button" hidden>Open Login Items</button></div>
         <button id="open-at-login" class="secondary" role="switch" aria-label="Open at login" aria-describedby="login-description" aria-checked="false" disabled>Off</button>
       </div>
       <div class="automatic-option"><div><strong>Daily Quick Scan</strong>
-        <p id="daily-description">Scan at 9 AM local time while you’re signed in.</p></div>
+        <p id="daily-description">Scan at 9 AM local time while you’re signed in.</p>
+        <button id="daily-help" class="text-button" hidden>Open Login Items</button></div>
         <button id="daily-quick" class="secondary" role="switch" aria-label="Daily Quick Scan" aria-describedby="daily-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Watch AI tools</strong>
+        <p id="ai-watch-description">Check installed AI instructions and connections for changes. View findings in AI security.</p></div>
+        <button id="simple-ai-watch" class="secondary" role="switch" aria-label="Watch AI tools" aria-describedby="ai-watch-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Watch startup items &amp; add-ons</strong>
+        <p id="startup-watch-description">Review changes to startup files and browser extensions.</p></div>
+        <button id="simple-startup-watch" class="secondary" role="switch" aria-label="Watch startup items and add-ons" aria-describedby="startup-watch-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Notifications</strong>
+        <p id="alerts-description">Let me know when a background check needs attention. No filenames appear in notifications.</p>
+        <button id="alerts-help" class="text-button" hidden>Open Notifications settings</button></div>
+        <button id="protection-alerts" class="secondary" role="switch" aria-label="Protection notifications" aria-describedby="alerts-description" aria-checked="false" disabled>Off</button>
       </div>
       <div class="automatic-option"><div><strong>Keep scanner ready</strong>
         <p id="engine-description">Start repeat scans faster. Keep ClamAV in memory for up to 5 minutes after a scan instead of 30 seconds. Can use over 1 GB of memory.</p></div>
@@ -257,6 +332,22 @@
   </section>
 </main>
 </div>
+<dialog id="guided-setup" aria-labelledby="setup-title" aria-describedby="setup-intro">
+  <div class="setup-scroll">
+    <h2 id="setup-title" tabindex="-1" autofocus>Automatic checks</h2>
+    <p id="setup-intro">Files stay on your Mac. Nothing is removed automatically.</p>
+    <ul>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg><div><strong>Scan new files in Downloads.</strong> Wait for results before opening them.</div></li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg><div><strong>Open at login</strong> and scan Downloads and startup files at 9 AM daily while you’re signed in.</div></li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-skill"></use></svg><div><strong>Watch for changes</strong> to AI tools, startup items and browser extensions.</div></li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><div><strong>Check GitHub daily for app updates.</strong> Keep your install settings.</div></li>
+    </ul>
+    <label id="alerts-choice"><input type="checkbox" id="setup-alerts" checked>Notify me when a check needs attention</label>
+    <label id="first-choice"><input type="checkbox" id="setup-scan" checked>Run a quick scan now</label>
+    <p class="setup-privacy">macOS may ask for permission. To make changes, use Manage checks.</p>
+  </div>
+  <div class="setup-actions"><button class="secondary" id="setup-cancel">Cancel</button><button class="care-primary" id="setup-enable">Turn on checks</button></div>
+</dialog>
 <p class="sr-only" id="announce" role="status" aria-live="polite"></p>
 </body>
 </html>
