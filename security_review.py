@@ -48,12 +48,39 @@ def stamp(info):
 
 
 class Review:
-    def __init__(self):
+    def __init__(self, capture=False):
         self.rows = []
         self.visited = self.total = self.checked = self.skipped = self.flagged = 0
         self.limited = False
+        # Sent only to the native controller, never persisted or used to grant access.
+        self.watch = [] if capture else None
+
+    def observe(self, path, info):
+        if self.watch is None:
+            return
+        # Same fields as ReviewSnapshot.swift. Keep 64-bit timestamps out of
+        # JSON numbers. Never use access time, which can change on a read.
+        key = "missing" if info is None else ":".join(map(str, (
+            info.st_dev & 0xffffffff, info.st_ino, info.st_mode, info.st_size,
+            info.st_ctime_ns, info.st_mtime_ns, getattr(info, "st_flags", 0))))
+        self.watch.append([str(path), key])
+
+    def watch_settings(self, state, *names):
+        if self.watch is None:
+            return
+        for name in names:
+            path = state/name
+            try:
+                self.observe(path, path.lstat())
+            except FileNotFoundError:
+                self.observe(path, None)
+            except OSError:
+                self.watch = None
+                return
 
     def add(self, group, path, reasons):
+        if "access" in reasons or "changed" in reasons:
+            self.watch = None
         partial = bool(INCOMPLETE.intersection(reasons))
         self.skipped += int(partial)
         self.checked += int(not partial)
@@ -63,8 +90,11 @@ class Review:
                               "reasons": sorted(reasons), "partial": partial})
 
     def result(self):
-        return {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
-                "limited": self.limited, "finished": scanner.now()}
+        result = {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
+                  "limited": self.limited, "finished": scanner.now()}
+        if self.watch and not self.limited:
+            result["_watch"] = self.watch
+        return result
 
     def scan(self, roots, inspect, *, optional=True, include=lambda p: True, descend=lambda p: True):
         # Resolve one component at a time. Neither a linked ancestor nor a
@@ -81,6 +111,7 @@ class Review:
                         stack.callback(os.close, parent)
                     self._visit(group, path, parent, 0, inspect, include, descend)
             except FileNotFoundError:
+                self.observe(path, None)
                 if not optional:
                     self.add(group, path, {"unavailable"})
             except OSError:
@@ -96,6 +127,7 @@ class Review:
         if depth and not (include(path) or descend(path)):
             return
         info = os.stat(path.name, follow_symlinks=False, dir_fd=parent)
+        self.observe(path, info)
         if stat.S_ISLNK(info.st_mode):
             self.add(group, path, {"linked"})
             return
@@ -159,10 +191,11 @@ def local_rules(state):
     return floor, "bundled"
 
 
-def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False):
+def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False):
+    review = Review(capture and selection is None)
+    review.watch_settings(state, "ai-reference.json", "skill-rules.json", "ai-rule-check.json", ai_indicators.FILE)
     rules, source = local_rules(state)
     intel = ai_indicators.cached(state)
-    review = Review()
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
 
@@ -212,6 +245,6 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
     if comparison:
         comparison.finish(result, save_token)
         if save_token is not None:
-            return review_ai(state, home, watching=watching)
+            return review_ai(state, home, watching=watching, capture=capture)
         ai_activity.attach(state, result, comparison.files, watching)
     return result

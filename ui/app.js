@@ -21,7 +21,19 @@ const phases = {
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
 let scanID, scanQueue = [], scanSubmitting = false, scanFromReview = false;
 let scanScopeInFlight, automaticScan = false;
-let elapsedTimer, retryTimer, lastProgressTime, combinedReportID;
+let elapsedTimer, scanClock, careClock, retryTimer, lastProgressTime, combinedReportID;
+// Share a single visible clock. Work and error handling stay native when hidden.
+function syncClocks() {
+  window.clearInterval(elapsedTimer);
+  elapsedTimer = undefined;
+  const hidden = document.hidden;
+  document.documentElement.classList.toggle("window-hidden", hidden);
+  if (hidden || !(scanClock || careClock)) return;
+  const tick = () => { scanClock?.(); careClock?.(); };
+  tick();
+  elapsedTimer = window.setInterval(tick, 1000);
+}
+document.addEventListener("visibilitychange", syncClocks);
 const backgroundReports = new Map();
 const unsavedReports = new Map();
 let historyFilter = "all";
@@ -252,8 +264,8 @@ function showPhase(phase, scanScope, reveal=true) {
         }
       }
     };
-    tick();
-    elapsedTimer = window.setInterval(tick, 1000);
+    scanClock = tick;
+    syncClocks();
   }
   if (el("working").dataset.cancelling) return;
   if (phase==="loading") {
@@ -946,7 +958,8 @@ window.receiveScanner = function(event) {
     case "savedReport": showResult(event.report); break;
     case "result": {
       const viewing = !el("working").hidden || !active;
-      window.clearInterval(elapsedTimer);
+      scanClock = null;
+      syncClocks();
       active = false;
       if (event.report.saved === false) unsavedReports.set(event.report.id,event.report);
       if (scanFromReview) combinedReportID = event.report.id;
@@ -965,7 +978,8 @@ window.receiveScanner = function(event) {
       break;
     }
     case "scanError":
-      window.clearInterval(elapsedTimer);
+      scanClock = null;
+      syncClocks();
       active = false;
       scanFromReview = false;
       scanSubmitting = false;

@@ -53,6 +53,10 @@ If the checks finish without a match, review the final host, name and size. Sele
 
 ### Automatic scans
 
+**Background power use** ([#32](https://github.com/Mreiffy/mac-scanner/issues/32)) depends on which watches you enable. AI and startup watches check file and folder metadata about once a minute. While nothing changes, the app keeps the last review visible without starting another review worker. The displayed time is the last content review. A change, uncertainty about the metadata, a wake from sleep or a manual request triggers a full review. The app also rereads the contents after 30 minutes to catch missed changes. A busy or sleeping Mac can delay a check. Turning off these watches removes their recurring work. Definition checks and app update checks have separate deadlines.
+
+The idle comparison never authorizes file actions or skips a requested virus scan. Hidden windows pause visual updates. Downloads still get their own event, settling and retry checks.
+
 **Scan before opening** checks one file without opening it. This check can run during a full scan. It shares the preflight queue with AI checks, refreshes definitions and saves an actionable report. Concurrent scans can load a second engine. A later change requires a new check.
 
 Monitoring is optional. Enable new downloads in **Scanner → Scan settings**, or choose **Watch for changes** in **AI security** or **Startup & add-ons**. While a monitor is on, closing the window leaves the app running. Select the menu bar shield for status, pending checks and review shortcuts. Reopen from the shield or the Dock. **Quit Mac Scanner** stops monitoring. When no monitor is on, closing the window quits as before.

@@ -353,13 +353,14 @@ func verifyScannerWindow() {
             if (!document.querySelector('#activity-list').textContent.includes('Installed AI tools'))
               throw Error("No activity entry for AI warnings");
             const ai = securityChecks.aiAudit.value;
-            if (ai.sessionReference || ai.baselineToken || ai.rows[0].reviewToken || JSON.stringify(ai).includes('private-server'))
+            if (ai._watch || ai.sessionReference || ai.baselineToken || ai.rows[0].reviewToken || JSON.stringify(ai).includes('private-server'))
               throw Error("Private comparison material reached the web view");
             if (!window.addedConnection) {
               window.addedConnection = true;
               return "add-connection";
             }
             if (!window.comparedConnection) {
+              if (ai.connectionChanges === 0) return false;
               if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
                 throw Error("Missing changed-connection details");
               if (ai.activity?.length!==2 || !document.querySelector("#aiAudit-result .risk-entry[open]") ||
@@ -712,9 +713,12 @@ func verifyScannerWindow() {
             if result as? String == "add-connection" {
                 let path = home.appendingPathComponent(".mcp.json")
                 let data = #"{"mcpServers":{"private-server":{"url":"https://example.invalid","headers":{"Authorization":"private-fixture-value"}},"second-fixture":{"url":"https://notes.invalid"}}}"#
-                do { try Data(data.utf8).write(to:path, options:.atomic) }
-                catch { print(error); exit(1) }
-                web.evaluateJavaScript("document.querySelector('#aiAudit-action').click()",completionHandler:nil)
+                guard let scanner = NSApp.delegate as? ScannerApp else { exit(1) }
+                scanner.testCare.testMinute {
+                    do { try Data(data.utf8).write(to:path, options:.atomic) }
+                    catch { print(error); exit(1) }
+                    scanner.testCare.testMinute()
+                }
             }
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
