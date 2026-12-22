@@ -2,7 +2,17 @@
 
 A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a Quick scan, a Full scan, or individual files and folders. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
-![Mac Scanner with Quick scan, custom selection and checked downloads](docs/review-20/scanner-20.webp)
+![Mac Scanner Home with setup, scan choices and the status of each check](docs/review-23/simple-960.png)
+
+## Start with Simple mode
+
+1. Open **Home → Set up checks**. If some checks are on, choose **Review setup**. Review the choices, including notifications and a first quick scan, then choose **Turn on checks**. You can also scan manually or choose each setting in **Manage checks**.
+2. Allow the requested access in macOS for the checks you want. Return to Home. An amber message explains a problem and links to the next step. A pending login item or denied Downloads permission still needs your attention.
+3. Leave Mac Scanner running. You can close the window when the shield is in the menu bar. Quitting stops the watches. A separately enabled daily scan runs at 9 AM while signed in.
+
+New files directly in Downloads are checked after arrival. **Wait for the result before opening a file.** Routine checks can miss threats. If you see a warning, leave the item closed and open the relevant report. Mac Scanner asks before moving or removing anything.
+
+Use **Advanced** for the full sidebar and shortcuts to database versions, scanner memory, scheduling and app updates. Reports show additional engine details where available. Changing views preserves checks, file selections, running tasks and confirmations. **More tools** and **Scanner** keep the same actions accessible in Simple mode. [Compare both views](docs/review-23/)
 
 This repository contains two editions. **Mac Scanner** is the direct Mac app described below. **Fernwatch** is a separate sandboxed Mac App Store development build with a working name and simulated StoreKit products. It has not been submitted to Apple. See the [Store build and launch checklist](docs/app-store.md), [privacy policy](docs/privacy.md) and [support guide](docs/support.md).
 
@@ -43,7 +53,7 @@ In Finder, select files or folders and use **Services → Scan with Mac Scanner*
 
 ### Protection updates
 
-Expand **Threat definitions** to see the versions of all three ClamAV databases and the latest AI rule check. **Check for updates** refreshes protection data without scanning personal files. The first download can exceed 100 MB. It starts with a scan or a manual check. After that Mac Scanner checks every six hours while running, including after wake when due. Connection failures schedule another attempt in 15 minutes. FreshClam cooldowns take precedence. A concurrent definition check takes priority, and the background worker tries again a minute later. A background refresh never replaces a scan's own check.
+Expand **Threat definitions** to see the versions of all three ClamAV databases and the latest AI rule check. **Refresh protection** refreshes protection data without scanning personal files. The first download can exceed 100 MB. It starts with a scan or a manual check. After that Mac Scanner checks every six hours while running, including after wake when due. Connection failures schedule another attempt in 15 minutes. FreshClam cooldowns take precedence. A concurrent definition check takes priority, and the background worker tries again a minute later. A background refresh never replaces a scan's own check.
 
 ### Check a download
 
