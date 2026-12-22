@@ -5,6 +5,16 @@ import Security
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
+    // Background notices have a fixed route and never include the file name.
+    let clean: [String:Any] = ["state":"finished", "path":"private-file", "detections":0, "skipped":0]
+    precondition(ProtectionNotice.scan(clean) == nil)
+    precondition(ProtectionNotice.scan(["state":"cancelled"]) == nil)
+    precondition(ProtectionNotice.scan(["automatic":true, "state":"failed", "definition_failure":true]) == nil)
+    precondition(ProtectionNotice.scan(["state":"finished", "skipped":1]) == .incomplete)
+    precondition(ProtectionNotice.scan(["state":"failed", "detections":1, "path":"private-file"]) == .detection)
+    precondition(ProtectionNotice.allCases.allSatisfy {
+        !$0.message.contains("private-file") && ["history","skills","downloads","startup"].contains($0.destination)
+    })
     do {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)

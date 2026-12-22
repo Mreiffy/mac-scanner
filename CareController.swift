@@ -46,6 +46,7 @@ final class CareController {
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
+    var watchAlert: ((ProtectionNotice) -> Void)?
     private var skillChecks: Set<String> = []
     private var cancelledJobs: Set<String> = []
     private var running: [String:NSRunningApplication] = [:]
@@ -478,9 +479,9 @@ final class CareController {
                         // A repeated inventory after relaunch still shows its
                         // full report. Only a new watch signal needs a Dock bounce.
                         let repeated = value["unchangedReview"] as? Bool == true && self.lastSignals[key] == nil
-                        if !repeated, self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
+                        if !repeated, self.automatic.contains(op), self.watching(op), !NSApp.isActive || !self.window.isVisible,
                            !signals.isSubset(of:self.lastSignals[key] ?? []) {
-                            NSApp.requestUserAttention(.informationalRequest)
+                            self.watchAlert?(op == "aiAudit" ? .ai : .startup)
                         }
                         self.lastSignals[key] = signals
                     }
@@ -632,6 +633,8 @@ final class CareController {
         case "open":
             let destinations = ["activity":"file:///System/Applications/Utilities/Activity%20Monitor.app",
                 "login":"x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+                "downloads":"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+                "notifications":"x-apple.systempreferences:com.apple.Notifications-Settings.extension",
                 "system":"x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
                 "privacy":"x-apple.systempreferences:com.apple.preference.security?Privacy",
                 "store":"macappstore://showUpdatesPage"]

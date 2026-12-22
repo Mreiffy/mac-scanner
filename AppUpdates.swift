@@ -92,7 +92,11 @@ final class AppUpdates: NSObject {
     }
 
     @objc func toggle() {
-        let enabled = !daily
+        setDaily(!daily)
+    }
+
+    func setDaily(_ enabled: Bool) {
+        guard enabled != daily else { publish(); return }
         automatic.state = enabled ? .on : .off
         settings.set(enabled,forKey:"dailyAppUpdates")
         if !enabled { settings.removeObject(forKey:"installUpdatesTeam") }
