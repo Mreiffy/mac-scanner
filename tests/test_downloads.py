@@ -35,7 +35,7 @@ class DownloadTests(unittest.TestCase):
             path = self.base / f"Mac-Scanner-{self.version}-{arch}.dmg"
             path.write_text("inert fixture " + arch)
             self.images[arch] = path
-        for name in ("MacOS/MacScanner", "MacOS/CareHelper", "MacOS/VerifyIndicators", "MacOS/VerifiedInstaller",
+        for name in ("MacOS/MacScanner", "MacOS/CareHelper", "MacOS/VerifyIndicators", "MacOS/SkillCheck", "MacOS/VerifiedInstaller",
                      "Resources/runtime/python/bin/python3.13", "Resources/runtime/clamav/bin/clamd",
                      "Resources/runtime/clamav/bin/freshclam"):
             self.write(name, b"fixture")

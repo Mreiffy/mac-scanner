@@ -717,6 +717,37 @@ final class CareController {
             query(["op":op,"host":host], key:key) { _ in
                 reply(["event":"careIdle","message":host == "codex" ? "Skill installed for Codex." : "Skill installed for Claude Code."])
             }
+        case "connectAssistant":
+            guard let host = body["host"] as? String, ["codex","claude"].contains(host),
+                  let enable = body["enabled"] as? Bool else { fail("Choose an assistant."); return }
+            let name = host == "codex" ? "Codex" : "Claude Code"
+            let settings = host == "codex" ? "~/.codex/hooks.json" : "~/.claude/settings.json"
+            let application = Bundle.main.bundleURL
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let valid = [home.appendingPathComponent("Applications/Mac Scanner.app").path,
+                         "/Applications/Mac Scanner.app"]
+            guard let identity = launchedBundle, identity == Self.bundleIdentity(),
+                  !enable || (valid.contains(application.path) && application.resolvingSymlinksInPath().path == application.path &&
+                      FileManager.default.isExecutableFile(atPath:application.appendingPathComponent("Contents/MacOS/SkillCheck").path))
+            else { fail("Launch the installed Mac Scanner in Applications to set this up."); return }
+            let request: [String:Any] = ["op":"planConnection","host":host,"enabled":enable]
+            query(request, key:key) { plan in
+                guard let token = plan["token"] as? String, self.window.attachedSheet == nil else {
+                    fail("Close the other dialog and try again."); return
+                }
+                let actions = host == "codex" ? "shell commands" : "shell commands and web fetches"
+                let explanation = enable ?
+                    "Add a PreToolUse hook to \(settings). It checks proposed \(actions) locally, even when Mac Scanner is closed. Recognized skill requests pause before they run.\n\nPublic skill checks can request files from GitHub and update protection sources. Mac Scanner saves only the latest outcome and time. It never installs a skill. Approve the hook in \(name) if asked." :
+                    "Remove only Mac Scanner’s PreToolUse hook from \(settings). Restart \(name) afterward. Other settings and installed skills will stay in place."
+                let verb = enable ? "Set up" : "Turn off"
+                self.confirm(key:key,title:verb+" automatic checks for "+name+"?",body:explanation,button:verb) {
+                    guard identity == Self.bundleIdentity() else { fail("The app changed. Reopen it and try again."); return }
+                    self.query(["op":"changeConnection","host":host,"enabled":enable,"token":token],key:key) { result in
+                        let note = enable ? "Connection added. Finish setup in "+name+"." : "Automatic checks removed. Restart "+name+"."
+                        reply(["event":"careIdle","message":note,"connection":result])
+                    }
+                }
+            }
         case "locate":
             guard let ref = body["ref"] as? [String: Any] else { fail("This action is no longer available. Refresh the view and try again."); return }
             query(["op":"locate","ref":ref], key:key) { value in
@@ -770,24 +801,33 @@ final class CareController {
             guard let identity = launchedBundle, identity == Self.bundleIdentity() else {
                 fail("The installed scanner changed. Reopen the current copy before uninstalling."); return
             }
-            confirm(key:key, title:"Uninstall Mac Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + displayPath(app.path), button:"Move app to Trash") {
-                var coordination: NSError?
-                var moved = false
-                NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in
-                    guard url.standardizedFileURL == app.standardizedFileURL, identity == Self.bundleIdentity() else {
-                        fail("The scanner was moved or replaced. Uninstall was cancelled."); return
-                    }
-                    do {
-                        try OpenAtLogin.set(false)
-                        let service = DailyScan.service
-                        if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
-                        try FileManager.default.trashItem(at:url,resultingItemURL:nil)
-                        moved = true
-                    }
-                    catch { fail(error.localizedDescription) }
+            query(["op":"integrations"],key:key) { connections in
+                let states = connections["connections"] as? [String:[String:Any]] ?? [:]
+                if states.values.contains(where:{ ["configured","paused"].contains($0["state"] as? String ?? "") }) {
+                    fail("Before uninstalling, open AI security and turn off Mac Scanner’s assistant checks. This removes the command that points to this app.")
+                    return
                 }
-                if let err = coordination { fail(err.localizedDescription) }
-                if moved { reply(["event":"careIdle"]); NSApp.terminate(nil) }
+                let note = states.values.contains(where:{ $0["state"] as? String == "unavailable" }) ?
+                    " Some assistant settings could not be checked. Remove any Mac Scanner hooks in the assistant." : ""
+                self.confirm(key:key, title:"Uninstall Mac Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place." + note + "\n\n" + self.displayPath(app.path), button:"Move app to Trash") {
+                    var coordination: NSError?
+                    var moved = false
+                    NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in
+                        guard url.standardizedFileURL == app.standardizedFileURL, identity == Self.bundleIdentity() else {
+                            fail("The scanner was moved or replaced. Uninstall was cancelled."); return
+                        }
+                        do {
+                            try OpenAtLogin.set(false)
+                            let service = DailyScan.service
+                            if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
+                            try FileManager.default.trashItem(at:url,resultingItemURL:nil)
+                            moved = true
+                        }
+                        catch { fail(error.localizedDescription) }
+                    }
+                    if let err = coordination { fail(err.localizedDescription) }
+                    if moved { reply(["event":"careIdle"]); NSApp.terminate(nil) }
+                }
             }
         default: fail("Unknown Mac care action.")
         }

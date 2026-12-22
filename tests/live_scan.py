@@ -133,6 +133,9 @@ def main():
         assert "members" not in decision and "source" not in decision
         assert "override-instructions" in decision["reasons"] and decision["files"] == 2 and "retained_path" not in decision
         print("A harmless quoted pattern in a GitHub skill's helper document stopped installation.",flush=True)
+        if resources.name == "Resources":
+            from check_assistant_hook import exercise
+            exercise(resources,root,live=folder_url)
 
 
 def check_window_rescan(root, marker):

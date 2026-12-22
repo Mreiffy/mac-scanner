@@ -7,7 +7,7 @@ cp ui/index.html ui/style.css ui/overview.css ui/overview.js ui/app.js ui/protec
 cp ui/Folder.icns "$app/Contents/Resources/"
 cp docs/privacy.md "$app/Contents/Resources/Privacy.md"
 cp scanner.py care.py skill_preflight.py ai_indicators.py ai_policy.py ai_changes.py ai_activity.py security_review.py shared_skills.py system_review.py packaging/mac-scanner-preflight "$app/Contents/Resources/"
-cp checked_download.py skill_guard.py "$app/Contents/Resources/"
+cp checked_download.py skill_guard.py assistant_config.py assistant_check.py "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/definitions" "$app/Contents/Resources/skills/mac-scanner-preflight"
 cp definitions/skill-rules.json definitions/leaderboardcoup.json "$app/Contents/Resources/definitions/"
 cp skills/mac-scanner-preflight/SKILL.md "$app/Contents/Resources/skills/mac-scanner-preflight/"
@@ -19,6 +19,8 @@ xcrun swiftc -swift-version 5 -O CareHelper.swift -framework Cocoa -o "$app/Cont
 codesign --force --sign - "$app/Contents/MacOS/CareHelper"
 xcrun swiftc -swift-version 5 -O VerifyIndicators.swift -o "$app/Contents/MacOS/VerifyIndicators"
 codesign --force --sign - "$app/Contents/MacOS/VerifyIndicators"
+xcrun swiftc -swift-version 5 -O SkillCheck.swift -o "$app/Contents/MacOS/SkillCheck"
+codesign --force --sign - "$app/Contents/MacOS/SkillCheck"
 installer_dir=$(mktemp -d)
 trap 'rm -rf "$installer_dir"' EXIT
 cp packaging/install-local.swift "$installer_dir/main.swift"

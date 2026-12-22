@@ -370,11 +370,11 @@ def check_manifest(data, slug):
         raise Incomplete("skill_directory_unverified")
 
 
-def fetch_candidate(url, require_package, source=None, *, intel=None):
+def fetch_candidate(url, require_package, source=None, *, intel=None, fixed_source=False):
     listing = check_source(url, intel, listing=True)
     def download(target, limit):
         return fetch(target,limit,hosts=source["hosts"] if source is not None else None,
-                     intel=intel, fixed=listing is not None)
+                     intel=intel, fixed=fixed_source or listing is not None)
     parts = endpoint(url)
     segments = parts.path.strip("/").split("/")
     if source is not None:
@@ -471,7 +471,8 @@ def fetch_candidate(url, require_package, source=None, *, intel=None):
     return output.getvalue(), "skill.zip", "application/zip"
 
 
-def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False):
+def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False,
+              fixed_source=False):
     state = state or scanner.APP_DATA
     work = None
     try:
@@ -488,7 +489,7 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         # Untrusted names are only for direct, local display. Keep them out
         # of the assistant's JSON, even for a successful check.
         source = {} if details else None
-        data, path, media = fetch_candidate(url,require_package,source,intel=intel)
+        data, path, media = fetch_candidate(url,require_package,source,intel=intel,fixed_source=fixed_source)
         digest = hashlib.sha256(data).hexdigest()
         known = skill_guard.file_code(bytes.fromhex(digest))
         if known:

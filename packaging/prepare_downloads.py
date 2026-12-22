@@ -23,7 +23,7 @@ DEVELOPER_ID = ("anchor apple generic and certificate 1[field.1.2.840.113635.100
                 "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists")
 WORKERS = ("scanner.py", "care.py", "skill_preflight.py", "checked_download.py", "ai_indicators.py",
            "ai_policy.py", "ai_changes.py", "ai_activity.py", "security_review.py", "shared_skills.py",
-           "system_review.py", "skill_guard.py", "definitions/leaderboardcoup.json",
+           "system_review.py", "skill_guard.py", "assistant_config.py", "assistant_check.py", "definitions/leaderboardcoup.json",
            "definitions/skill-rules.json", "skills/mac-scanner-preflight/SKILL.md")
 
 
@@ -111,7 +111,7 @@ def verify_contents(point, arch, version, build, requirement):
         raise ValueError(f"Unexpected app, version, build or system requirement in {arch} image")
     # The upstream ClamAV executables can be universal. The packaged Mac
     # launcher and its helpers must support the advertised architecture.
-    binaries = ["MacOS/" + name for name in ("MacScanner", "CareHelper", "VerifyIndicators", "VerifiedInstaller")]
+    binaries = ["MacOS/" + name for name in ("MacScanner", "CareHelper", "VerifyIndicators", "SkillCheck", "VerifiedInstaller")]
     binaries.extend(["Resources/runtime/python/bin/python3.13", "Resources/runtime/clamav/bin/clamd",
                      "Resources/runtime/clamav/bin/freshclam"])
     for name in binaries:
