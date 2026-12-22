@@ -204,7 +204,8 @@ def inspect(tool, text, state):
 def handle(host, tool, text, home, state):
     # A running session may have cached a hook after the user switched it off.
     # Require the original, unmodified user hook before any network operation.
-    setting = config.status(home,host)[0]["state"]
+    profile, expected = config.status(home,host)
+    setting = profile["state"]
     if setting in ("off","disabled","paused"):
         return "pass"
     if setting != "configured":
@@ -217,8 +218,7 @@ def handle(host, tool, text, home, state):
         except BlockingIOError:
             return "busy"
         result = inspect(tool, text, state)
-        if result in config.RESULTS:
-            scanner.atomic(config.receipt(state, host), {"date":scanner.now(), "result":result})
+        config.record(home, state, host, expected, result)
         return result
     finally:
         os.close(lock)

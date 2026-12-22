@@ -231,6 +231,24 @@ def status(home, host, state=None):
         return {"state":"unavailable"}, None
 
 
+def record(home, state, host, expected, result):
+    """A slow check must not write into a disabled or reconnected profile."""
+    import scanner
+    if not expected or result not in RESULTS:
+        return
+    try:
+        # Serialize just the local write with change(), never the inspection.
+        with directory(home, host) as (fd, name):
+            if fd is None:
+                return
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if token(*read_at(fd, name)) == expected:
+                scanner.atomic(receipt(state,host), {"date":scanner.now(), "result":result})
+    except UNREADABLE:
+        # Losing a receipt must never weaken a denial or disclose local errors.
+        pass
+
+
 def change(home, state, host, enable, expected):
     """Re-read after native confirmation. Refuse changes to a different file."""
     try:
@@ -266,10 +284,10 @@ def change(home, state, host, enable, expected):
                     pass
             if read_at(fd,name)[1] != updated:
                 raise ValueError
+            try:
+                receipt(state, host).unlink(missing_ok=True)
+            except OSError:
+                pass
     except UNREADABLE:
         raise ValueError("Couldn't safely change the assistant settings. Refresh and check the original file in the assistant.") from None
-    try:
-        receipt(state, host).unlink(missing_ok=True)
-    except OSError:
-        pass
     return {"state":"configured" if enable else "off"}

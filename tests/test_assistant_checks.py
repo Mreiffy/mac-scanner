@@ -266,6 +266,27 @@ class AutomaticChecks(unittest.TestCase):
         self.preflight.assert_not_called()
         self.assertNotIn("sample-private", config.receipt(self.state,"codex").read_text())
 
+    def test_late_result_cannot_recreate_receipt_after_opt_out_or_reconnect(self):
+        self.toggle(True)
+        for reconnect in (True,False):
+            self.assertEqual(self.call(check.PROBE),"test")
+            def change_during_check(*args,**kwargs):
+                self.toggle(False)
+                if reconnect:
+                    self.toggle(True)
+                return {"verdict":"blocked","reasons":["malware-signature"]}
+            self.preflight.side_effect=change_during_check
+            self.assertEqual(self.call("skills add "+FOLDER),"blocked")
+            self.assertFalse(config.receipt(self.state,"codex").exists())
+            self.assertEqual(self.settings(),{"state":"configured" if reconnect else "off"})
+
+    def test_receipt_failure_preserves_a_confirmed_denial(self):
+        self.toggle(True)
+        self.preflight.return_value={"verdict":"blocked","reasons":["malware-signature"]}
+        with patch.object(check.scanner,"atomic",side_effect=OSError("private")):
+            self.assertEqual(self.call("skills add "+FOLDER),"blocked")
+        self.assertEqual(self.settings(),{"state":"configured"})
+
     def test_forged_receipts_cannot_inject_display_text(self):
         self.toggle(True)
         path=config.receipt(self.state,"codex")
