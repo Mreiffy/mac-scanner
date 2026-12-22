@@ -31,6 +31,7 @@ def exercise(resources, home, *, live=None):
         if not expected:
             assert not result.stdout, result.stdout
             return
+        assert result.stdout, "No denial returned for the " + expected + " check"
         out = json.loads(result.stdout)["hookSpecificOutput"]
         assert set(out) == {"hookEventName","permissionDecision","permissionDecisionReason"}
         assert out["hookEventName"]=="PreToolUse" and out["permissionDecision"]=="deny"

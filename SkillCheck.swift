@@ -45,7 +45,8 @@ private func evaluate() throws -> String {
     guard tool == "Bash" || tool == "WebFetch" else { return "pass" }
     guard let text = input[tool == "Bash" ? "command" : "url"] as? String else { return "incomplete" }
     let lower = text.lowercased()
-    if tool == "Bash", !lower.contains("skill") && !lower.contains("://") { return "pass" }
+    if tool == "Bash", !lower.contains("skill") && !lower.contains("://") &&
+        !lower.contains("mac-scanner-check") { return "pass" }
 
     // Only send the selected field through an anonymous pipe. Never pass the
     // host's cwd, prompts, transcript path, network credentials or tool text
