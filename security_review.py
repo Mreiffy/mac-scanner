@@ -13,6 +13,7 @@ import ai_activity
 import ai_indicators
 import ai_changes
 import ai_policy
+import assistant_config
 import scanner
 import shared_skills
 import skill_guard
@@ -261,6 +262,8 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
     package_evidence = {}
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
+    connections = {home.joinpath(*parts):host
+                   for host, parts in assistant_config.HOSTS.items()} if comparison else {}
 
     def inspect(path, data, info, shared=None):
         original = shared or path
@@ -298,6 +301,15 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                 reasons.add("opaque-content")
             names = [] if details and original.name.casefold() in skill_guard.LOCK_FILES else None
             sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports, names)
+            if "automatic-hooks" in reasons and path in connections:
+                # Both the structured and text rules see PreToolUse. Keep all
+                # other findings, including changes, and recheck the remainder.
+                other = assistant_config.without_own_hook(data,connections[path])
+                if other is not None:
+                    other_reasons = set()
+                    sp.check_text(other, rules, other_reasons, original.name)
+                    if "automatic-hooks" not in other_reasons:
+                        reasons.discard("automatic-hooks")
             if names:
                 package_evidence[str(path)] = {"installNames":names[:4], "moreInstalls":len(names)>4}
             if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:

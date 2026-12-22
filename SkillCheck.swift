@@ -45,8 +45,13 @@ private func evaluate() throws -> String {
     guard tool == "Bash" || tool == "WebFetch" else { return "pass" }
     guard let text = input[tool == "Bash" ? "command" : "url"] as? String else { return "incomplete" }
     let lower = text.lowercased()
-    if tool == "Bash", !lower.contains("skill") && !lower.contains("://") &&
-        !lower.contains("mac-scanner-check") { return "pass" }
+    if tool == "Bash", !lower.contains("skill"), !lower.contains("mac-scanner-check") {
+        // Launch the worker only for a possible transfer. Ordinary URLs in
+        // log messages or documentation do not need Python, disk or network.
+        let transfer = lower.contains("clone") || (lower.contains("://") &&
+            (lower.contains("curl") || lower.contains("wget") || lower.contains("gh")))
+        if !transfer { return "pass" }
+    }
 
     // Only send the selected field through an anonymous pipe. Never pass the
     // host's cwd, prompts, transcript path, network credentials or tool text

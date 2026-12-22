@@ -147,6 +147,23 @@ def children(text, start):
     return parts
 
 
+def without_own_hook(raw, host):
+    """For a second, read-only check of the rest of an installed profile."""
+    if len(raw) > LIMIT:
+        return None
+    try:
+        text, doc, _, _ = parse(raw, host)
+        # After opt-out only an empty list may remain. Never exempt modified
+        # actions, additional groups or other event types.
+        if doc.get("hooks") in ({EVENT:[group(host)]}, {EVENT:[]}):
+            for key, _, start, end in children(text, skip_space(text,0)):
+                if key == "hooks":
+                    return (text[:start] + "{}" + text[end:]).encode()
+    except UNREADABLE:
+        pass
+    return None
+
+
 def edit(raw, host, enable):
     text, doc, state, matches = parse(raw, host)
     if state not in (("off",) if enable else ("configured", "paused")):

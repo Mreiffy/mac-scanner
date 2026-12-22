@@ -26,6 +26,9 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SEGMENT = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 INSTALL = re.compile(r"(?<![\w.-])skills(?:@[\w.-]+)?\s+(add|install|i|use|update|upgrade|sync)\b", re.I)
 TRANSFER = re.compile(r"(?<![\w.-])(?:curl|wget|gh\s+(?:repo|api)|git\s+clone)\b", re.I)
+GITHUB_CLONE = re.compile(
+    rf"""(?:\bgh\s+repo\s+clone\s+['"]?|(?:\bssh://)?git@github\.com[:/])({REPO.pattern})(?=['"\s]|$)""",
+    re.I)
 MARKDOWN = (".md", ".markdown")
 PROBE = "echo mac-scanner-check"
 
@@ -109,6 +112,9 @@ def read_action(tool, text):
     if not install and not transfer:
         return None
     refs = URL.findall(text)
+    # SSH and GitHub CLI targets may be private. Match literal repository
+    # names against local reports only. Never turn these into a public fetch.
+    refs.extend("https://github.com/" + m[1] for m in GITHUB_CLONE.finditer(text))
     if install:
         token = text[install.end():].strip().split(None, 1)
         if token and REPO.fullmatch(token[0].strip("'\"")):
@@ -185,6 +191,8 @@ def inspect(tool, text, state):
     if verdict == "blocked":
         return "blocked"
     if verdict == "review_required":
+        if "indicators_unavailable" in value.get("reasons",[]):
+            return "incomplete"
         if value.get("reasons") == ["confirm-skill-publisher"]:
             return "publisher"
         return "review"

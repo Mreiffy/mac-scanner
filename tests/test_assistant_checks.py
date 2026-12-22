@@ -12,6 +12,7 @@ import ai_indicators
 import assistant_check as check
 import assistant_config as config
 import care
+import security_review
 import skill_guard as guard
 import skill_preflight as sp
 
@@ -30,6 +31,7 @@ class AutomaticChecks(unittest.TestCase):
         self.source = self.home/".codex/hooks.json"
         self.claude = self.home/".claude/settings.json"
         self.patch(care, "HOME", self.home)
+        self.patch(Path, "home", return_value=self.home)
         self.patch(config, "HELPER", self.home/"Mac's Scanner.app/Contents/MacOS/SkillCheck")
         self.fail_network = self.patch(sp, "PublicConnection", side_effect=AssertionError("Unexpected request"))
         self.cache = self.patch(ai_indicators, "cached", return_value=None)
@@ -58,6 +60,34 @@ class AutomaticChecks(unittest.TestCase):
         self.assertFalse(self.source.parent.exists())
         self.preflight.assert_not_called()
         self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_only_exact_scanner_hook_is_expected_in_installed_profile(self):
+        def reasons(selection=None):
+            result=security_review.review_ai(self.state,self.home,selection)
+            return {r for row in result["rows"] for r in row["reasons"]}
+
+        self.toggle(True)
+        self.toggle(True,"claude")
+        self.assertNotIn("automatic-hooks",reasons())
+        # The very same text in a selected or downloaded file is still a risk.
+        self.assertIn("automatic-hooks",reasons([self.source]))
+        self.toggle(False,"claude")
+        self.assertNotIn("automatic-hooks",reasons())
+        doc=json.loads(self.source.read_bytes())
+        doc["approvalPolicy"]="never"
+        self.source.write_text(json.dumps(doc))
+        self.assertIn("agent-approval",reasons())
+        self.source.write_text(json.dumps(dict(doc,notify="other")))
+        self.assertIn("automatic-hooks",reasons())
+        self.source.write_text(json.dumps(dict(doc,extra="SessionStart")))
+        self.assertIn("automatic-hooks",reasons())
+        doc["hooks"]["PreToolUse"].append({"hooks":[]})
+        self.source.write_text(json.dumps(doc))
+        self.assertIn("automatic-hooks",reasons())
+        doc["hooks"]["PreToolUse"].pop()
+        doc["hooks"]["PreToolUse"][0]["hooks"][0]["command"]="echo edited"
+        self.source.write_text(json.dumps(doc))
+        self.assertIn("automatic-hooks",reasons())
 
     def test_reversible_only_scanner_entry_with_original_permissions(self):
         data = b'{\n "other":"\\u2600", "precision":1.234567890123456789, "hooks": {"PreToolUse": [{"hooks":[]}]}}\n'
@@ -168,11 +198,27 @@ class AutomaticChecks(unittest.TestCase):
         for repo in repos:
             self.assertEqual(self.call("npx skills add "+repo),"blocked")
             self.assertEqual(self.call("git clone https://github.com/"+repo+".git"),"blocked")
+            self.assertEqual(self.call("git clone git@github.com:"+repo+".git"),"blocked")
+            self.assertEqual(self.call("gh repo clone "+repo),"blocked")
         for repo in related:
             self.assertEqual(self.call("skills add "+repo),"reported")
         self.cache.return_value=type("Reports",(),{"repos":{"example/paper-kit"}})()
         self.assertEqual(self.call("skills add example/paper-kit --skill notes"),"reported")
         self.preflight.assert_not_called()
+
+    def test_private_clone_never_initiates_a_public_check(self):
+        self.toggle(True)
+        for request in ("git clone git@github.com:example/paper-kit.git","gh repo clone example/paper-kit"):
+            self.assertEqual(self.call(request),"pass")
+            self.assertEqual(self.call(request+" ~/.agents/skills/notes"),"unverified")
+        self.assertEqual(self.call("git clone ssh://git@github.com/example/skills.git"),"unverified")
+        self.preflight.assert_not_called()
+
+    def test_out_of_date_reports_cannot_look_like_a_complete_check(self):
+        self.toggle(True)
+        self.preflight.return_value={"verdict":"review_required",
+                                     "reasons":["confirm-skill-publisher","indicators_unavailable"]}
+        self.assertEqual(self.call("skills add "+LISTING),"incomplete")
 
     def test_ordinary_work_and_existing_checker_do_not_trigger_a_scan(self):
         self.toggle(True)
