@@ -137,6 +137,15 @@ class CheckedDownloadTests(unittest.TestCase):
             self.assertEqual(self.run_check(no)["verdict"],"incomplete")
         self.url="http://source.example/file.pdf"
         self.assertEqual(self.run_check(no)["reasons"],["public_https_required"])
+
+    def test_package_warning_identifies_the_release_without_offering_to_save(self):
+        self.intel.packages.add(("npm", "example", "2.0.0"))
+        self.data = b"Confidential example@2.0.0"
+        result = self.run_check(Mock(side_effect=AssertionError))
+        self.assertEqual(result["verdict"], "review_required")
+        self.assertEqual(result["packageMatches"], [{"registry":"npm","name":"example","version":"2.0.0"}])
+        self.assertNotIn("Confidential", str(result))
+        self.assertNotIn("token=private", str(result))
         self.assertFalse(list(self.dest.iterdir()))
 
     def test_never_overwrite_a_file_or_follow_symlinks(self):

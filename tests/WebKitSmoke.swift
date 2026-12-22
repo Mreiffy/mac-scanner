@@ -312,6 +312,14 @@ func verifyScannerWindow() {
                 [{checked:0},{skipped:1},{state:'cancelled'},{state:'failed'},{detections:1}].some(change =>
                   outcome({...normal,...change}) === 'clear' || resultAdvice({...normal,...change}).includes('No action')))
               throw Error("Misleading scan coverage");
+            const resolved = {...normal,detections:1,actions:{0:"quarantined"}};
+            const partialResult = {...resolved,skipped:3};
+            if (headline(resolved)!=="File quarantined" || headline(partialResult)!=="3 unchecked · 1 quarantined" ||
+                outcome(partialResult)!=="partial" || needsReview(partialResult) ||
+                !headline({...partialResult,actions:{0:"restored"}}).includes("needs review") ||
+                !headline({...normal,skipped:1}).includes("1 item unchecked") ||
+                !retryAdvice({message:"Could not resolve host"}).includes("connection"))
+              throw Error("Report lost a remaining task or update recovery advice");
             const unsaved = findingRow(items[0],0,{...pendingReport,saved:false});
             const unknown = findingRow(items[0],0,{...pendingReport,actionHistoryUnavailable:true});
             if (unsaved.querySelector('button') || unknown.querySelector('.remedy') ||
@@ -422,15 +430,29 @@ func verifyScannerWindow() {
             if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary'))
               throw Error("Incomplete item did not get focus");
             demo({...missing,unchangedReview:true});
-            if (!banner.hidden || !panel.querySelector(".coverage-gaps") || !reviewWarning(securityChecks.aiAudit))
+            const followup=document.querySelector("#ai-followup .coverage-gaps");
+            if (!banner.hidden || !followup || !reviewWarning(securityChecks.aiAudit))
               throw Error("Identical gap repeated the alert or erased the warning");
+            followup.click();
+            if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary') ||
+                !panel.textContent.includes("Recheck installed tools")) throw Error("Repeated gap lost the recovery action");
             panel.querySelector('[data-filter="support"]').click();
-            const match={...shared,id:"reported",flagged:true,reasons:["reported-package"]};
+            const match={...shared,id:"reported",flagged:true,reasons:["reported-package"],
+                         packageMatches:[{name:"sample-package",version:"1.2.3",registry:"npm"}]};
             demo({...missing,flagged:1,unchangedReview:true,rows:[asset,match,gap]});
-            if (banner.hidden || !banner.textContent.includes("Review before using")) throw Error("Reported match hidden");
+            if (banner.hidden || !banner.textContent.includes("sample-package 1.2.3") || followup.isConnected)
+              throw Error("Reported package hidden behind a previous check");
             banner.querySelector("button").click();
-            if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary'))
+            if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary') ||
+                !panel.querySelector('.package-matches')?.textContent.includes('sample-package 1.2.3'))
               throw Error("Previous filter hid a reported match");
+            const nameOnly={...match,reasons:["reported-package-name"],
+                            packageMatches:[{name:"sample-other",registry:"pypi"}]};
+            demo({...sample,flagged:1,rows:[asset,nameOnly]});
+            if (banner.hidden || !banner.textContent.includes("sample-other (PyPI) without a specific version") ||
+                panel.textContent.includes("1.2.3") ||
+                !panel.querySelector(".package-matches")?.textContent.includes("No version specified"))
+              throw Error("Name-only warning suggested an unverified version");
             demo(ai);
             if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();
             window.audited = true;
@@ -539,6 +561,15 @@ func verifyScannerWindow() {
                 !document.querySelector('#details .signature')?.textContent.includes('Eicar-Test-Signature') ||
                 document.querySelector('#details .scan-details')?.open !== false)
               throw Error("Missing recommended action or scan details");
+            if (!window.checkedShortcut) {
+              const next=document.querySelector('#report-actions button');
+              if (!next || next.getBoundingClientRect().bottom>innerHeight) throw Error("File shortcut is off screen");
+              next.click();
+              if (document.activeElement!==document.querySelector(".finding-list article") ||
+                  !document.activeElement.textContent.includes("EICAR")) throw Error("Incorrect flagged file shortcut");
+              window.checkedShortcut=true;
+              return false;
+            }
             if (!window.sentQuarantine) { if (action.disabled) return false; window.sentQuarantine = true; action.click(); return false; }
             if (!\(quarantining)) return false;
             document.querySelector('[data-destination="performance"]').click();

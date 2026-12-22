@@ -306,7 +306,7 @@ function renderCare() {
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
     box.append(operationButton("Uninstall Mac Scanner…","uninstallSelf",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
   } else if(careTab==="vault") {
-    box.append(node("p","Isolated files stay here until you restore or permanently delete them.","intro"));
+    box.append(node("p","You can leave files isolated here. Only restore a file if you’ve verified it’s safe. Permanent deletion can’t be undone.","intro"));
     if (!careVault.length && careLoaded) {
       const empty = node("div", "", "empty-state");
       empty.append(node("strong", "Quarantine is empty."), node("p", "When a scan flags a file, open its report to review the match and quarantine it.", "meta"),
@@ -314,12 +314,22 @@ function renderCare() {
       box.append(empty);
     }
     for(const v of careVault) {
-      const r=node("div","","detail");r.append(node("strong",v.reason),node("div",v.path),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
+      const r=node("div","","detail");
+      const filename=node("strong",v.path.split("/").pop() || v.path);
+      filename.dir="auto";
+      r.append(filename,node("div",v.path,"detail-path"),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
+      const reason=node("details","","signature");
+      reason.append(node("summary","Why this file was isolated"),node("p",v.reason,"meta"));
+      r.append(reason);
       const actions=node("div","","row-actions"),ref={source:"vault",id:v.id};
       if (v.notice) r.append(node("p",v.notice,"meta"));
       if (!v.blocked) {
         actions.append(careAction(v.interrupted?"Finish restore…":"Restore…",ref,"restore",v.path));
-        if (!v.interrupted) actions.append(careAction("Delete permanently…",ref,"erase",v.path));
+        if (!v.interrupted) {
+          const erase=careAction("Delete permanently…",ref,"erase",v.path);
+          erase.classList.add("permanent");
+          actions.append(erase);
+        }
       }
       r.append(actions);box.append(r);
     }
@@ -348,17 +358,28 @@ function renderCare() {
     const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching data, or check for updates."};
     box.append(node("p",descriptions[careTab],"intro"));
     const reviewCard = node("div", "", "review-card");
+    const reviewedCleanup = careTab==="cleanup" && careReview;
     reviewCard.append(node("h2", "File and app review"),
       node("p", "One review finds items for Cleanup, Storage, and Applications. You choose what to remove.", "meta"),
       operationButton(careReview ? "Refresh file review" : "Review files and apps", "inventory",
-        () => requestCare("inventory", {}, "Starting the file and app review…"), "care-primary"));
-    box.append(reviewCard);
+        () => requestCare("inventory", {}, "Starting the file and app review…"), reviewedCleanup ? "secondary" : "care-primary"));
+    if (!reviewedCleanup) box.append(reviewCard);
     if(careReview) {
       box.append(node("p","Reviewed "+stamp(careReview.time)+" · Up to 120 items per group","meta"));
       const w=careReview.warnings;
-      if(w.inaccessible || w.comparison_limit || w.photo_limit) box.append(node("p",[w.inaccessible? w.inaccessible+" inaccessible or changed items":"",w.comparison_limit?"Duplicate comparison reached its work limit":"",w.photo_limit?"Photo comparison limited to 800 images":""].filter(Boolean).join(" · "),"meta"));
+      const access=w.inaccessible ? w.inaccessible+(w.inaccessible===1 ? " item was" : " items were")+" inaccessible or changed during this review" : "";
+      if(access || w.comparison_limit || w.photo_limit) box.append(node("p",[access,w.comparison_limit?"Duplicate comparison reached its work limit":"",w.photo_limit?"Photo comparison limited to 800 images":""].filter(Boolean).join(" · "),"meta"));
       const g=careReview.groups;
-      if(careTab==="cleanup") listRows(box,"Cache and log files",g.cleanup);
+      if(reviewedCleanup) {
+        const remaining=g.cleanup.filter(item=>!completedActions.has(refKey({source:"catalog",id:item.id})));
+        const count=remaining.length;
+        const bytes=remaining.reduce((sum,item)=>sum+item.bytes,0);
+        const candidates=node("div","","review-card");
+        candidates.append(node("h2",count ? count+(count===1 ? " file to review" : " files to review")+" · "+sizeText(bytes) : "No files left to review"),
+          node("p","You choose what to remove. Apps may recreate cached files. Moving items to the Trash won’t free space until you empty it.","meta"));
+        listRows(candidates,"Cache and log files",g.cleanup);
+        box.append(candidates,reviewCard);
+      }
       if(careTab==="storage" && careReview.usage) {
         const sizes=Object.entries(careReview.usage).sort((a,b)=>b[1]-a[1]);const high=sizes[0]?.[1] || 1;
         box.append(node("h2","Files by folder"));
@@ -383,7 +404,7 @@ function renderCare() {
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
   "reported-artifact":"This file exactly matches a file reported as harmful by threat.cafe. Don’t use it.",
-  "reported-package":"This names a package version reported as harmful by threat.cafe. Check the version before using it.",
+  "reported-package":"This file mentions a version reported as harmful by threat.cafe. Don’t install that version. Verify a replacement with the publisher.",
   "reported-package-name":"The package name matches a threat.cafe report that lists no specific version. Check the publisher and release before using it.",
   "reported-repository":"The requested repository has a harmful release reported by threat.cafe. Verify this specific revision before use.",
   indicators_unavailable:"Signed AI package reports are unavailable or out of date. Retry before using this file.",
@@ -404,7 +425,7 @@ const checkReasons = {
   "opaque-content":"Some content could not be read as plain text.",
   "hidden-formatting":"Invisible formatting characters could conceal part of the text.",
   "hidden-package-content":"The package contains hidden files or folders.",
-  "external-file-reference":"The package references an external file. Check that file separately.",
+  "external-file-reference":"This points to a file stored separately. Check that file before using it.",
   "malware-signature":"ClamAV found a malware signature. Keep the file closed.",
   rule_refresh_failed:"Couldn’t verify the latest AI rules. Check your connection and try again.",
   malware_check_incomplete:"ClamAV could not finish. Check Threat definitions on the Scanner page and try again.",
@@ -505,6 +526,21 @@ function renderIntegrations() {
     }
   }
 }
+function packageLabel(item) {
+  return item.name+(item.version ? " "+item.version : "")+" ("+(item.registry==="pypi" ? "PyPI" : "npm")+")";
+}
+function appendPackages(container,value) {
+  if (!value.packageMatches?.length) return;
+  const list=node("ul","","package-matches");
+  for (const item of value.packageMatches) {
+    const row=node("li","");
+    row.append(node("bdi",packageLabel(item)));
+    if (!item.version) row.append(document.createTextNode(" · No version specified in the report"));
+    list.append(row);
+  }
+  if (value.morePackages) list.append(node("li","More packages matched. Check the entire file before using it."));
+  container.append(list);
+}
 function skillReasons(reasons) {
   const list=node("ul","");
   for (const reason of reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
@@ -553,15 +589,8 @@ function renderPreflightResults() {
     card.append(heading);
     if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
-    if (value.indicators) card.append(node("p",advisorySummary(value.indicators),"meta"));
-    if (value.source) {
-      const source=value.source;
-      const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
-      card.append(node("p",origin+" · Publisher unknown","meta"));
-      if (source.hosts?.some(host=>host!==source.requested)) {
-        card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
-      }
-    }
+    appendPackages(card,value);
+    if (value.indicators && value.indicators.status!=="current") card.append(node("p",advisorySummary(value.indicators),"report-warning"));
     const files=value.scope==="archive" ? value.members : null;
     const explained=new Set(files?.flatMap(entry=>entry.reasons));
     const other=value.reasons.filter(reason=>!explained.has(reason));
@@ -578,13 +607,22 @@ function renderPreflightResults() {
         card.append(node("p",scope,"meta"));
       }
     }
+    if (value.source) {
+      const source=value.source;
+      const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
+      card.append(node("p",origin+" · Publisher unknown","meta"));
+      if (source.hosts?.some(host=>host!==source.requested)) {
+        card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
+      }
+    }
     if (value.sha256) {
       const details = node("details","");
       details.append(node("summary","Verification details"),node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions?.daily || "unavailable"),"meta"),
         node("p","SHA-256 · "+value.sha256,"path-detail"));
+      if (value.indicators?.status==="current") details.append(node("p",advisorySummary(value.indicators),"meta"));
       if (value.source?.tree) details.append(node("p","GitHub tree · "+value.source.tree,"path-detail"));
       card.append(details);
-    }
+    } else if (value.indicators?.status==="current") card.append(node("p",advisorySummary(value.indicators),"meta"));
     results.append(card);
   }
 }
@@ -786,6 +824,14 @@ function receiveCare(e) {
   if ((e.event === "careApplied" || e.event === "careBatch") && !el("care").hidden && (job.tab === careTab || careTab === "vault")) renderCare();
   paintFeedback();
   refreshControls();
+  if (preflight && !preflight.unread && focusedJob===job.requestID) {
+    // A background check must not pull someone away from a different task or URL.
+    const input=document.querySelector(".skill-entry input");
+    const position=input?.getBoundingClientRect();
+    if (input?.value===job.url && position?.top>0 && position.bottom<=innerHeight &&
+        document.querySelector(".skill-form input[type=checkbox]").checked===job.package)
+      el("skill-"+job.requestID)?.scrollIntoView({block:"nearest"});
+  }
 }
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;

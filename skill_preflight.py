@@ -412,11 +412,15 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
             return dict(result,verdict="incomplete",reasons=["malware_check_incomplete"])
         progress("Checking Markdown and package contents…")
         members = [] if details else None
+        if details and intel:
+            intel = intel.for_display()
         scope, count, hits = inspect(data,path,media,rules,require_package,members,intel)
         if intel:
             intel.check_origin(url,hits)
         if details:
             result["members"] = sorted(members,key=lambda item: (not item["reasons"],item["name"]))
+            if intel:
+                result.update(intel.package_details())
         verdict = "review_required" if hits else "no_known_matches"
         if not fresh or not fresh.delay(int(time.time())):
             if not hits:

@@ -793,7 +793,7 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         progress("Reviewing local instructions and tool permissions…")
         return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None,
                          session=req.get("session"), save_token=req.get("baseline"), watching=req.get("watching") is True,
-                         capture=req.get("capture") is True)
+                         capture=req.get("capture") is True, details=True)
     if op in ("aiName", "aiQuarantine"):
         from ai_changes import verified_target
         path = Path(req["path"])
