@@ -252,6 +252,15 @@ function renderOverview() {
       pendingSetup.size ? "Respond to any macOS permission requests. You can keep using Mac Scanner." :
       "Reading the settings on this Mac.","Checking…",null,"Manage checks",manual);
   }
+  const ai=securityChecks.aiAudit;
+  const flagged=reviewSignal(ai.value);
+  if (flagged) {
+    const code=skillSignal(flagged.reasons);
+    const advice=code ? reviewAdvice(flagged,code) : "An installed tool matches a security report. Check the details before using it.";
+    return attention(code ? "Check an AI skill" : "Review an AI tool",
+      ai.issue ? "A previous check flagged an item. Check again before using it." : advice,
+      "Open AI security",()=>goCare("skills"));
+  }
   if (access) return attention("Allow Downloads access",
     "Checks are paused. Turn on Downloads Folder for Mac Scanner in Files & Folders, then come back.",
     "Open Files & Folders",allowDownloads);
@@ -277,10 +286,6 @@ function renderOverview() {
   }
   if (historyIncomplete) return attention("History is incomplete","Some earlier results couldn’t be loaded. Check the available reports.",
     "Open history",()=>showHistory());
-  const ai=securityChecks.aiAudit;
-  if (ai.value?.rows?.some(row=>row.reasons.some(code=>code.startsWith("reported-"))))
-    return attention("Review an AI tool","An installed tool matches a security report. Check the details before using it.",
-      "Open AI security",()=>goCare("skills"));
   if (!configured) {
     const some=downloads.enabled || login.enabled || schedule.enabled || ai.enabled || securityChecks.startupAudit.enabled;
     return showWelcome(some ? "Some checks are off" : "Automatic checks off",

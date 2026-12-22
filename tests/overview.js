@@ -210,5 +210,67 @@
   click("simple-mode");
   expect(!q("home").hidden && q("scope").dataset.selected==="custom" &&
     q("selected-paths").textContent.includes("Test.txt"),"Selection lost across mode change");
+  const skill={id:"record",name:".skill-lock.json",group:"Skill installs",flagged:true,installNames:["example-notes"],
+    reasons:["reported-skill-reference","reported-skill-source"]};
+  const warning={...review,flagged:1,rows:[skill]};
+  document.querySelector('[data-destination="overview"]').click();
+  respond("careData",{op:"aiAudit",value:warning});
+  expect(title()==="Check an AI skill","Home failed to surface a reported skill source");
+  click("overview-action");
+  const priority=q("ai-priority");
+  expect(!priority.hidden && priority.textContent.includes("example-notes") &&
+    priority.textContent.includes("Don’t use this skill"),"Source risk was hidden behind a link mention");
+  priority.querySelector("button").click();
+  const record=q("aiAudit-result").querySelector(".risk-entry[open]");
+  expect(record?.textContent.includes("Keep the record") && !record.querySelector(".remedy"),
+    "Install record warning offered the wrong file action");
+  respond("careData",{op:"aiAudit",value:{...warning,rows:[{...skill,reasons:["install-script"]}]}});
+  expect(priority.textContent.includes("Pause before running scripts"),"Setup script had no next step");
+  respond("careData",{op:"aiAudit",value:review});
+  expect(priority.hidden,"Resolved skill warning persisted");
+  take();
+  click("skill-jump");
+  const url=q("skill-link"), pkg=document.querySelector(".skill-form input[type=checkbox]");
+  const edit=value=>{url.value=value;url.dispatchEvent(new Event("input"));};
+  expect(document.activeElement===url && !take().some(r=>r.op==="skillCheck"),"Link shortcut checked without consent");
+  edit("https://skills.sh/example/paper-kit/notes");
+  expect(pkg.disabled && pkg.checked && !q("skill-notice").hidden && url.getAttribute("aria-describedby")==="skill-notice",
+    "Directory check allowed partial inspection");
+  function submitLink(verdict,reasons) {
+    document.querySelector(".skill-form button").click();
+    const request=take().filter(r=>r.op==="skillCheck");
+    expect(request.length===1 && request[0].package,"Wrong link request or duplicate");
+    respond("carePreflight",{op:"skillCheck",requestID:request[0].requestID,value:{verdict,reasons}});
+    return q("preflight-results").firstElementChild;
+  }
+  const held=submitLink("review_required",["confirm-skill-publisher"]);
+  expect(held.textContent.includes("Confirm the publisher") && !held.textContent.includes("No known matches"),
+    "Directory listed a trusted result");
+  held.querySelector("button").click();
+  expect(document.activeElement===url && !take().some(r=>r.op==="skillCheck"),"Publisher action followed an unverified link");
+  edit("https://skills.sh/another/paper-kit/notes");
+  const blocked=submitLink("blocked",["reported-skill-source"]);
+  expect(blocked.textContent.includes("Source blocked") && blocked.textContent.includes("Don’t use the skill"),
+    "Missing blocked source advice");
+  expect(blocked.textContent.includes("another/paper-kit") && q("preflight-results").lastElementChild.textContent.includes("example/paper-kit"),
+    "Cloned names made two publishers look identical");
+  blocked.querySelector("button").click();
+  expect(take().filter(r=>r.op==="aiAudit").length===1 && document.activeElement===q("aiAudit-action"),
+    "Reported source action did not request a local check");
+  respond("careData",{op:"aiAudit",value:review});
+  edit("https://example.org/notes.md");
+  expect(!pkg.disabled && !pkg.checked && q("skill-notice").hidden && !url.hasAttribute("aria-describedby"),
+    "Directory setting leaked to a different link");
+  edit("https://github.com/example/paper-kit/tree/main/notes");
+  expect(pkg.checked && !pkg.disabled,"GitHub folders lost the package default");
+  respond("careData",{op:"secureDownload",value:{verdict:"review_required",reasons:["use_skill_check"]}});
+  const openChecker=q("download-actions").querySelector("button");
+  expect(openChecker.textContent==="Open skill checker","No path from Downloads to the checker");
+  take();
+  openChecker.click();
+  expect(document.activeElement===q("skill-link") && !take().some(r=>r.op==="skillCheck"),
+    "Switching to AI security submitted the link or lost focus");
+  expect(resultAdvice({...report,detections:1,findings:[{reason:"AI skill · Matches a ZIP in JFrog’s reported catalog"}]})
+    .includes("verify its source"),"Reported ZIP described as proven malware");
   return checks;
 })()

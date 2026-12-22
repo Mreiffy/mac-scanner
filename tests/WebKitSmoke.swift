@@ -5,6 +5,27 @@ import Security
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
+    guard let sources = LocalReview.SkillSources.bundled, !sources.hosts.isEmpty, !sources.repositories.isEmpty else {
+        fatalError("Missing local skill reports")
+    }
+    for host in sources.hosts {
+        for address in ["https://"+host.uppercased()+"./notes","https://skills.sh/site/"+host+"/notes"] {
+            precondition(LocalReview.link(address).notes.first?.contains("reported") == true)
+        }
+        precondition(LocalReview.link("https://"+host+".example.org/notes").notes.isEmpty)
+    }
+    for repo in sources.repositories {
+        for address in ["https://skills.sh/"+repo+"/notes","https://api.github.com/repos/"+repo,
+                        "https://github.com/"+repo.uppercased()+".git",
+                        "https://raw.githubusercontent.com/"+repo.replacingOccurrences(of:"/",with:"%2F")+"/HEAD/SKILL.md"] {
+            precondition(LocalReview.link(address).notes.first?.contains("reported") == true)
+        }
+        precondition(LocalReview.link("https://github.com/"+repo+"-other").notes.isEmpty)
+    }
+    for repo in sources.under_review {
+        precondition(LocalReview.link("https://github.com/"+repo).notes.first?.contains("review") == true)
+    }
+    precondition(LocalReview.link("https://skills.sh/example/paper-kit/notes").notes.first?.contains("AI security") == true)
     let login = NSAppleEventDescriptor(eventClass:kCoreEventClass, eventID:kAEOpenApplication,
         targetDescriptor:nil, returnID:AEReturnID(kAutoGenerateReturnID), transactionID:AETransactionID(kAnyTransactionID))
     precondition(!OpenAtLogin.backgroundLaunch(event:nil, monitoring:true))

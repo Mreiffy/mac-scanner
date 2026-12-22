@@ -441,6 +441,9 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .skill-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; margin-bottom: 12px; }
 .skill-form .select-row { font-size: 14px; }
 .skill-form input[type="checkbox"] { margin-left: 0; }
+.skill-notice { font-size:14px; line-height:1.45; padding:9px 12px; background:#eff4e9; color:#224d38; border-radius:8px; margin:10px 0; }
+.skill-result .skill-next { font-size:15px; line-height:1.45; max-width:66ch; }
+#skill-heading { scroll-margin-top:10px; }
 .skill-form #skill-rule-status { font-size: 12px; margin: 9px 0 0; }
 .skill-result[data-verdict="review_required"],.skill-result[data-verdict="incomplete"] { border-color: #dfc89f; background: #fffbf2; }
 .skill-result[data-verdict="blocked"] { border-color: #e0b9a9; background: #fff6f1; }

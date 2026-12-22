@@ -27,6 +27,10 @@ import threading
 import time
 import uuid
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import skill_guard
+
 APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 MIB = 1024 * 1024
 FILE_LIMIT = 1024 * MIB
@@ -620,11 +624,32 @@ def inspect_candidate(endpoint, path, meta, directory_fd, clean, check_cancel=No
                 key = fingerprint(fd, before, check_cancel)
             except OSError:
                 pass  # Hashing is an optimization. Fall back to the full inspection.
-        reused = key is not None and key in clean
+        # Window scans already compute this digest. For uncached scans (e.g.
+        # scheduled checks), limit extra reads to small package/helper formats.
+        # Only exact reports enter file findings, never generic instructions.
+        digest = key
+        skill_issue = None
+        if digest is None and before.st_size <= 4 * MIB:
+            try:
+                # A ZIP can be renamed. Look at four bytes on the same verified
+                # descriptor, without changing ClamAV's read position.
+                if (path.suffix.lower() in {".zip", ".js", ".cjs", ".mjs", ".exe", ".bin"} or
+                        (before.st_size >= 22 and os.pread(fd,4,0) == skill_guard.ZIP_HEADER)):
+                    digest = fingerprint(fd, before, check_cancel)
+                    if digest is None:
+                        skill_issue = ("changed", "File changed while checking AI skill reports")
+            except OSError:
+                skill_issue = ("access", "Could not verify this file against AI skill reports")
+        match = skill_guard.SCAN_LABELS.get(skill_guard.file_code(digest[-1])) if digest else None
+        reused = key is not None and key in clean and not match
         if not reused and endpoint is None:
             raise NeedsEngine
         verdict, name = ("clear", "") if reused else inspect_file(endpoint, fd)
         coverage = [(engine_category(name), name)] if verdict == "skipped" else []
+        if skill_issue:
+            coverage.append(skill_issue)
+        if match and verdict != "detected":
+            verdict, name = "detected", match
         fork = inspect_resource_fork(endpoint, target, directory_fd)
         if fork and fork[0] == "detected":
             match = fork[1] + " (resource fork)"

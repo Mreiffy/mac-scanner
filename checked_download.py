@@ -20,6 +20,7 @@ import zlib
 
 import ai_indicators
 import scanner
+import skill_guard
 import skill_preflight as sp
 
 LIMIT = 128 * 1024 * 1024
@@ -27,6 +28,7 @@ OFFER_SECONDS = 300
 TYPES = sp.TEXT_FILES | {".zip", ".pdf", ".docx", ".xlsx", ".pptx", ".rtf", ".epub",
                         ".dmg", ".pkg", ".png", ".jpg", ".jpeg", ".heic", ".webp",
                         ".gif", ".mp3", ".mp4", ".mov", ".wav", ".m4a"}
+ZIP_DOCUMENTS = {".docx", ".xlsx", ".pptx", ".epub"}
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 COPY_SIZE = 256 * 1024
 
@@ -123,12 +125,19 @@ def await_decision(offer):
 
 
 def inspect(file, path, state, url, hosts, progress):
+    progress("Verifying signed AI package reports…")
+    fresh = ai_indicators.refresh(state,sp.fetch)
+    intel = fresh or ai_indicators.cached(state)
+    sp.check_source(url, intel)
     received = hashlib.sha256()
     def write(chunk):
         received.update(chunk)
         file.write(chunk)
     progress("Downloading privately…")
-    _, remote, media = sp.fetch(url,LIMIT,hosts=hosts,sink=write)
+    _, remote, media = sp.fetch(url,LIMIT,hosts=hosts,sink=write,intel=intel)
+    known = skill_guard.file_code(received.digest())
+    if known:
+        return sp.SourceWarning(known).result()
     name = filename(remote,media)
     size = file.tell()
     if not 0 < size <= LIMIT:
@@ -137,8 +146,6 @@ def inspect(file, path, state, url, hosts, progress):
     digest = received.hexdigest()
     original = os.fstat(file.fileno())
     ext = Path(name).suffix.lower()
-    progress("Verifying signed AI package reports…")
-    intel = ai_indicators.refresh(state,sp.fetch)
     signals = set()
     if intel:
         intel = intel.for_display()
@@ -160,21 +167,32 @@ def inspect(file, path, state, url, hosts, progress):
     if (not os.path.samestat(original, path.lstat()) or
             os.fstat(file.fileno()).st_ctime_ns != original.st_ctime_ns or fingerprint(file) != digest):
         raise sp.Incomplete("candidate_changed")
-    if ext in sp.TEXT_FILES or ext == ".zip" or media=="application/zip":
+    archive = ext == ".zip" or media=="application/zip"
+    if ext != ".zip" and os.pread(file.fileno(),4,0) == skill_guard.ZIP_HEADER:
+        # Office documents and EPUBs use ZIP containers by design. Only
+        # review those as skills if a manifest name is present in the bytes.
+        if ext not in ZIP_DOCUMENTS:
+            archive = True
+            signals.add("archive-type-mismatch")
+        elif size <= sp.LIMIT and b"skill.md" in os.pread(file.fileno(),size,0).lower():
+            archive = True
+            signals.add("archive-type-mismatch")
+    if ext in sp.TEXT_FILES or archive:
         if size > sp.LIMIT:
             raise sp.Incomplete("large_ai_download")
         progress("Checking instructions and package contents…")
         rules = sp.current_rules(state)
         file.seek(0)
         data = file.read(sp.LIMIT+1)
-        if ext == ".zip" or media=="application/zip" or ext in (".md",".markdown"):
+        if archive or ext in (".md",".markdown"):
             _,_,hits = sp.inspect(data,name,media,rules,False,intel=intel)
             signals.update(hits)
         else:
             sp.check_text(data,rules,signals,name,intel=intel)
     if signals:
-        return {"verdict":"review_required", "reasons":sorted(signals), **(intel.package_details() if intel else {})}
-    if not intel or not intel.delay(int(time.time())):
+        return {"verdict":"blocked" if signals & skill_guard.BLOCK else "review_required",
+                "reasons":sorted(signals), **(intel.package_details() if intel else {})}
+    if not fresh or not fresh.delay(int(time.time())):
         raise sp.Incomplete("indicators_unavailable")
     return {"verdict":"ready", "name":name, "source":hosts[-1], "size":size, "sha256":digest,
             "validUntil":min(intel.expires, intel.checked+ai_indicators.INTERVAL)}
@@ -183,7 +201,7 @@ def inspect(file, path, state, url, hosts, progress):
 def run(url, state, home, progress, decide=await_decision):
     stage = "fetch_or_inspection_failed"
     try:
-        sp.endpoint(url)
+        sp.check_source(url)
         with tempfile.TemporaryDirectory(prefix="mac-scanner-check-") as temp:
             path = Path(temp).resolve()/"candidate"
             with path.open("x+b") as file:
@@ -203,6 +221,8 @@ def run(url, state, home, progress, decide=await_decision):
                 stage = "save_unavailable"
                 publish(file,result["sha256"],home,result["name"])
                 return dict(result,verdict="saved")
+    except sp.SourceWarning as exc:
+        return exc.result()
     except sp.Incomplete as exc:
         return {"verdict":"incomplete", "reasons":[str(exc)]}
     except (OSError,ValueError,RuntimeError,http.client.HTTPException,EOFError,struct.error,
