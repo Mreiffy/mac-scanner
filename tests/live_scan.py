@@ -89,10 +89,38 @@ def main():
             import hashlib
             assert hashlib.sha256(kept.read_bytes()).hexdigest() == checked["sha256"] == "4b271af21181073cf373264c710b164a33cae9065bb16bab6127a9fec2381d60"
             assert checked["rule_version"] >= 1 and checked["definitions"]["daily"]
+            assert checked["indicators"]["status"] == "current" and checked["indicators"]["count"] > 0
         finally:
             kept.unlink()
             kept.parent.rmdir()
-        print("Packaged preflight refreshed both feeds and returned the exact checked Markdown bytes.",flush=True)
+        import ai_indicators
+        signed = (state/ai_indicators.FILE).read_bytes()
+        _, signature = ai_indicators.HEADER.unpack_from(signed)
+        body = signed[ai_indicators.HEADER.size:]
+        ai_indicators.authenticate(body, signature)
+        try:
+            ai_indicators.authenticate(body + b" ", signature)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("The native verifier accepted a modified snapshot")
+        print("Verified signed AI reports, rejected a modified payload and returned the exact checked Markdown bytes.",flush=True)
+        import checked_download
+        downloads = root/"download-check/Downloads"
+        downloads.mkdir(parents=True)
+        def approve(offer):
+            assert offer["sha256"] == checked["sha256"] and offer["name"] == "README.md"
+            assert not (downloads/offer["name"]).exists()
+            return "save"
+        saved = checked_download.run(url,state,downloads.parent,lambda _:None,approve)
+        assert saved["verdict"] == "saved", saved
+        public = downloads/"README.md"
+        assert hashlib.sha256(public.read_bytes()).hexdigest() == checked["sha256"]
+        assert public.stat().st_mode & 0o177 == 0
+        attr = subprocess.check_output(["/usr/bin/xattr","-p","com.apple.quarantine",str(public)])
+        assert b"Mac Scanner" in attr
+        public.unlink()
+        print("Verified the private download, exact approved bytes and macOS quarantine attribute.",flush=True)
         benchmark(root, state, marker)
         check_window_rescan(root, marker)
         print("Quarantine, restore, and isolated permanent deletion verified on harmless test fixtures.",flush=True)
@@ -102,6 +130,7 @@ def main():
                                  env=dict(os.environ,HOME=str(root)),text=True,capture_output=True,timeout=1000)
         decision = json.loads(flagged.stdout)
         assert flagged.returncode == 1 and decision["verdict"] == "review_required", decision
+        assert "members" not in decision and "source" not in decision
         assert "override-instructions" in decision["reasons"] and decision["files"] == 2 and "retained_path" not in decision
         print("A harmless quoted pattern in a GitHub skill's helper document stopped installation.",flush=True)
 
@@ -115,8 +144,9 @@ def check_window_rescan(root, marker):
         def scan(scan_id, pause=False):
             phases = []
             acknowledgments = []
+            prioritized = False
             request = json.dumps({"id":scan_id, "scope":"custom", "paths":[str(sample)],
-                                  "automatic":scan_id == "second"}) + "\n"
+                                  "keepReady":True,"automatic":scan_id == "second"}) + "\n"
             if pause:
                 request += json.dumps({"id":scan_id, "paused":True}) + "\n"
             worker.stdin.write(request)
@@ -129,9 +159,22 @@ def check_window_rescan(root, marker):
                     assert event["id"] == scan_id
                     acknowledgments.append(event["paused"])
                     if event["paused"]:
+                        download = root/"Downloads/newly-arrived.txt"
+                        download.write_bytes(marker)
+                        worker.stdin.write(json.dumps({"id":scan_id, "batch":"new", "priorityDownloads":[str(download)]}) + "\n")
                         worker.stdin.write(json.dumps({"id":scan_id, "paused":False}) + "\n")
                         worker.stdin.flush()
+                if event["event"] == "downloadReport":
+                    assert not prioritized and acknowledgments == [True] and event["id"] == "new", event
+                    priority = event["report"]
+                    assert priority["automatic"] and priority["priority"] and priority["engine_reused"],priority
+                    assert priority["detections"] == priority["checked"] == 1 and priority["skipped"] == 0
+                    assert priority["findings"][0]["path"] == str(download)
+                    assert priority["definitions"] and priority["state"] == "finished"
+                    prioritized = True
+                    print("Detected a new EICAR download on the loaded engine before resuming the foreground check.",flush=True)
                 if event["event"] == "result":
+                    assert prioritized == pause
                     assert acknowledgments == ([True, False] if pause else [])
                     assert phases == ["updating","loading","scanning"], phases
                     r = event["report"]
@@ -178,18 +221,35 @@ try:
     assert repeat["state"] == "finished" and repeat["checked"] == 67 and repeat["skipped"] == 0
     if repeat["engine_reused"]:
         assert repeat["timing"]["reused"] > 0, repeat
+    # Release the engine exactly as the idle timer does, keeping only the
+    # verified, in-memory index. A changed definition set requires a reload.
+    engine.close()
+    idle = run()
+    assert idle["state"] == "finished" and idle["checked"] == 67 and not idle["skipped"], idle
+    if idle.get("no_reload"):
+        assert idle["timing"]["reused"] == 67 and engine.endpoint is None, idle
+    else:
+        assert idle["definitions"]["versions"] != repeat["definitions"]["versions"], idle
+    engine.close()
     sample = home / "Downloads/notes-0.txt"
-    sample.write_bytes(sys.stdin.buffer.read())
+    marker = sys.stdin.buffer.read()
+    sample.write_bytes(marker)
     changed = run()
     assert changed["state"] == "finished" and changed["detections"] == 1, changed
     assert changed["findings"][0]["path"] == str(sample)
-    print(json.dumps([first, repeat["timing"]]))
+    sys.path.insert(0,sys.argv[2])
+    import inspection_benchmark
+    comparison = inspection_benchmark.compare(scanner, home, engine.endpoint)
+    assert not changed.get("no_reload") and engine.endpoint is not None
+    engine.close()
+    volume = inspection_benchmark.volume(scanner,home,marker)
+    print(json.dumps([first, repeat["timing"], idle["timing"], changed["timing"], comparison, volume]))
 finally:
     engine.close()
 """
     started = time.monotonic()
     with tempfile.TemporaryFile(mode="w+") as output:
-        worker = subprocess.Popen([sys.executable, "-I", "-B", "-c", command, str(resources)],
+        worker = subprocess.Popen([sys.executable, "-I", "-B", "-c", command, str(resources), str(Path(__file__).resolve().parent)],
                                   env=dict(os.environ, HOME=str(root)), stdout=output, stdin=subprocess.PIPE)
         worker.stdin.write(marker)
         worker.stdin.close()
@@ -211,7 +271,7 @@ finally:
                 worker.terminate()
                 worker.wait()
         output.seek(0)
-        report, repeat = json.load(output)
+        report, repeat, idle, changed, comparison, volume = json.load(output)
     assert worker.returncode == 0 and report["state"] == "finished" and report["checked"] == 67, report
     assert report["detections"] == report["skipped"] == 0, report
     model = subprocess.check_output(["/usr/sbin/sysctl","-n","hw.model"],text=True).strip()
@@ -222,8 +282,27 @@ finally:
                    f"sampled peak worker + engine RSS {peak_kib / 1024:.0f} MiB. "
                    f"Daily definitions {report['definitions']['versions']['daily']}.")
     print(measurement, flush=True)
+    print("Inspection benchmark (520 files, warm engine, 5 trials per mode)", json.dumps(comparison),flush=True)
+    print("4096-file whole checks (seconds)",json.dumps(volume),flush=True)
+    print("Quick scan phase timings", json.dumps(report["timing"]),flush=True)
+    print("After idle release",json.dumps(idle),flush=True)
+    print("After replacement",json.dumps(changed),flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary: print(measurement, file=summary)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("### 4,096 nested text files",file=summary)
+            print("Elapsed time includes the pre-scan definition check, engine preparation and report. "
+                  "The changed run places harmless EICAR in one data file and a separate resource fork.",file=summary)
+            print("| Run | Seconds | Reverified | Detected | Engine load (s) |",file=summary)
+            print("| --- | ---: | ---: | ---: | ---: |",file=summary)
+            for phase,r in volume.items():
+                print(f"| {phase} | {r['wall']} | {r['verified']} | {r['matches']} | {r['load']} |",file=summary)
+            print("",file=summary)
+            print("After idle release",json.dumps(idle),file=summary)
+            print("Changed file after idle",json.dumps(changed),file=summary)
+            print("### Local scan fixtures\n\n"+measurement+"\n",file=summary)
+            print("Quick phases in seconds",json.dumps(report["timing"]),file=summary)
+            print("\n520-file connection comparison in milliseconds",json.dumps(comparison),file=summary)
+            print("\nClamAV database versions",json.dumps(report["definitions"]["versions"]),file=summary)
 
 
 if __name__ == "__main__":

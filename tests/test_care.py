@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import fcntl
+import hashlib
+import unicodedata
 import os
 import plistlib
 import sys
@@ -54,6 +56,41 @@ class CareTests(unittest.TestCase):
                     self.assertFalse(waiting.is_set())
                 queued.result(timeout=3)
                 self.assertTrue(waiting.is_set())
+
+    def test_independent_actions_with_same_legacy_bucket(self):
+        names = {}
+        for n in range(4097):
+            right = self.home/f"candidate-{n}"
+            key = "path:" + unicodedata.normalize("NFD",str(right)).casefold()
+            bucket = hashlib.sha256(os.fsencode(key)).hexdigest()[:3]
+            if bucket in names:
+                left = names[bucket]
+                break
+            names[bucket] = right
+        left.touch()
+        right.touch()
+        def second():
+            with care.target_locks(self.state,str(right),{}):
+                return True
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with care.target_locks(self.state,str(left),{}):
+                self.assertTrue(pool.submit(second).result(timeout=3))
+        self.assertEqual(list((self.state/"item-locks").iterdir()),[])
+
+    def test_contending_writers_never_enter_a_retired_lock(self):
+        alias = self.home/"alias"
+        os.link(self.p,alias)
+        inside = Event()
+        def action(i):
+            path = alias if i % 2 else self.p
+            with care.target_locks(self.state,str(path),{}):
+                self.assertFalse(inside.is_set())
+                inside.set()
+                time.sleep(0.002)
+                inside.clear()
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(action,range(40)))
+        self.assertEqual(list((self.state/"item-locks").iterdir()),[])
 
     def test_concurrent_dispositions_and_duplicate_keeper(self):
         with ThreadPoolExecutor(max_workers=5) as pool:

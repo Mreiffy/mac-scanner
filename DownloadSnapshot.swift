@@ -11,6 +11,7 @@ struct DownloadSnapshot {
 
     private var previous: [String:Stamp]?
     private var settling = Set<String>()
+    var needsConfirmation: Bool { !settling.isEmpty }
     private(set) var ready = [String]()
 
     func isSettled(_ path: String) -> Bool {
@@ -99,5 +100,107 @@ struct DownloadRetries {
             pending.insert(path)
         }
         retryAt = max(now.addingTimeInterval(delay), cooldown ?? now)
+    }
+}
+
+// Directory writes are hints, never authorization. Reconcile on a timer as
+// in-place writes, coalesced events and wake from sleep can miss notifications.
+final class FolderMonitor {
+    private let queue = DispatchQueue(label:"MacScanner.folderEvents", qos:.utility)
+    private var generation = 0 // Main thread only.
+    private var session: Session?
+
+    func stop() {
+        generation += 1
+        if let old = session { queue.async { old.cancel() } }
+        session = nil
+    }
+
+    func start(folder: URL, changed: @escaping (DownloadSnapshot?) -> Void) {
+        stop()
+        let current = generation
+        let fresh = Session(folder:folder, queue:queue) { [weak self] snapshot in
+            DispatchQueue.main.async { [weak self] in
+                if self?.generation == current { changed(snapshot) }
+            }
+        }
+        session = fresh
+        queue.async { fresh.poll() }
+    }
+
+    // Reuse the pre-sleep snapshot. Restarting would miss files from the gap.
+    func refresh() {
+        if let current = session { queue.async { current.soon() } }
+    }
+
+    deinit { stop() }
+
+    // Only the serial queue touches the descriptor, timer and snapshot.
+    private final class Session {
+        let folder: URL
+        let queue: DispatchQueue
+        let changed: (DownloadSnapshot?) -> Void
+        var snapshot = DownloadSnapshot()
+        var source: DispatchSourceFileSystemObject?
+        var timer: DispatchSourceTimer?
+        var imminent = false
+        var lastPoll = DispatchTime.now()
+        var watchID = 0
+
+        init(folder: URL, queue: DispatchQueue, changed: @escaping (DownloadSnapshot?) -> Void) {
+            self.folder = folder
+            self.queue = queue
+            self.changed = changed
+            let timer = DispatchSource.makeTimerSource(queue:queue)
+            timer.setEventHandler { [weak self] in self?.poll() }
+            self.timer = timer
+            timer.resume()
+        }
+
+        func cancel() {
+            timer?.cancel()
+            timer = nil
+            source?.cancel()
+            source = nil
+        }
+
+        func observe() {
+            let fd = open(folder.path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
+            guard fd >= 0 else { return }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,
+                eventMask:[.write,.rename,.delete,.revoke,.attrib], queue:queue)
+            watchID += 1
+            let id = watchID
+            source.setCancelHandler { close(fd) }
+            source.setEventHandler { [weak self] in
+                guard let self = self, id == self.watchID, let live = self.source else { return }
+                if !live.data.intersection([.rename,.delete,.revoke]).isEmpty {
+                    live.cancel()
+                    self.source = nil
+                }
+                self.soon()
+            }
+            self.source = source
+            source.resume()
+        }
+
+        func soon() {
+            guard !imminent else { return }
+            imminent = true
+            // Throttle bursts without repeatedly postponing a busy folder.
+            let due = max(DispatchTime.now() + .milliseconds(200), lastPoll + .milliseconds(1500))
+            timer?.schedule(deadline:due, leeway:.milliseconds(100))
+        }
+
+        func poll() {
+            guard let timer = timer else { return }
+            if source == nil { observe() }
+            imminent = false
+            let reading = snapshot.poll(in:folder)
+            lastPoll = .now()
+            timer.schedule(deadline:lastPoll + .seconds(20), leeway:.seconds(1))
+            if reading?.needsConfirmation == true { soon() }
+            changed(reading)
+        }
     }
 }

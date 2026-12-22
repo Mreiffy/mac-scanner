@@ -1,9 +1,10 @@
 "use strict";
-const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI skill checks"};
+const careTabs = {"review":"Mac care","cleanup":"Cleanup","storage":"Storage","apps":"Applications","performance":"Performance","vault":"Quarantine","skills":"AI security","startup":"Startup & add-ons"};
 let latestUpdateIssue = "";
 const recentActions = [];
 const preflightResults = [];
 let skillURL = "", skillPackage = false, ruleStatus = "The app checks for new rules every six hours and before each URL check.";
+let indicatorStatus = "Checking signed AI package reports…";
 let integrations = {};
 let manualPackage = false;
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null;
@@ -30,7 +31,40 @@ function setAutomaticControl(id, enabled) {
   button.setAttribute("aria-checked", String(enabled));
   button.textContent = enabled ? "On" : "Off";
 }
-for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchDownloads"]]) {
+for (const [id,op] of [["release-check","check"],["release-daily","daily"],["release-install","onQuit"]]) {
+  el(id).onclick=()=>send("appUpdate",{op});
+}
+function showAppUpdates(event) {
+  const status=event.status, check=el("release-check");
+  const labels={
+    never:"No app check yet", checking:"Checking for a new version…", verifying:"Verifying the update…",
+    noRelease:"No public release yet", current:"No newer release available",
+    available:event.version ? "Version "+event.version+" available" : "New release available",
+    deferred:"Installation deferred", rateLimited:"GitHub temporarily limited requests",
+    failed:"Couldn’t check for updates", invalid:"Unverified release information", wrongMac:"No compatible update for this Mac"
+  };
+  const failed=["rateLimited","failed","invalid","wrongMac","deferred"].includes(status);
+  const retry=event.daily && ["rateLimited","failed","deferred"].includes(status);
+  el("release-status").textContent=labels[status] || "Status unavailable";
+  el("release-status").dataset.warning=String(failed);
+  const info=["Installed "+event.installed];
+  if (event.checked) info.push((failed ? "Attempted " : "Checked ")+stamp(event.checked));
+  if (retry) info.push("Retrying in about an hour");
+  if (event.onQuit && status==="available" && event.version) info.push("Scheduled for quit");
+  el("release-time").textContent=info.join(" · ");
+  check.disabled=["checking","verifying"].includes(status);
+  check.textContent=status==="available" ? "Review update…" : "Check now";
+  setAutomaticControl("release-daily",event.daily);
+  setAutomaticControl("release-install",event.onQuit);
+  el("release-install").hidden=!event.eligible;
+  el("release-install").disabled=!event.eligible || !event.daily;
+  el("install-mode").textContent=event.eligible ? "Install on quit" : "Manual installation";
+  el("install-note").textContent=event.eligible ? event.daily ?
+    "Install only verified, notarized updates from this publisher after you quit." :
+    "Enable daily checks to use this option." :
+    "Automatic installation requires a notarized release in a writable Applications folder. Threat definitions still update automatically.";
+}
+for (const [id,action] of [["open-at-login","openAtLogin"],["daily-quick","schedule"],["watch-downloads","watchDownloads"],["keep-ready","keepReady"]]) {
   const button = el(id);
   button.onclick = () => {
     if (send(action,{enabled:button.getAttribute("aria-checked") !== "true"})) button.disabled = true;
@@ -39,19 +73,20 @@ for (const [id,action] of [["daily-quick","schedule"],["watch-downloads","watchD
 function updateDownloads(value) {
   setAutomaticControl("watch-downloads", value.enabled);
   if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
-  const description = "Check new or changed files directly in Downloads after they settle, while the app is open.";
+  const description = "Check new files in Downloads once they settle. Files can open before checks finish.";
   const notices = [];
-  if (value.checking) notices.push("Checking " + value.checking + (value.checking === 1 ? " file." : " files."));
+  if (value.priority) notices.push("Checking new downloads between files in the current scan.");
+  else if (value.checking) notices.push("Checking " + value.checking + (value.checking === 1 ? " file." : " files."));
   if (value.queued) notices.push(value.queued + (value.queued === 1 ? " file queued." : " files queued."));
   if (value.pending) notices.push(value.pending + (value.pending === 1 ? " file" : " files") +
-    " waiting. Next check around " + stamp(value.retryAt) + ". Keep Mac Scanner open.");
+    " waiting. Next check around " + stamp(value.retryAt) + ". Keep Mac Scanner running.");
   if (value.unchecked) notices.push(value.unchecked + (value.unchecked === 1 ? " file" : " files") +
     " still unchecked after three retries. Scan these files manually.");
-  if (value.lastCheck && !notices.length) notices.push("Watching Downloads while open. Last completed check " + stamp(value.lastCheck) + ".");
+  if (value.lastCheck && !notices.length) notices.push("Watching Downloads. Last completed check " + stamp(value.lastCheck) + ".");
   el("download-description").textContent = !value.enabled ? description :
     value.state === "denied" ? "Paused. Allow access to Downloads in System Settings → Privacy & Security." :
     value.state === "starting" ? "Checking folder access…" :
-    notices.length ? notices.join(" ") : "Watching Downloads while open. Checks begin after files settle.";
+    notices.length ? notices.join(" ") : "Watching Downloads. Files can open before checks finish.";
 }
 function scheduleControls(box) {
   const section = node("div", "", "detail");
@@ -184,7 +219,7 @@ function goCare(tab="review", jobID=null) {
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
   else if (tab === "skills") requestCare("integrations");
-  else if (tab !== "skills" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
+  else if (tab !== "startup" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
   const section=node("details","","care-group");
@@ -249,6 +284,9 @@ function renderCare() {
   box.replaceChildren();
   el("care-title").textContent = careTabs[careTab];
   if (careTab === "skills") renderSkillChecks(box);
+  else if (careTab==="startup") protectionPanel(box,["startupAudit"],"What can run automatically?",
+    "Review launch agents, daemons and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
+    "Recheck each minute, even with this window closed. Quit to stop.");
   else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
@@ -344,6 +382,14 @@ function renderCare() {
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
+  "reported-artifact":"This file exactly matches a file reported as harmful by threat.cafe. Don’t use it.",
+  "reported-package":"This names a package version reported as harmful by threat.cafe. Check the version before using it.",
+  "reported-package-name":"The package name matches a threat.cafe report that lists no specific version. Check the publisher and release before using it.",
+  "reported-repository":"The requested repository has a harmful release reported by threat.cafe. Verify this specific revision before use.",
+  indicators_unavailable:"Signed AI package reports are unavailable or out of date. Retry before using this file.",
+  candidate_changed:"The file changed during the check. It wasn’t saved.",
+  ...localReasons,
+  archive_path_limit:"A file path is too long or deeply nested to check safely.",
   "override-instructions":"The text asks an assistant to ignore earlier instructions.",
   "hidden-instructions":"The text asks an assistant to hide actions from the user.",
   "credential-access":"The text refers to reading credentials or private keys.",
@@ -375,7 +421,10 @@ const checkReasons = {
   download_unavailable:"The download failed. Check the source link and try again."
 };
 function renderSkillChecks(box) {
-  box.append(node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","intro"));
+  protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
+    "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
+    "Check installed tools each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
+  box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
   const form = node("form","","review-card skill-form");
   const url = document.createElement("input");
   url.type = "url";
@@ -416,7 +465,9 @@ function renderSkillChecks(box) {
   form.append(entry,pkgLabel);
   const source = node("p",ruleStatus,"meta");
   source.id = "skill-rule-status";
-  form.append(source);
+  const advisory = node("p",indicatorStatus,"meta");
+  advisory.id = "skill-indicators";
+  form.append(source,advisory);
   const results = node("div","");
   results.id = "preflight-results";
   const actions = node("div","","row-actions");
@@ -454,6 +505,36 @@ function renderIntegrations() {
     }
   }
 }
+function skillReasons(reasons) {
+  const list=node("ul","");
+  for (const reason of reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
+  return list;
+}
+function skillMembers(card, members) {
+  const review=members.filter(item=>item.reasons.length);
+  const details=node("details","","package-files");
+  details.open=review.length>0;
+  details.append(node("summary","Checked files · "+members.length+(review.length ? " · "+review.length+" to review" : "")));
+  const list=node("ol",""),more=control("Show more files",append,"text-button");
+  let shown=0;
+  function append() {
+    for (const entry of members.slice(shown,shown+12)) {
+      const item=node("li","");
+      // The labels come from an untrusted package. Never interpret them as
+      // HTML, commands or URLs, even in a finding with no matching rules.
+      item.append(node("bdi",entry.name,"package-path"));
+      if (entry.reasons.length) item.append(skillReasons(entry.reasons));
+      else item.append(node("span","No matching rule","meta"));
+      list.append(item);
+      shown++;
+    }
+    more.hidden=shown>=members.length;
+    more.textContent="Show more files · "+(members.length-shown)+" remaining";
+  }
+  append();
+  details.append(list,more);
+  card.append(details);
+}
 function renderPreflightResults() {
   const results = el("preflight-results");
   if (!results) return;
@@ -472,20 +553,36 @@ function renderPreflightResults() {
     card.append(heading);
     if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
-    if (value.reasons.length) {
-      const list = node("ul","");
-      for (const reason of value.reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
-      card.append(list);
+    if (value.indicators) card.append(node("p",advisorySummary(value.indicators),"meta"));
+    if (value.source) {
+      const source=value.source;
+      const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
+      card.append(node("p",origin+" · Publisher unknown","meta"));
+      if (source.hosts?.some(host=>host!==source.requested)) {
+        card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
+      }
     }
+    const files=value.scope==="archive" ? value.members : null;
+    const explained=new Set(files?.flatMap(entry=>entry.reasons));
+    const other=value.reasons.filter(reason=>!explained.has(reason));
+    if (other.length) card.append(skillReasons(other));
     if (value.scope) {
-      const scope = value.scope === "document" ? "Checked this document only. Linked files need a separate check." :
-        "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.");
-      card.append(node("p",scope,"meta"));
+      if (files?.length) skillMembers(card,files);
+      else if (value.scope==="document" && value.members?.length===1) {
+        const scope=node("p","Checked ","meta");
+        scope.append(node("bdi",value.members[0].name,"package-path"),document.createTextNode(" only. Linked files need a separate check."));
+        card.append(scope);
+      } else {
+        const scope = value.scope === "document" ? "Checked this document only. Linked files need a separate check." :
+          "Checked " + value.files + (value.files === 1 ? " file in the package." : " files in the package.");
+        card.append(node("p",scope,"meta"));
+      }
     }
     if (value.sha256) {
       const details = node("details","");
       details.append(node("summary","Verification details"),node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions?.daily || "unavailable"),"meta"),
         node("p","SHA-256 · "+value.sha256,"path-detail"));
+      if (value.source?.tree) details.append(node("p","GitHub tree · "+value.source.tree,"path-detail"));
       card.append(details);
     }
     results.append(card);
@@ -517,8 +614,10 @@ function receiveJob(e) {
     return;
   }
   if (e.op === "ruleRefresh") {
-    ruleStatus = e.event === "careError" ? "AI rule refresh unavailable. The next URL check will retry." :
+    ruleStatus = e.event === "careError" ? "AI rule update unavailable. Retrying in 15 minutes or with the next URL check." :
       "AI rules v" + e.value.version + " · Checked " + stamp(e.value.checked);
+    el("rules-note").textContent = ruleStatus;
+    el("rules-note").dataset.warning = String(e.event === "careError");
     if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
     paintFeedback();
     refreshControls();
@@ -552,7 +651,7 @@ function receiveJob(e) {
       const count = v.items.length;
       el("announce").textContent = count ? count + " Homebrew updates available." : "Homebrew apps are up to date.";
     }
-    if (!el("care").hidden && (e.op === "overview" && careTab !== "skills" ||
+    if (!el("care").hidden && (e.op === "overview" && !["skills","startup"].includes(careTab) ||
         e.op === "performance" && careTab === "performance" ||
         ["combined","inventory"].includes(e.op) && reviewTabs.includes(careTab))) renderCare();
   }
@@ -562,7 +661,56 @@ function receiveJob(e) {
   paintFeedback();
   refreshControls();
 }
+const activeFeeds=new Set(),feedStatus=new Map();
+function advisorySummary(value) {
+  if (!value?.version) return "AI package reports unavailable. Local instruction checks still work.";
+  const last=value.checked ? " · Checked "+stamp(value.checked) : "";
+  const warning=value.expired ? "Expired · " : value.status!=="current" ? "Update needed · " : "";
+  return warning+"threat.cafe v"+value.version+" · "+value.count.toLocaleString()+" file signatures"+last;
+}
+function showIndicators(value) {
+  const warning=value?.status!=="current";
+  indicatorStatus=advisorySummary(value)+(warning ? " Retrying in 15 minutes." : "");
+  el("indicators-note").textContent=indicatorStatus+" · Filtered reports, CC BY 4.0";
+  el("indicators-note").dataset.warning=String(warning);
+  if (el("skill-indicators")) el("skill-indicators").textContent=indicatorStatus;
+}
+function protectionProgress(event) {
+  if (event.event==="careProgress") {
+    activeFeeds.add(event.op);
+  } else {
+    activeFeeds.delete(event.op);
+    feedStatus.set(event.op,event.event==="careError" ? "retry" : event.value?.status || "current");
+  }
+  displayRefreshStatus();
+}
+function displayRefreshStatus() {
+  const button=el("refresh-protection"), status=el("refresh-status");
+  const states=[...feedStatus.values()];
+  const aiFailed=["ruleRefresh","indicatorRefresh"].some(op=>feedStatus.get(op)==="retry");
+  el("feed-alert").hidden=!aiFailed;
+  el("feed-alert").textContent=aiFailed ? "AI update incomplete · Will retry" : "";
+  button.disabled=activeFeeds.size>0;
+  status.dataset.warning=String(!button.disabled && states.includes("retry"));
+  status.textContent=button.disabled ? "Checking for protection updates…" :
+    states.includes("retry") ? "Update incomplete. Mac Scanner will retry." :
+    states.includes("busy") ? "Another check is running. Retrying shortly." :
+    states.includes("first") ? "Download definitions here or start a scan." :
+    "Refreshes every six hours";
+}
+el("refresh-protection").onclick=()=>send("care",{op:"refreshProtection"});
 function receiveCare(e) {
+  if (e.op==="secureDownload") { receiveDownloadCheck(e); return; }
+  if (["definitionRefresh","ruleRefresh","indicatorRefresh"].includes(e.op)) {
+    protectionProgress(e);
+    if (e.op==="indicatorRefresh") {
+      if (e.event!=="careProgress") showIndicators(e.value);
+      return;
+    }
+    if (e.op==="definitionRefresh") return;
+  }
+  if (e.op==="beforeOpening") { receiveFileCheck(e); return; }
+  if (Object.hasOwn(securityChecks,e.op)) { receiveSecurity(e); return; }
   if (Object.hasOwn(jobLabels,e.op)) { receiveJob(e); return; }
   if (e.event === "careNotice") { error(e.message); return; }
   const job = careJobs.get(e.requestID);
@@ -577,6 +725,11 @@ function receiveCare(e) {
   let message = e.message || "";
   let preflight;
   if (job.op === "skillCheck") updateSkillSubmit();
+  if (job.op==="aiQuarantine" && e.aiMoved) {
+    ++revisions.vault;
+    requestCare("overview",{},"Refreshing Quarantine…");
+    runLocalCheck("aiAudit");
+  }
   if (job.op === "installIntegration") {
     if (e.event === "careIdle") integrations[job.host] = "installed";
     renderIntegrations();
@@ -586,8 +739,17 @@ function receiveCare(e) {
     preflight = {id:e.requestID, label:job.label, value:e.value, unread:el("care").hidden || careTab !== "skills"};
     preflightResults.unshift(preflight);
     if (preflightResults.length > 20) preflightResults.pop();
+    if (e.value.indicators?.status==="current" && !e.value.reasons?.includes("indicators_unavailable")) {
+      feedStatus.set("indicatorRefresh","current");
+      showIndicators(e.value.indicators);
+      displayRefreshStatus();
+    }
     if (e.value.rule_version) {
+      feedStatus.set("ruleRefresh","current");
+      displayRefreshStatus();
       ruleStatus = "AI rules v" + e.value.rule_version + " · Verified for this check";
+      el("rules-note").textContent = ruleStatus;
+      el("rules-note").dataset.warning = "false";
       if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
     }
     send("definitionHealth");
@@ -648,7 +810,4 @@ el("stop-review").onclick = () => {
 showScreen("home");
 if (window.webkit?.messageHandlers?.scanner) {
   send("ready");
-  const refreshRules = () => requestCare("ruleRefresh",{},"Refreshing AI risk rules…");
-  refreshRules();
-  window.setInterval(refreshRules, 6 * 60 * 60 * 1000);
 }

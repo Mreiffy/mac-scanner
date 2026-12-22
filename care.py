@@ -1,5 +1,5 @@
 """Local inventory and guarded file actions used by the Mac care window."""
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 import ctypes
 import errno
 import fcntl
@@ -637,12 +637,47 @@ def record_disposition(state, ref, status):
 
 
 @contextmanager
+def action_lock(path, exclusive):
+    # A previous holder may have retired this inode after we opened it.
+    # Only proceed after acquiring the lock AND confirming the name still
+    # maps to this descriptor. The last holder can then remove the empty file.
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    while True:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+        try:
+            fcntl.flock(fd, mode)
+            info = os.fstat(fd)
+            if info.st_nlink == 0:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size or info.st_uid != os.getuid():
+                raise ValueError("Unexpected action lock. No files were changed.")
+            try:
+                if not os.path.samestat(info,path.lstat()):
+                    continue
+            except FileNotFoundError:
+                continue
+            try:
+                yield
+            finally:
+                # A nonblocking conversion can drop the shared lock. Recheck
+                # identity after it and leave cleanup to any remaining holder.
+                with suppress(OSError):
+                    if not exclusive:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if os.path.samestat(info,path.lstat()):
+                        path.unlink()
+            return
+        finally:
+            os.close(fd)
+
+
+@contextmanager
 def target_locks(state, target, item):
     # Shared ancestor locks also protect a file when another action removes
     # its containing directory. Inode keys cover alternate hard-link names.
     modes = {}
     def include(key, exclusive):
-        bucket = hashlib.sha256(os.fsencode(key)).hexdigest()[:3]
+        bucket = hashlib.sha256(os.fsencode(key)).hexdigest()
         modes[bucket] = modes.get(bucket, False) or exclusive
 
     def include_path(name, exclusive):
@@ -663,8 +698,7 @@ def target_locks(state, target, item):
     directory.mkdir(mode=0o700, exist_ok=True)
     with ExitStack() as opened:
         for bucket, exclusive in sorted(modes.items()):
-            lock = opened.enter_context((directory / bucket).open("a"))
-            fcntl.flock(lock, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            opened.enter_context(action_lock(directory / bucket, exclusive))
         yield
 
 
@@ -733,6 +767,55 @@ def execute_checked(state, ref, action, target, expected):
 
 def dispatch(req, state, progress=lambda message: None, reseal=True):
     op = req["op"]
+    if op == "secureDownload":
+        from checked_download import run
+        return run(req["url"],state,HOME,progress)
+    if op == "beforeOpening":
+        from scanner import run_scan
+        phases = {"updating":"Updating definitions…", "scanning":"Inspecting the selected file…",
+                  "loading":"Preparing ClamAV…", "waiting":"Waiting for the current preflight check…"}
+        def notify(event):
+            if event.get("phase") in phases:
+                progress(phases[event["phase"]])
+        report = run_scan("custom", [Path(path) for path in req["paths"]], notify, state,
+                          wait=True, before_opening=True)
+        return {key:report[key] for key in ("id","state","checked","skipped","detections","saved") if key in report}
+    if op == "startupAudit":
+        from system_review import review_startup
+        progress("Reading startup items and browser permissions…")
+        return review_startup(state, HOME, save_token=req.get("baseline"))
+    if op == "clearAIHistory":
+        from ai_activity import clear
+        clear(state)
+        return {"done":True}
+    if op in ("aiAudit", "aiSelection"):
+        from security_review import review_ai
+        progress("Reviewing local instructions and tool permissions…")
+        return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None,
+                         session=req.get("session"), save_token=req.get("baseline"), watching=req.get("watching") is True)
+    if op in ("aiName", "aiQuarantine"):
+        from ai_changes import verified_target
+        path = Path(req["path"])
+        if op == "aiName":
+            return verified_target(path, HOME, req["token"], req["number"])
+        with target_locks(state, path, {}):
+            kind, info, parent = verified_target(path, HOME, req["token"])
+            if kind != req["kind"]:
+                raise ValueError("The reviewed item changed. Check again.")
+            reason = "AI skill instructions" if kind == "skill" else "Dedicated MCP settings"
+            quarantine(dict(path=str(path), identity=identity(info), parent=parent, reason=reason), state)
+        return {"done":True}
+    if op == "definitionRefresh":
+        from scanner import maintain_definitions
+        return maintain_definitions(state, force=req.get("force") is True)
+    if op == "indicatorRefresh":
+        import ai_indicators
+        from skill_preflight import fetch
+        current = ai_indicators.refresh(state, fetch, force=req.get("force") is True)
+        if current:
+            return current.status()
+        previous = ai_indicators.cached(state)
+        return dict(previous.status() if previous else {}, status="retry", delay=900)
     if op == "ruleRefresh":
         from skill_preflight import current_rules
         rules = current_rules(state)
@@ -742,7 +825,7 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         return {host:integration_status(host) for host in HOSTS}
     if op == "skillCheck":
         from skill_preflight import preflight
-        return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress)
+        return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress, details=True)
     if op == "installIntegration":
         from skill_preflight import install_integration
         return install_integration(req["host"])
@@ -845,6 +928,10 @@ def operation_locks(req, state, progress=lambda message: None):
                 progress("Waiting for the operation using the same resource…")
                 fcntl.flock(lock, mode)
 
+        if op in ("aiAudit", "clearAIHistory"):
+            acquire("ai-reference", fcntl.LOCK_EX)
+        if op == "startupAudit":
+            acquire("startup-reference", fcntl.LOCK_EX)
         if op in ("inventory", "combined"):
             acquire("catalog", fcntl.LOCK_EX)
         if op == "updates" or (op == "combined" and not req.get("separateUpdates")) or (op == "apply" and action == "upgrade"):
@@ -857,7 +944,7 @@ def operation_locks(req, state, progress=lambda message: None):
             if action == "upgrade" or app_related:
                 acquire("packages", fcntl.LOCK_EX if action == "upgrade" else fcntl.LOCK_SH)
         reseal = False
-        if op == "apply" and action in ("restore", "erase", "quarantine"):
+        if op == "aiQuarantine" or (op == "apply" and action in ("restore", "erase", "quarantine")):
             acquire("vault", fcntl.LOCK_SH)
         elif op == "overview":
             # Read a snapshot immediately. Repair interrupted permissions only
@@ -877,7 +964,15 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     os.umask(0o077)
     try:
-        req = json.load(sys.stdin)
+        if sys.argv[1:] == ["--download"]:
+            # Leave the pipe open for one possible native save decision.
+            req = json.loads(sys.stdin.buffer.readline(65536))
+            if req.get("op") != "secureDownload":
+                raise ValueError("Invalid download request.")
+        else:
+            req = json.load(sys.stdin)
+            if req.get("op") == "secureDownload":
+                raise ValueError("Use the download check in Mac Scanner.")
         APP_DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
         def progress(message):
             if req.get("streamProgress"):

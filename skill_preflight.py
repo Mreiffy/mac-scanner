@@ -1,6 +1,7 @@
 """Fetch untrusted instructions into private staging and report only structured findings."""
 import argparse
 import hashlib
+from functools import lru_cache
 import http.client
 import ipaddress
 import io
@@ -23,6 +24,8 @@ import struct
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanner
+import ai_policy
+import ai_indicators
 
 ROOT = Path(__file__).resolve().parent
 FEED = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/main/definitions/skill-rules.json"
@@ -73,11 +76,15 @@ class PublicConnection(http.client.HTTPSConnection):
         raise Incomplete("connection_failed")
 
 
-def fetch(url, limit, *, feed=False):
-    deadline = time.monotonic() + 45
+def fetch(url, limit, *, feed=False, hosts=None, origin=None, sink=None):
+    deadline = time.monotonic() + (180 if sink else 45)
     for _ in range(5):
         parts = endpoint(url)
-        if feed and parts.hostname != "raw.githubusercontent.com":
+        if hosts is not None and parts.hostname not in hosts:
+            # The app can explain where the staged bytes came from. Never
+            # include paths, user info, query parameters or redirect URLs.
+            hosts.append(parts.hostname)
+        if (feed and parts.hostname != "raw.githubusercontent.com") or (origin and parts.hostname != origin):
             raise Incomplete("unexpected_rule_source")
         path = urlunsplit(("", "", parts.path or "/", parts.query, ""))
         ca = "/etc/ssl/cert.pem"
@@ -100,15 +107,26 @@ def fetch(url, limit, *, feed=False):
             if response.getheader("Content-Encoding","identity").lower() != "identity":
                 raise Incomplete("unsupported_transfer_encoding")
             declared = response.getheader("Content-Length")
-            if declared and (not declared.isdecimal() or int(declared) > limit):
+            if declared is not None and (not declared.isdecimal() or len(declared)>16 or int(declared) > limit):
                 raise Incomplete("download_limit")
+            if sink:
+                transfer = response.getheader("Transfer-Encoding","").lower()
+                if transfer not in ("", "chunked") or bool(transfer) == (declared is not None):
+                    raise Incomplete("unverified_length")
             data = bytearray()
-            while len(data) <= limit and time.monotonic() < deadline:
-                chunk = response.read1(min(65536,limit + 1 - len(data)))
+            received = 0
+            while received <= limit and time.monotonic() < deadline:
+                chunk = response.read1(min(65536,limit + 1 - received))
                 if not chunk:
-                    if declared and int(declared) != len(data): raise Incomplete("truncated_response")
-                    return bytes(data), parts.path, response.getheader("Content-Type","").split(";")[0].lower()
-                data.extend(chunk)
+                    if declared and int(declared) != received: raise Incomplete("truncated_response")
+                    return bytes(data), parts.path, response.getheader("Content-Type","").split(";")[0].strip().lower()
+                received += len(chunk)
+                if received > limit:
+                    raise Incomplete("download_limit")
+                if sink:
+                    sink(chunk)
+                else:
+                    data.extend(chunk)
             raise Incomplete("download_limit_or_timeout")
         finally:
             conn.close()
@@ -145,12 +163,28 @@ def current_rules(state):
                 if remote["version"] < known["version"] or (remote["version"] == known["version"] and remote != known):
                     raise Incomplete("rule_feed_rollback")
             if not cache.exists() or previous != remote: scanner.atomic(cache,remote)
+            # Record a successful comparison even if the rules did not change.
+            # A missing receipt must never disable a verified preflight.
+            try:
+                from ai_changes import digest
+                scanner.atomic(state/"ai-rule-check.json", {"digest":digest(remote), "checked":scanner.now()})
+            except OSError:
+                pass
         return remote
     except (ValueError,OSError,http.client.HTTPException):
         raise Incomplete("rule_refresh_failed") from None
 
 
-def check_text(data, rules, findings):
+@lru_cache(maxsize=1)
+def bundled_minimum():
+    # A higher-numbered remote feed can add coverage. It cannot remove a
+    # built-in warning from this build, even by replacing a rule with the same ID.
+    return validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
+
+
+def check_text(data, rules, findings, name="", on_server=None, intel=None):
+    if intel:
+        intel.check_bytes(data, findings)
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -161,35 +195,65 @@ def check_text(data, rules, findings):
         return
     if any(unicodedata.category(c) == "Cf" for c in text):
         findings.add("hidden-formatting")
+        text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    if name.lower().endswith((".toml", ".json")):
+        def inspect_server(location, spec, risks, only):
+            if intel and isinstance(spec.get("args"), list):
+                intel.check_launcher(spec.get("command"), spec["args"], findings)
+                for arg in spec["args"]:
+                    if isinstance(arg, str):
+                        intel.check_text(arg, findings)
+            if on_server:
+                on_server(location, spec, risks, only)
+        findings.update(ai_policy.configuration(data, name, inspect_server, intel))
+    if intel:
+        intel.check_text(text, findings)
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
-    for rule in rules["rules"]:
-        if any(t.casefold() in normalized for t in rule["any"]):
-            findings.add(rule["id"])
+    floor = bundled_minimum()
+    for policy in ((floor,) if rules == floor else (floor, rules)):
+        for rule in policy["rules"]:
+            if any(t.casefold() in normalized for t in rule["any"]):
+                findings.add(rule["id"])
+    for reason, markers in ai_policy.EXTRA.items():
+        if any(marker in normalized for marker in markers):
+            findings.add(reason)
 
 
-def inspect(data, path, media, rules, require_package):
+def inspect(data, path, media, rules, require_package, members=None, intel=None):
     hits = set()
     if not zipfile.is_zipfile(io.BytesIO(data)):
         if require_package: raise Incomplete("complete_skill_zip_required")
         if not path.lower().endswith((".md",".markdown")) or media in ("text/html","application/zip") or not data.strip():
             raise Incomplete("expected_markdown_or_zip")
-        check_text(data,rules,hits)
+        check_text(data,rules,hits,Path(path).name,intel=intel)
+        if members is not None:
+            name = Path(unquote(path)).name
+            if len(name) > 255 or any(unicodedata.category(c).startswith("C") for c in name):
+                name = "Markdown document"
+            members.append({"name":name, "reasons":sorted(hits)})
         return "document", 1, hits
     count = size = 0
+    if intel:
+        intel.check_bytes(data, hits)
     seen, directories, files = set(), set(), set()
     manifest = False
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
         if len(bundle.infolist()) > 256: raise Incomplete("archive_member_limit")
         for entry in bundle.infolist():
             name = entry.orig_filename
+            # Bound path work before computing all normalized parent prefixes.
+            if len(name.encode("utf-8")) > 1024 or name.count("/") > 64:
+                raise Incomplete("archive_path_limit")
             parts = name.rstrip("/").split("/")
             if (any(p in ("",".","..") or ":" in p or "\\" in p for p in parts)
                     or any(unicodedata.category(c).startswith("C") for c in name)):
                 raise Incomplete("unsafe_archive_path")
+            reasons = set()
             if any(p.startswith(".") for p in parts):
-                hits.add("hidden-package-content")
+                reasons.add("hidden-package-content")
+                hits.update(reasons)
             if entry.compress_type not in (zipfile.ZIP_DEFLATED,zipfile.ZIP_STORED):
                 raise Incomplete("unsupported_archive_compression")
             extra = entry.extra
@@ -220,24 +284,36 @@ def inspect(data, path, media, rules, require_package):
             if len(content) != entry.file_size: raise Incomplete("invalid_archive_member")
             if parts[-1] == "SKILL.md" and content.strip(): manifest = True
             if mode & 0o111 or Path(parts[-1]).suffix.lower() not in TEXT_FILES:
-                hits.add("additional-code-or-binary")
-            check_text(content,rules,hits)
+                reasons.add("additional-code-or-binary")
+            check_text(content,rules,reasons,parts[-1],intel=intel)
+            hits.update(reasons)
+            if members is not None:
+                members.append({"name":name, "reasons":sorted(reasons)})
     if not count or (require_package and not manifest): raise Incomplete("skill_manifest_missing")
     return "archive", count, hits
 
 
-def fetch_candidate(url, require_package):
+def fetch_candidate(url, require_package, source=None):
+    def download(target, limit):
+        if source is None:
+            return fetch(target,limit)
+        return fetch(target,limit,hosts=source["hosts"])
     parts = endpoint(url)
     segments = parts.path.strip("/").split("/")
+    if source is not None:
+        source.update(requested=parts.hostname,hosts=[])
+        if (parts.hostname in ("github.com","raw.githubusercontent.com") and len(segments) >= 2
+                and all(re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}",x) and x not in (".","..") for x in segments[:2])):
+            source["repository"] = "/".join(segments[:2])
     if parts.hostname == "raw.githubusercontent.com" and require_package and len(segments) >= 4:
         # A raw GitHub manifest still has an inspectable parent folder.
         if unquote(segments[-1]) != "SKILL.md":
-            return fetch(url, LIMIT)
+            return download(url, LIMIT)
         if segments[2:4] in (["refs","heads"], ["refs","tags"]):
             del segments[2:4]
         segments.insert(2, "blob")
     elif parts.hostname != "github.com":
-        return fetch(url, LIMIT)
+        return download(url, LIMIT)
     if len(segments) < 2 or not all(re.fullmatch(r"[\w.-]+", x, re.ASCII) and x not in (".","..") for x in segments[:2]):
         raise Incomplete("unsupported_github_url")
     repo = "/".join(segments[:2])
@@ -250,15 +326,17 @@ def fetch_candidate(url, require_package):
             raise Incomplete("unsupported_github_ref")
         if segments[2] == "blob":
             if not require_package or folder.split("/")[-1] != "SKILL.md":
-                return fetch(f"https://raw.githubusercontent.com/{repo}/{ref}/{quote(folder)}", LIMIT)
+                return download(f"https://raw.githubusercontent.com/{repo}/{ref}/{quote(folder)}", LIMIT)
             folder = folder.rpartition("/")[0]
     else:
-        return fetch(url, LIMIT)
+        return download(url, LIMIT)
     # The tree fixes the membership, modes and blob IDs before downloading any member.
-    tree_data, _, _ = fetch(f"https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1", LIMIT)
+    tree_data, _, _ = download(f"https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1", LIMIT)
     tree = json.loads(tree_data)
     if not isinstance(tree,dict) or tree.get("truncated") is not False or not isinstance(tree.get("tree"),list):
         raise Incomplete("github_tree_incomplete")
+    if source is not None and re.fullmatch("[0-9a-f]{40}",str(tree.get("sha"))):
+        source["tree"] = tree["sha"]
     prefix = folder + "/" if folder else ""
     members = []
     size = 0
@@ -285,7 +363,7 @@ def fetch_candidate(url, require_package):
         for entry in sorted(members,key=lambda e:e["path"]):
             if time.monotonic() >= deadline: raise Incomplete("github_folder_timeout")
             path = entry["path"]
-            data, _, _ = fetch(f"https://raw.githubusercontent.com/{repo}/{ref}/{quote(path)}",entry["size"])
+            data, _, _ = download(f"https://raw.githubusercontent.com/{repo}/{ref}/{quote(path)}",entry["size"])
             blob_id = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
             if len(data) != entry["size"] or blob_id != entry["sha"]:
                 raise Incomplete("github_content_changed")
@@ -297,7 +375,7 @@ def fetch_candidate(url, require_package):
     return output.getvalue(), "skill.zip", "application/zip"
 
 
-def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None):
+def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False):
     state = state or scanner.APP_DATA
     work = None
     try:
@@ -305,8 +383,14 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         state.mkdir(mode=0o700,parents=True,exist_ok=True)
         progress("Refreshing AI risk rules…")
         rules = current_rules(state)
+        progress("Verifying signed AI package reports…")
+        fresh = ai_indicators.refresh(state, fetch)
+        intel = fresh or ai_indicators.cached(state)
         progress("Fetching the candidate into private staging…")
-        data, path, media = fetch_candidate(url,require_package)
+        # Untrusted names are only for direct, local display. Keep them out
+        # of the assistant's JSON, even for a successful check.
+        source = {} if details else None
+        data, path, media = fetch_candidate(url,require_package,source)
         digest = hashlib.sha256(data).hexdigest()
         work = Path(tempfile.mkdtemp(prefix="mac-scanner-preflight-"))
         candidate = work/"candidate"
@@ -319,14 +403,30 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
             if event.get("phase") in stages: progress(stages[event["phase"]])
         report = scanner.run_scan("custom",[candidate],scan_event,state_dir=state,wait=True,preflight=True)
         result = {"sha256":digest,"rule_version":rules["version"],"definitions":(report.get("definitions") or {}).get("versions",{})}
+        if intel:
+            result["indicators"] = intel.status()
+        if details:
+            result["source"] = source
         if report["detections"]: return dict(result,verdict="blocked",reasons=["malware-signature"])
         if report["state"] != "finished" or not result["definitions"] or report["checked"] != 1 or report["skipped"]:
             return dict(result,verdict="incomplete",reasons=["malware_check_incomplete"])
         progress("Checking Markdown and package contents…")
-        scope, count, hits = inspect(data,path,media,rules,require_package)
-        result.update(scope=scope,files=count,reasons=sorted(hits),verdict="review_required" if hits else "no_known_matches")
+        members = [] if details else None
+        scope, count, hits = inspect(data,path,media,rules,require_package,members,intel)
+        if intel:
+            intel.check_origin(url,hits)
+        if details:
+            result["members"] = sorted(members,key=lambda item: (not item["reasons"],item["name"]))
+        verdict = "review_required" if hits else "no_known_matches"
+        if not fresh or not fresh.delay(int(time.time())):
+            if not hits:
+                verdict = "incomplete"
+            hits.add("indicators_unavailable")
+        result.update(scope=scope,files=count,reasons=sorted(hits),verdict=verdict)
         if keep and not hits:
             retained = work/("checked.zip" if scope == "archive" else "checked.md")
+            if hashlib.sha256(candidate.read_bytes()).hexdigest() != digest:
+                raise Incomplete("candidate_changed")
             candidate.rename(retained)
             result["retained_path"] = str(retained)
             work = None

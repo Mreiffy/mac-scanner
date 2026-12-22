@@ -8,6 +8,7 @@
   <link rel="icon" href="folder.webp" type="image/webp">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
+  <script src="protection.js" defer></script>
   <script src="care.js" defer></script>
 </head>
 <body>
@@ -33,7 +34,8 @@
   <nav id="navigation" aria-label="Workspace">
     <div class="nav-group"><h2>Security</h2>
       <button type="button" data-destination="scan"><svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg><span>Scanner</span></button>
-      <button type="button" data-destination="skills"><svg class="icon" aria-hidden="true"><use href="#i-skill"></use></svg><span>AI skill checks</span></button>
+      <button type="button" data-destination="skills"><svg class="icon" aria-hidden="true"><use href="#i-skill"></use></svg><span>AI security</span></button>
+      <button type="button" data-destination="startup"><svg class="icon" aria-hidden="true"><use href="#i-apps"></use></svg><span>Startup &amp; add-ons</span></button>
       <button type="button" id="local-checks" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-review"></use></svg><span>Links &amp; extensions</span></button>
       <button type="button" id="show-history" data-destination="history"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg><span>Scan history</span><span id="review-badge" hidden></span></button>
       <button type="button" data-destination="vault"><svg class="icon" aria-hidden="true"><use href="#i-vault"></use></svg><span>Quarantine</span></button>
@@ -69,25 +71,78 @@
       <p id="description">Recommended for routine checks. Scan startup locations and all of Downloads.</p>
       <details id="selection-details" hidden><summary id="selection-count"></summary><ul id="selected-paths"></ul></details>
       <button id="choose" class="text-button" hidden>Change selection…</button>
-      <button class="primary" id="start">Start quick scan</button>
+      <div class="scanner-choices">
+        <button class="primary" id="start">Start quick scan</button>
+        <button class="text-button" id="before-open" aria-describedby="before-open-status">Scan before opening…</button>
+        <button class="text-button" id="open-download" aria-controls="checked-download" aria-expanded="false">Check a download…</button>
+      </div>
+      <div id="before-open-status" role="status" hidden></div>
+      <section id="checked-download" aria-labelledby="download-title" hidden>
+        <h2 id="download-title">Check before saving</h2>
+        <p id="download-explainer">Check a private copy before saving to Downloads. The separate browser download monitor checks files after they arrive.</p>
+        <form id="download-form">
+          <input id="download-url" type="url" maxlength="8192" placeholder="https://example.org/file.pdf" aria-label="Public HTTPS download link" required autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none">
+          <button class="care-primary">Check file</button>
+        </form>
+        <p class="meta" id="download-help">Documents, media and Mac installers up to 128 MiB. Text and ZIP files up to 4 MiB. Leave out private links and access tokens.</p>
+        <div id="download-result" role="status" tabindex="-1" hidden></div>
+        <div id="download-actions" class="row-actions" hidden></div>
+      </section>
     </div></div>
     <h2 class="section-heading">At a glance</h2>
     <div class="summary-grid">
       <button class="summary-card" id="recent-scan"><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg></span><span><strong>Last scan</strong><small id="last">No scans yet</small></span><span class="chevron" aria-hidden="true">›</span></button>
       <details id="definition-health" class="summary-card">
-        <summary><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span><span>Threat definitions<small id="health-status">Checked before every scan</small></span></summary>
+        <summary><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span><span>Threat definitions<small id="health-status">Checked before every scan</small><small id="feed-alert" hidden></small></span></summary>
         <div id="health-detail"><p>Reading local definition information…</p></div>
+        <div class="health-controls">
+          <div class="feed-note"><strong>AI instructions</strong><p id="rules-note">Checking the rule feed…</p></div>
+          <div class="feed-note"><strong>AI package reports</strong><p id="indicators-note">Verifying the signature…</p></div>
+          <div class="refresh-row">
+            <button type="button" id="refresh-protection" class="secondary">Refresh protection</button>
+            <span class="meta" id="refresh-status" role="status">Every six hours while running</span>
+          </div>
+        </div>
       </details>
     </div>
-    <h2 class="section-heading">Automatic scans</h2>
+    <div class="summary-grid protection-grid">
+      <div class="protection-link" id="aiAudit-card"><strong>AI security</strong><button class="text-button">Review tools and permissions</button></div>
+      <div class="protection-link" id="startupAudit-card"><strong>Startup &amp; add-ons</strong><button class="text-button">Review changes</button></div>
+    </div>
+    <h2 class="section-heading">Scan settings</h2>
+    <p class="monitor-help">When watching for changes, Mac Scanner stays in the menu bar after you close this window. Quit to stop monitoring.</p>
     <div id="automatic-scans">
       <div class="automatic-option"><div><strong>New downloads</strong>
-        <p id="download-description" role="status">Check new and changed files in Downloads while Mac Scanner is open.</p></div>
+        <p id="download-description" role="status">Check new files in Downloads after they settle.</p></div>
         <button id="watch-downloads" class="secondary" role="switch" aria-label="Scan new downloads" aria-describedby="download-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Open at login</strong>
+        <p id="login-description">Start Mac Scanner and resume enabled checks when you sign in.</p></div>
+        <button id="open-at-login" class="secondary" role="switch" aria-label="Open at login" aria-describedby="login-description" aria-checked="false" disabled>Off</button>
       </div>
       <div class="automatic-option"><div><strong>Daily Quick Scan</strong>
         <p id="daily-description">Scan at 9 AM local time while you’re signed in.</p></div>
         <button id="daily-quick" class="secondary" role="switch" aria-label="Daily Quick Scan" aria-describedby="daily-description" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong>Keep scanner ready</strong>
+        <p id="engine-description">Start repeat scans faster. Keep ClamAV in memory for up to 5 minutes after a scan instead of 30 seconds. Can use over 1 GB of memory.</p></div>
+        <button id="keep-ready" class="secondary" role="switch" aria-label="Keep scanner ready" aria-describedby="engine-description" aria-checked="false" disabled>Off</button>
+      </div>
+    </div>
+    <h2 class="section-heading">Mac Scanner updates</h2>
+    <div id="version-card">
+      <div class="release-check">
+        <div><strong id="release-status" role="status">Reading app version…</strong>
+          <p id="release-time">App updates are separate from threat definitions.</p></div>
+        <button id="release-check" class="secondary" disabled>Check now</button>
+      </div>
+      <div class="automatic-option"><div><strong>Check daily</strong>
+        <p id="daily-update-note">Look for new public releases on GitHub while Mac Scanner is running.</p></div>
+        <button id="release-daily" class="secondary" role="switch" aria-label="Check for app updates daily" aria-describedby="daily-update-note" aria-checked="false" disabled>Off</button>
+      </div>
+      <div class="automatic-option"><div><strong id="install-mode">App installation</strong>
+        <p id="install-note">Checking whether this copy supports verified updates.</p></div>
+        <button id="release-install" class="secondary" role="switch" aria-label="Install verified updates on quit" aria-describedby="install-note" aria-checked="false" disabled hidden>Off</button>
       </div>
     </div>
   </section>
@@ -97,11 +152,52 @@
         <h1 id="work-title" tabindex="-1">Starting scan</h1>
         <p class="intro" id="work-message"></p>
       </div>
-      <div class="work-art" aria-hidden="true">
-        <img src="folder.webp" alt="">
-        <span class="update-seal"><img src="refresh.svg" alt=""></span>
-        <span class="loupe"><span class="lens"><img src="folder.webp" alt=""></span></span>
-      </div>
+      <svg class="scan-dial" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="glass" x2="0.35" y2="1">
+            <stop stop-color="#b9ddac" stop-opacity=".42"/><stop offset="1" stop-color="#102f29" stop-opacity=".8"/>
+          </linearGradient>
+          <linearGradient id="fern" x2=".6" y2="1">
+            <stop stop-color="#fff5bb"/><stop offset="1" stop-color="#9adbaa"/>
+          </linearGradient>
+          <linearGradient id="beam" x2="0" y2="1">
+            <stop stop-color="#baffcc" stop-opacity="0"/><stop offset=".5" stop-color="#baffcc" stop-opacity=".45"/>
+            <stop offset="1" stop-color="#baffcc" stop-opacity="0"/>
+          </linearGradient>
+          <path id="crest" d="M100 48Q122 61 143 64V97Q143 132 100 154Q57 132 57 97V64Q78 61 100 48Z"/>
+          <clipPath id="crest-clip"><use href="#crest"/></clipPath>
+        </defs>
+        <g fill="none" stroke="#cfedbe">
+          <circle cx="100" cy="100" r="115" opacity=".14"/>
+          <circle cx="100" cy="100" r="140" opacity=".1"/>
+          <circle cx="100" cy="100" r="93" opacity=".23"/>
+          <circle cx="100" cy="100" r="82" stroke-dasharray="1 6.156" stroke-width="5" opacity=".55"/>
+          <circle cx="100" cy="100" r="70" class="dial-core" fill="#143a30" fill-opacity=".4" opacity=".65"/>
+          <g class="dial-orbit" stroke="#ffedac" stroke-width="2" stroke-linecap="round">
+            <path d="M7 100A93 93 0 0 1 54 19.17M193 100A93 93 0 0 1 146 180.83"/>
+            <circle cx="54" cy="19.17" r="3" fill="#fff6bd"/><circle cx="146" cy="180.83" r="3" fill="#fff6bd"/>
+          </g>
+        </g>
+        <use href="#crest" fill="url(#glass)" stroke="url(#fern)" stroke-width="2.2"/>
+        <g class="sprig" fill="url(#fern)">
+          <path d="M99 100Q92 84 111 68Q113 87 99 100M97 108Q77 104 75 84Q95 91 97 108M99 108Q105 88 128 87Q118 107 99 108M94 124Q77 121 72 106Q89 108 94 124M96 124Q106 107 122 109Q114 125 96 124"/>
+          <path d="M91 137Q97 120 100 95" stroke="#d4edaf" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+        </g>
+        <g class="dial-sweep">
+          <g id="file-lights" fill="#ecffc6" stroke="#92ecac" stroke-width="5" stroke-opacity=".23">
+            <circle cx="100" cy="30" r="3"/><circle cx="100" cy="170" r="3"/>
+            <circle cx="30" cy="100" r="3"/><circle cx="170" cy="100" r="3"/>
+            <circle cx="50.5" cy="50.5" r="3"/><circle cx="149.5" cy="149.5" r="3"/>
+            <circle cx="149.5" cy="50.5" r="3"/><circle cx="50.5" cy="149.5" r="3"/>
+          </g>
+          <g clip-path="url(#crest-clip)"><rect class="scan-light" x="55" y="76" width="90" height="48" fill="url(#beam)"/></g>
+          <g class="scan-line" stroke="#efffc7" stroke-linecap="round">
+            <path d="M47 100H153" stroke-width="5" opacity=".16"/><path d="M47 100H153" stroke-width="1.5"/>
+            <path d="M40 100H43M157 100H160" stroke-width="2"/>
+          </g>
+        </g>
+        <path class="dial-pause" stroke="#fff4c2" stroke-width="9" stroke-linecap="round" d="M89 85V115M111 85V115"/>
+      </svg>
     </div>
     <div class="monitor"><div class="progress-heading"><h2 class="panel-title">Scan progress</h2><span id="scan-rate" hidden></span></div>
     <ol class="stages" aria-label="Scan stages">
@@ -109,7 +205,7 @@
     </ol>
     <p id="stage-note" class="stage-note"></p>
     <div id="counts" class="metrics"></div>
-    <div id="workload" hidden><span id="scan-speed"></span><span id="estimate"></span></div>
+    <div id="workload" hidden><div><span id="in-flight"></span><span id="scan-speed"></span></div><span id="estimate"></span></div>
     <div id="recent-item" hidden><span>Latest item</span><p class="path" id="current-path" dir="auto"></p></div>
     </div>
     <div class="scan-actions">
@@ -123,9 +219,22 @@
       <button class="back" id="back-results">Back to scan</button>
       <button class="secondary scan-selection" data-operation="scan" id="repeat" hidden>Scan again</button>
     </div>
-    <div class="result-heading"><span id="outcome-mark" class="mark" aria-hidden="true"></span><h1 id="result-title" tabindex="-1"></h1></div>
-    <p id="result-summary" class="intro"></p>
-    <div class="metrics" id="result-counts"></div>
+    <div id="report-card">
+      <div class="result-heading">
+        <svg id="outcome-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <path d="M32 4Q45 11 55 12V30Q55 48 32 60Q9 48 9 30V12Q19 11 32 4Z" fill="currentColor" fill-opacity=".09"/>
+          <path class="check" d="m22 31 7 7 14-15"/>
+          <path class="caution" d="M32 21v12m0 8v.3"/>
+          <path class="stop" d="M24 31h16"/>
+        </svg>
+        <div>
+          <p id="result-context"></p>
+          <h1 id="result-title" tabindex="-1" aria-describedby="result-summary"></h1>
+          <p id="result-summary"></p>
+        </div>
+      </div>
+      <div class="metrics" id="result-counts"></div>
+    </div>
     <div id="details"></div>
   </section>
   <section id="history" class="reading" hidden aria-labelledby="history-title">

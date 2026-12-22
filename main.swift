@@ -13,12 +13,18 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let fromReview: Bool
         var automatic = false
     }
+    private let appUpdates = AppUpdates()
+    private let protection = ProtectionMenu()
     private let downloads = DownloadWatcher()
     private var retries = DownloadRetries()
     private var activeDownloads: [String]?
+    private var priorityDownloads: ScanRequest?
+    private var manualScan = false
+    private var canLendEngine = false
     private var lastDownloadCheck: Date?
     private var downloadAccess: Bool?
     private var watchesDownloads: Bool { UserDefaults.standard.bool(forKey:"watchDownloads") }
+    private var keepReady: Bool { UserDefaults.standard.bool(forKey:"keepReady") }
     private var scanQueue: [ScanRequest] = []
     private var currentScanID = ""
     private var worker: Process? // Non-nil only during a scan.
@@ -50,8 +56,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let appItem = NSMenuItem()
         appMenu.addItem(appItem)
         let menu = NSMenu()
-        let updates = menu.addItem(withTitle: "Check for Mac Scanner Updates…", action: #selector(checkAppUpdate(_:)), keyEquivalent: "")
-        updates.target = self
+        appUpdates.add(to:menu)
         let review = menu.addItem(withTitle:"Local Checks & Privacy…", action:#selector(showLocalChecks), keyEquivalent:"l")
         review.target = self
         menu.addItem(.separator())
@@ -84,6 +89,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 641),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         care.didFinish = { [weak self] in self?.finishQuitIfIdle() }
+        protection.open = { [weak self] page in self?.showWindow(page) }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(didWake),
+            name:NSWorkspace.didWakeNotification, object:nil)
         downloads.onChange = { [weak self] snapshot in self?.receiveDownloads(snapshot) }
         window.title = "Mac Scanner"
         window.minSize = NSSize(width: 610, height: 450)
@@ -114,6 +122,11 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        appUpdates.notify = { [weak self] event in
+            guard let self = self, self.ready else { return }
+            self.send(event)
+        }
+        appUpdates.start(on:window) { [weak self] in self?.showWindow() }
     }
 
     @objc private func showLocalChecks() {
@@ -126,50 +139,6 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         })
         sheet.setContentSize(NSSize(width:510,height:420))
         window.beginSheet(sheet)
-    }
-
-    @objc private func checkAppUpdate(_ sender: NSMenuItem) {
-        guard window.attachedSheet == nil else { return }
-        sender.isEnabled = false
-        let endpoint = URL(string:"https://api.github.com/repos/Mreiffy/mac-scanner/releases/latest")!
-        var request = URLRequest(url:endpoint, cachePolicy:.reloadIgnoringLocalCacheData, timeoutInterval:20)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField:"Accept")
-        URLSession.shared.dataTask(with:request) { data, response, _ in
-            let code = (response as? HTTPURLResponse)?.statusCode
-            let release = data.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }
-            DispatchQueue.main.async {
-                sender.isEnabled = true
-                guard self.window.attachedSheet == nil else { return }
-                let alert = NSAlert()
-                let installed = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
-                alert.messageText = "Mac Scanner updates"
-                var download: URL?
-                if code == 404 {
-                    alert.informativeText = "No public Mac Scanner release is available yet. Installed version: " + installed
-                } else if code == 200, let tag = release?["tag_name"] as? String,
-                          tag.range(of:"^v[0-9]+([.][0-9]+){1,2}$", options:.regularExpression) != nil {
-                    let version = String(tag.dropFirst())
-                    #if arch(arm64)
-                    let arch = "arm64"
-                    #else
-                    let arch = "x86_64"
-                    #endif
-                    let filename = "Mac-Scanner-" + version + "-" + arch + ".dmg"
-                    let assets = release?["assets"] as? [[String:Any]] ?? []
-                    if installed.compare(version, options:.numeric) != .orderedAscending {
-                        alert.informativeText = "You’re running version " + installed + ". No newer release is available."
-                    } else if assets.contains(where:{ $0["name"] as? String == filename }) {
-                        download = URL(string:"https://github.com/Mreiffy/mac-scanner/releases/download/" + tag + "/" + filename)
-                        alert.informativeText = "Version " + version + " is available. Download the disk image, quit Mac Scanner, and replace the app in its installation folder."
-                    } else { alert.informativeText = "A disk image for this Mac is not available for version " + version + "." }
-                } else { alert.informativeText = "GitHub could not confirm the latest release. Try again when you’re online." }
-                if download != nil { alert.addButton(withTitle:"Download update") }
-                alert.addButton(withTitle:"Close")
-                alert.beginSheetModal(for:self.window) { choice in
-                    if let url = download, choice == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
-                }
-            }
-        }.resume()
     }
 
     @discardableResult
@@ -205,12 +174,23 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     private func send(_ event: [String: Any]) {
+        protection.receive(event)
+        if event["op"] as? String == "definitionRefresh", event["event"] as? String != "careProgress" {
+            sendDefinitionHealth()
+        }
         // WebKit serializes native values as arguments; filenames never become script source.
         web.callAsyncJavaScript("window.receiveScanner(event)", arguments: ["event": event], in: nil, in: .page) { _ in }
     }
 
     private func scanError(_ message: String) { send(["event":"scanError", "message":message]) }
     private func error(_ message: String) { send(["event": "error", "message": message]) }
+
+    // Read the identity from this process once, on the health worker queue.
+    private static let buildInfo: [String:Any] = [
+        "number":Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "",
+        "arch":UpdateRelease.arch,
+        "developerID":(try? UpdateRelease.publisher()) != nil
+    ]
 
     private func sendDefinitionHealth() {
         if readingHealth { refreshHealthAgain = true; return }
@@ -230,6 +210,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     event = ["event": "definitionHealth", "value": health]
                 }
             } catch { /* The window shows a health-read error and still permits a fresh scan. */ }
+            event["build"] = Self.buildInfo
             let result = event
             DispatchQueue.main.async {
                 self.readingHealth = false
@@ -264,7 +245,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard message.frameInfo.isMainFrame, message.webView === web,
               message.frameInfo.request.url?.standardizedFileURL == index.standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","watchDownloads"].contains(action) {
+        if (awaitingQuit || care.removingSelf) && ["care","start","retryReport","choose","schedule","openAtLogin","watchDownloads","keepReady","appUpdate"].contains(action) {
             if action == "care" { send(["event":"careError", "op":body["op"] ?? "", "requestID":body["requestID"] ?? "", "message":"Mac Scanner is closing."]) }
             else { error("Mac Scanner is closing.") }
             return
@@ -272,19 +253,45 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         switch action {
         case "ready":
             if !ready && watchesDownloads { downloads.setEnabled(true) }
+            if !ready { care.startProtection() }
             ready = true
+            appUpdates.publish()
+            send(["event":"enginePolicy","enabled":keepReady])
             sendDownloadStatus()
             sendHistory()
             sendDefinitionHealth()
             send(DailyScan.status())
+            send(OpenAtLogin.status())
             if !selected.isEmpty { send(["event":"selection", "items":selected.map { $0.path }]) }
+        case "appUpdate":
+            switch body["op"] as? String {
+            case "check": appUpdates.manual()
+            case "daily": appUpdates.toggle()
+            case "onQuit": appUpdates.toggleInstall()
+            default: break
+            }
         case "localChecks": showLocalChecks()
-        case "scheduleStatus": send(DailyScan.status())
+        case "scheduleStatus":
+            send(DailyScan.status())
+            send(OpenAtLogin.status())
+        case "openAtLogin":
+            guard let enabled = body["enabled"] as? Bool else { return }
+            do { try OpenAtLogin.set(enabled) }
+            catch { self.error("Could not change Open at login. Review Mac Scanner in System Settings → Login Items.") }
+            send(OpenAtLogin.status())
+        case "keepReady":
+            guard let enabled = body["enabled"] as? Bool else { return }
+            UserDefaults.standard.set(enabled, forKey:"keepReady")
+            if !enabled {
+                if worker == nil { closeSession() } else { retireAfterScan = true }
+            }
+            send(["event":"enginePolicy","enabled":keepReady])
         case "watchDownloads":
             guard let enabled = body["enabled"] as? Bool else { return }
             guard enabled != watchesDownloads else { sendDownloadStatus(); return }
             UserDefaults.standard.set(enabled, forKey:"watchDownloads")
             activeDownloads = nil
+            priorityDownloads = nil
             lastDownloadCheck = nil
             retries = DownloadRetries()
             downloadAccess = nil
@@ -308,6 +315,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                   scope != "custom" || (!roots.isEmpty && roots.allSatisfy({ $0.hasPrefix("/") })) else {
                 error("The scan could not restart. Select the items again."); return
             }
+            if saved["beforeOpening"] as? Bool == true {
+                error("Use Scan before opening to select the file again.")
+                return
+            }
             let automatic = saved["automatic"] as? Bool == true
             if automatic {
                 let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
@@ -316,6 +327,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
                 let paths = Set(roots)
                 guard paths.isDisjoint(with:retries.pending), paths.isDisjoint(with:activeDownloads ?? []),
+                      paths.isDisjoint(with:priorityDownloads?.paths ?? []),
                       !scanQueue.contains(where:{ $0.automatic && !paths.isDisjoint(with:$0.paths) }) else {
                     error("A check for these downloads is already pending. See New downloads for status."); return
                 }
@@ -424,9 +436,22 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             return
                         }
                         guard self.worker === task else { return }
+                        if event["event"] as? String == "downloadReport" {
+                            self.receivePriority(event)
+                            return
+                        }
+                        if event["event"] as? String == "progress" && self.manualScan {
+                            self.canLendEngine = event["engineReady"] as? Bool == true
+                            self.prioritizeDownloads()
+                        }
                         self.send(event)
                         if event["event"] as? String == "result" {
+                            self.recoverPriority()
                             self.worker = nil
+                            if let report = event["report"] as? [String:Any], report["automatic"] as? Bool == true,
+                               (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive || !self.window.isVisible {
+                                NSApp.requestUserAttention(.informationalRequest)
+                            }
                             self.finishDownloads(event["report"] as? [String:Any])
                             let cancelled = (event["report"] as? [String:Any])?["state"] as? String == "cancelled"
                             let keptChecks = cancelled && event["canReverify"] as? Bool == true
@@ -444,6 +469,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             DispatchQueue.main.async {
                 if self.session?.process === task { self.closeSession() }
                 if self.worker === task {
+                    self.recoverPriority()
                     self.worker = nil
                     self.finishDownloads(nil)
                     self.scanError(self.cancelRequested ? "Scan cancelled." : "The scanner stopped before saving a result. Start the scan again.")
@@ -479,7 +505,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         var status: [String:Any] = ["event":"downloadStatus", "enabled":watchesDownloads,
               "state":downloadAccess.map { $0 ? "ready" : "denied" } ?? "starting",
               "pending":retries.pending.count, "unchecked":retries.exhausted.count,
-              "checking":activeDownloads?.count ?? 0,
+              "checking":priorityDownloads?.paths.count ?? activeDownloads?.count ?? 0,
+              "priority":priorityDownloads != nil,
               "queued":scanQueue.filter { $0.automatic }.reduce(0) { $0 + $1.paths.count }]
         if let date = lastDownloadCheck { status["lastCheck"] = ISO8601DateFormatter().string(from:date) }
         if let due = retries.retryAt { status["retryAt"] = ISO8601DateFormatter().string(from:due) }
@@ -510,8 +537,52 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         retries.failed(paths, queued:queued, after:cooldown)
     }
 
+    // Reserve a small settled batch. The window worker accepts it only at a
+    // safe checkpoint and uses the existing engine after another definition check.
+    private func prioritizeDownloads() {
+        guard manualScan, canLendEngine, watchesDownloads, !cancelRequested, !awaitingQuit,
+              priorityDownloads == nil, let current = session, worker === current.process,
+              let next = scanQueue.first, next.automatic, next.paths.count <= 8,
+              var data = try? JSONSerialization.data(withJSONObject:[
+                "id":currentScanID, "batch":next.id, "priorityDownloads":next.paths
+              ] as [String:Any]) else { return }
+        priorityDownloads = scanQueue.removeFirst()
+        sendQueue()
+        data.append(10)
+        writeWorker(data, to:current)
+    }
+
+    private func recoverPriority() {
+        // The foreground job can finish or be cancelled before the worker
+        // reads the control. Never lose that batch or run a stale control.
+        manualScan = false
+        canLendEngine = false
+        guard let batch = priorityDownloads else { return }
+        priorityDownloads = nil
+        if watchesDownloads { queueDownloads(batch.paths) }
+    }
+
+    private func receivePriority(_ event: [String:Any]) {
+        guard let report = event["report"] as? [String:Any] else {
+            if let batch = priorityDownloads, event["id"] as? String == batch.id { recoverPriority() }
+            return
+        }
+        if let batch = priorityDownloads, event["id"] as? String == batch.id {
+            priorityDownloads = nil
+            activeDownloads = batch.paths
+            finishDownloads(report)
+        }
+        send(event)
+        if (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive || !self.window.isVisible {
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+        sendHistory()
+        sendDefinitionHealth()
+    }
+
     private func queueDownloads(_ paths: [String]) {
         guard watchesDownloads else { return }
+        defer { prioritizeDownloads() }
         if let index = scanQueue.firstIndex(where:{ $0.automatic }) {
             let known = Set(scanQueue[index].paths)
             scanQueue[index].paths.append(contentsOf:paths.filter { !known.contains($0) })
@@ -576,6 +647,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     private func launch(_ scan: ScanRequest, queued: Bool) {
         currentScanID = scan.id
+        manualScan = !scan.automatic
+        canLendEngine = false
         activeDownloads = scan.automatic && watchesDownloads ? scan.paths : nil
         if activeDownloads != nil { sendDownloadStatus() }
         cancelRequested = false
@@ -584,6 +657,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         do {
             var message: [String:Any] = ["id":scan.id, "scope":scan.scope, "paths":scan.paths]
             if scan.automatic { message["automatic"] = true }
+            if keepReady { message["keepReady"] = true }
             var request = try JSONSerialization.data(withJSONObject:message)
             request.append(10)
             if session?.process.isRunning != true {
@@ -601,9 +675,40 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
+    @objc private func didWake() {
+        guard ready, !awaitingQuit, !care.removingSelf else { return }
+        appUpdates.checkIfDue()
+        if watchesDownloads { downloads.refresh() }
+        care.pollProtection()
+    }
+
+    private func showWindow(_ page: String = "open") {
+        guard !awaitingQuit else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        if ready && page != "open" { send(["event":"monitorPage", "page":page]) }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        NSApp.terminate(nil)
+        guard !awaitingQuit, sender.attachedSheet == nil else { return false }
+        if protection.isMonitoring {
+            sender.orderOut(nil)
+        } else {
+            NSApp.terminate(nil)
+        }
         return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if !care.removingSelf && !care.busy && worker == nil && scanQueue.isEmpty {
+            appUpdates.afterQuit()
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

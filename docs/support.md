@@ -1,5 +1,19 @@
 # Mac Scanner and Fernwatch support
 
+## If a local check needs attention
+
+- **Threat definitions** shows what was checked and when. Use **Refresh protection** to retry. Leave the app running for periodic updates. A ClamAV service cooldown can delay retries even if you click again. If a signed AI report is missing or stale, existing local warnings still matter. Retry before keeping any skill.
+- **Check a download** uses a private copy. Use a direct public file link, without private tokens. Review the displayed source before saving. The copy expires after five minutes. If an item with the same name already exists, Mac Scanner leaves it alone. The separate Downloads watch starts after arrival.
+- **Mac Scanner updates** shows the installed app version and last release check. “No public release yet” means no stable release was published for the app to compare. Local builds need a manual update even when all protection data is current. On an eligible signed build, turn off **Install on quit** to require confirmation for every release.
+
+- **AI security** explains what a skill or integration can do. Check the source, restrict its permissions and remove unnecessary tools from your assistant’s settings. A warning alone does not establish malware. If a configuration is incomplete, inspect it manually before enabling it.
+- **Startup & add-ons** shows requested extension permissions and launch definitions. Investigate unexpected changes in the original app or browser. Save a new comparison only after reviewing the items.
+- **Scan before opening** checks a selected file and leaves it closed. New downloads are monitored only while the direct app is running and the setting is enabled. If a report is incomplete, resolve the access or definition problem and check again before use.
+- **Menu bar shield** appears when you enable monitoring. Closing the window leaves checks running. Select the shield or click the Dock icon to reopen. Quit to stop. Enable **Open at login** under Scan settings if you want macOS to start the app at sign-in.
+- **Keep scanner ready** can reduce waiting between scans. Turn it off under Scan settings to release idle memory. A first scan still needs to load the databases.
+- **App updates** require the same publisher and Apple verification. If verification fails, keep the current installation. Local builds require a manual rebuild. Never disable Gatekeeper to work around an update error.
+
+
 ## Check a file
 
 Keep the item closed. Choose it in the scanner, or choose its containing folder if you may want to quarantine a detection. A check can take longer on first use while the engine downloads databases. If an update fails, verify internet access and retry later. The malware scan stops when the three databases cannot be confirmed.
@@ -21,7 +35,9 @@ Confirm the specific item before moving it. In Fernwatch, choose **Quarantine �
 
 Mac Scanner has optional Downloads monitoring and Daily Quick Scan under **Scanner → Automatic scans**. These direct-edition features do not require Fernwatch Pro.
 
-Fernwatch is a development build. Folder watch checks one selected folder while the app is open. To stop it, choose **Folder watch → Stop watching** or quit. Select **Restore purchases** to check Apple entitlements, or [manage subscriptions with Apple](https://apps.apple.com/account/subscriptions). Stopping monitoring or deleting an app does not cancel a subscription. [Apple handles purchase and refund requests](https://reportaproblem.apple.com/).
+Fernwatch is a development build. In **Folder watch**, choose a skills folder for **AI changes**, a folder for **New files**, or both. If a connection changes, **Show names** identifies changed entries after checking the file again. Confirm who supplied them before you enable them. Choose a smaller folder if a check is incomplete. Use Scanner to check for known malware. Close the window to keep watches running. In the menu bar, choose **Stop watching** to end both. You can also stop either watch separately in the window. Quit clears both selections.
+
+Select **Restore purchases** to check Apple entitlements, or [manage subscriptions with Apple](https://apps.apple.com/account/subscriptions). Stopping monitoring or deleting an app does not cancel a subscription. [Apple handles purchase and refund requests](https://reportaproblem.apple.com/).
 
 ## Get help
 

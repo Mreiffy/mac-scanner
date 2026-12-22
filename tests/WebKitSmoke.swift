@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import Security
 
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
@@ -8,6 +9,56 @@ func verifyScannerWindow() {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:folder) }
+        let checksum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let reference = Date()
+        let team = "TEST123456"
+        precondition(!UpdateRelease.permitsInstall(on:nil,consent:nil,daily:true))
+        precondition(!UpdateRelease.permitsInstall(on:team,consent:nil,daily:true))
+        precondition(!UpdateRelease.permitsInstall(on:team,consent:team,daily:false))
+        precondition(!UpdateRelease.permitsInstall(on:team,consent:"OTHER12345",daily:true))
+        precondition(UpdateRelease.permitsInstall(on:team,consent:team,daily:true))
+        precondition(!UpdateRelease.canReplace(folder))
+        precondition(!AppCheck.failed.due(since:reference,now:reference.addingTimeInterval(3599)))
+        precondition(AppCheck.failed.due(since:reference,now:reference.addingTimeInterval(3600)))
+        precondition(!AppCheck.noRelease.due(since:reference,now:reference.addingTimeInterval(3600)))
+        precondition(AppCheck.noRelease.due(since:reference,now:reference.addingTimeInterval(86400)))
+        precondition(AppCheck.current.due(since:reference,now:reference.addingTimeInterval(-1)))
+        func status(_ code: Int, _ headers: [String:String] = [:]) -> AppCheck {
+            let response = HTTPURLResponse(url:UpdateRelease.latest,statusCode:code,httpVersion:nil,headerFields:headers)!
+            return UpdateRelease.metadataError(response).map { AppCheck($0) } ?? .current
+        }
+        precondition(status(200) == .current && status(404) == .noRelease)
+        precondition(status(429) == .rateLimited && status(403,["X-RateLimit-Remaining":"0"]) == .rateLimited)
+        precondition(status(403) == .failed && status(503) == .failed)
+        let metadata = """
+        {"tag_name":"v1.11.0","draft":false,"prerelease":false,
+          "assets":[{"name":"Mac-Scanner-1.11.0-\(UpdateRelease.arch).dmg","size":3,"state":"uploaded","digest":"sha256:\(checksum)"}]}
+        """
+        func candidate(_ text: String, installed: String = "1.9.9") -> UpdateRelease? {
+            try? UpdateRelease.parse(Data(text.utf8),installed:installed)
+        }
+        var requirement: SecRequirement?
+        let policy = UpdateRelease.developerID + " and certificate leaf[subject.OU] = \"ABCD123456\" and notarized"
+        guard SecRequirementCreateWithString(policy as CFString, [], &requirement) == errSecSuccess,
+              requirement != nil, let release = candidate(metadata), candidate(metadata,installed:"1.11.0") == nil,
+              candidate(metadata,installed:"2.0.0") == nil,
+              candidate(metadata.replacingOccurrences(of:"false",with:"true")) == nil,
+              candidate(metadata.replacingOccurrences(of:UpdateRelease.arch,with:"other")) == nil,
+              candidate(metadata.replacingOccurrences(of:"v1.11.0",with:"v1.11.0/extra")) == nil,
+              candidate(metadata.replacingOccurrences(of:"sha256:",with:"md5:")) == nil,
+              candidate(metadata.replacingOccurrences(of:":3,",with:":999999999,")) == nil,
+              (try? UpdateRelease.publisher()) == nil,
+              !UpdateRelease.allowsRedirect(URL(string:"https://github.com.invalid/update")!),
+              !UpdateRelease.allowsRedirect(URL(string:"http://objects.githubusercontent.com/file")!),
+              UpdateRelease.allowsRedirect(URL(string:"https://release-assets.githubusercontent.com/file")!)
+        else { exit(1) }
+        let bytes = folder.appendingPathComponent("update-test")
+        try Data("abc".utf8).write(to:bytes)
+        try release.verifyDigest(bytes)
+        try Data("abd".utf8).write(to:bytes)
+        guard (try? release.verifyDigest(bytes)) == nil else { exit(1) }
+        try FileManager.default.removeItem(at:bytes)
+        print("Release selection, publisher boundary, redirects and digest checks passed.")
         var watcher = DownloadSnapshot()
         let item = folder.appendingPathComponent("example.txt")
         try Data("existing".utf8).write(to:item)
@@ -64,7 +115,7 @@ func verifyScannerWindow() {
     var checkedPicker = false
     var checkedLocalReview = false
     var testingMonitor = false
-    var watch = DownloadSnapshot()
+    var monitoringHidden = false
     var finderTest = false
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
         let now = ProcessInfo.processInfo.systemUptime
@@ -114,7 +165,11 @@ func verifyScannerWindow() {
                 for child in root.subviews { if let b = button(child, title:title) { return b } }
                 return nil
             }
-            if let view = sheet.contentView,
+            if let view = sheet.contentView, let save = button(view,title:"Save to Downloads") {
+                save.performClick(nil)
+            } else if let view = sheet.contentView, let done = button(view,title:"Done") ?? button(view,title:"Save comparison") ?? button(view,title:"Clear history") {
+                done.performClick(nil)
+            } else if let view = sheet.contentView,
                let confirm = button(view,title:"Quarantine file") ?? button(view,title:"Restore file") {
                 confirm.performClick(nil)
             } else if let view = sheet.contentView, let cancel = button(view,title:"Cancel") {
@@ -124,6 +179,15 @@ func verifyScannerWindow() {
             return
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
+        if monitoringHidden {
+            guard web.window?.isVisible == false else { print("Close did not hide the monitored window"); exit(1) }
+            guard FileManager.default.fileExists(atPath:home.appendingPathComponent("watch-attempted").path) else { return }
+            guard let app = NSApp.delegate as? ScannerApp,
+                  app.applicationShouldHandleReopen(NSApp, hasVisibleWindows:false),
+                  web.window?.isVisible == true else { print("Could not reopen the monitoring window"); exit(1) }
+            monitoringHidden = false
+            print("A download started a scan with the window closed. The same window reopened.")
+        }
         let brewStarted = FileManager.default.fileExists(atPath:home.appendingPathComponent("brew-started").path)
         let quarantining = FileManager.default.fileExists(atPath:home.appendingPathComponent("quarantine-started").path)
         let ranQueued = FileManager.default.fileExists(atPath:home.appendingPathComponent("ran-queued-scan").path)
@@ -160,11 +224,13 @@ func verifyScannerWindow() {
             const description = document.querySelector('#download-description').textContent;
             if (!window.sentDownload) {
               if (!description.includes("Watching Downloads")) return false;
+              window.downloadTime = performance.now();
               window.sentDownload = true;
               return "settle-download";
             }
             if (!window.retriedDownload) {
               if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
+              if (performance.now() - window.downloadTime > 19000) return false;
               window.retriedDownload = true;
               return "retry-download";
             }
@@ -186,8 +252,39 @@ func verifyScannerWindow() {
             if (!document.querySelector('#description').textContent.includes('Recommended')) return false;
             if (!document.querySelector('#health-detail').textContent.includes('12345') ||
                 !document.querySelector('#health-status').textContent.includes('Last verified')) return false;
+            if (!document.querySelector('#health-detail').textContent.includes('Manual app updates'))
+              throw Error("Expected local update policy");
+            if (document.querySelector('#refresh-protection').disabled) return false;
+            if (!document.querySelector('#indicators-note').textContent.includes('threat.cafe v107')) return false;
+            if (document.querySelector('#release-check').disabled) return false;
+            if (!document.querySelector('#release-install').hidden ||
+                !document.querySelector('#release-install').disabled ||
+                !document.querySelector('#install-mode').textContent.includes('Manual installation'))
+              throw Error("An untrusted build offered automatic installation");
+            if (!window.didManualUpdate) {
+              window.didManualUpdate = true;
+              document.querySelector('#refresh-protection').click();
+              return false;
+            }
             if (document.querySelector('#review-badge').hidden || document.querySelector('#review-prompt').hidden) return false;
             if (document.querySelector('#watch-downloads').disabled || document.querySelector('#daily-quick').disabled) return false;
+            if (!window.triedDownload) {
+              window.triedDownload=1;
+              document.querySelector('#open-download').click();
+              document.querySelector('#download-url').value='https://example.invalid/notes.pdf';
+              document.querySelector('#download-form button').click();
+              return false;
+            }
+            const checkedFile=document.querySelector('#download-result').textContent;
+            if (window.triedDownload===1 && checkedFile.includes('No known threats matched')) {
+              if (!checkedFile.includes('notes.pdf') || document.querySelector('#start').disabled ||
+                  document.querySelector('#download-url').value) throw Error("Incorrect private download offer");
+              window.triedDownload=2;
+              document.querySelector('#download-actions button').click();
+              return false;
+            }
+            if (!checkedFile.includes('Saved to Downloads')) return false;
+            document.querySelector('#open-download').click();
             const box = document.createElement('div');
             const items = Array.from({length:1000}, (_,i) => ({
               path:'/fixture/' + i, reason:'Test', identity:['fixture'], parent:['folder']
@@ -200,6 +297,25 @@ func verifyScannerWindow() {
             if (!box.querySelector('[data-ref="finding/fixture/999"]') || box.querySelectorAll('.detail').length !== 25) return false;
             range.value = '0';
             range.dispatchEvent(new Event('change'));
+            const handled = Object.fromEntries(items.slice(0,999).map((_,i)=>[i,"quarantined"]));
+            const pendingReport = {id:'later',findings:items,detections:1000,actions:handled,state:'finished',checked:1000};
+            const later = document.createElement('div');
+            renderFindings(later,pendingReport);
+            later.querySelector('.finding-tools button').click();
+            if (headline(pendingReport) !== '1 file needs review' ||
+                later.querySelector('.primary')?.dataset.ref !== 'finding/later/999' ||
+                later.querySelectorAll('.detail').length !== 25)
+              throw Error("Jumping to an outstanding match changed its identity");
+            range.dispatchEvent(new Event('change'));
+            const normal = {state:'finished',checked:5,detections:0,skipped:0};
+            if (outcome(normal) !== 'clear' || !resultAdvice(normal).includes('No action') ||
+                [{checked:0},{skipped:1},{state:'cancelled'},{state:'failed'},{detections:1}].some(change =>
+                  outcome({...normal,...change}) === 'clear' || resultAdvice({...normal,...change}).includes('No action')))
+              throw Error("Misleading scan coverage");
+            const unsaved = findingRow(items[0],0,{...pendingReport,saved:false});
+            const unknown = findingRow(items[0],0,{...pendingReport,actionHistoryUnavailable:true});
+            if (unsaved.querySelector('button') || unknown.querySelector('.remedy') ||
+                !unknown.textContent.includes('Open Quarantine')) throw Error("Unsafe action on an unverified report");
             document.querySelector('[data-scope="recent"]').click();
             if (!document.querySelector('#description').textContent.includes('24 hours') ||
                 document.querySelector('#start').textContent !== 'Start recent scan') return false;
@@ -222,6 +338,85 @@ func verifyScannerWindow() {
             return false;
           }
           if (!\(brewStarted)) return false;
+          if (!window.audited) {
+            if (!window.auditStarted) {
+              document.querySelector('#aiAudit-card button').click();
+              document.querySelector('#aiAudit-watch').click();
+              window.auditStarted = true;
+              return false;
+            }
+            const review = document.querySelector('#aiAudit-result')?.textContent || '';
+            if (securityChecks.aiAudit.issue) throw Error(securityChecks.aiAudit.issue);
+            if (securityChecks.aiAudit.busy || !review.includes('remote MCP server')) return false;
+            if (!window.addedConnection && !review.includes('1 file needs review')) throw Error("Missing initial file warning");
+            if (review.includes('private-fixture-value') || review.includes('private-server')) throw Error("Leaked config");
+            if (!document.querySelector('#activity-list').textContent.includes('Installed AI tools'))
+              throw Error("No activity entry for AI warnings");
+            const ai = securityChecks.aiAudit.value;
+            if (ai.sessionReference || ai.baselineToken || ai.rows[0].reviewToken || JSON.stringify(ai).includes('private-server'))
+              throw Error("Private comparison material reached the web view");
+            if (!window.addedConnection) {
+              window.addedConnection = true;
+              return "add-connection";
+            }
+            if (!window.comparedConnection) {
+              if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
+                throw Error("Missing changed-connection details");
+              if (ai.activity?.length!==2 || !document.querySelector("#aiAudit-result .risk-entry[open]") ||
+                  !document.querySelector("#ai-history") || JSON.stringify(ai.activity).includes(".mcp.json"))
+                throw Error("Missing redacted change history or collapsed finding");
+              const first = document.querySelector("#aiAudit-result .connection");
+              if (!first.textContent.includes("New") || !first.textContent.includes("Connection 2") ||
+                  review.includes("Quarantine settings") || review.includes("second-fixture")) throw Error("Incorrect AI change");
+              const priority = document.querySelector("#ai-priority");
+              if (priority.hidden || !priority.textContent.includes("One new connection") ||
+                  priority.textContent.includes("second-fixture") || !priority.querySelector(".care-primary"))
+                throw Error("The first action must identify the change without exposing a name");
+              priority.querySelector(".text-button").click();
+              if (document.activeElement !== document.querySelector("#aiAudit-result .risk-entry summary"))
+                throw Error("Review details did not focus the affected file");
+              priority.querySelector(".care-primary").click();
+              window.comparedConnection = true;
+              return false;
+            }
+            if ([...careJobs.values()].some(j=>j.op==="aiName")) return false;
+            if (!window.savedAIReference) {
+              if (!document.querySelector("#aiAudit-result .comparison-bar button")) throw Error("No AI comparison control");
+              document.querySelector("#aiAudit-result .comparison-bar button").click();
+              window.savedAIReference = true;
+              return false;
+            }
+            if (!ai.savedReference || ai.changes || ai.flagged !== 1 || !review.includes("Replace comparison")) return false;
+            if (!document.querySelector("#ai-priority").hidden)
+              throw Error("Stale priority message after accepting a comparison");
+            if (!window.clearingHistory) {
+              const activity = document.querySelector("#ai-history");
+              if (!activity) throw Error("No AI history after saving");
+              activity.open=true;
+              activity.querySelector("button").click();
+              window.clearingHistory=true;
+              return false;
+            }
+            if (ai.activity.length || document.querySelector("#ai-history")) return false;
+            if (!ai.savedReference || !ai.flagged) throw Error("Clearing erased comparison or warnings");
+            if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();
+            window.audited = true;
+          }
+          if (!window.startupChecked) {
+            if (!window.startupStarted) {
+              document.querySelector('[data-destination="startup"]').click();
+              document.querySelector('#startupAudit-action').click();
+              window.startupStarted = true;
+              return false;
+            }
+            const result = document.querySelector('#startupAudit-result')?.textContent || '';
+            if (!result) return false;
+            if (!result.includes('launch a script') || !result.includes('Save comparison'))
+              throw Error("Incomplete comparison on disposable startup files: "+result.slice(0,200));
+            if (result.includes('fixture-private-argument') || securityChecks.startupAudit.value.baselineToken)
+              throw Error("Leaked startup details");
+            window.startupChecked = true;
+          }
           if (!window.checkedSkillForm) {
             document.querySelector('[data-destination="skills"]').click();
             const form = document.querySelector('#care-content form');
@@ -252,6 +447,18 @@ func verifyScannerWindow() {
             const result = document.querySelector('#preflight-results');
             if (!result?.textContent.includes('Check incomplete') || !result.textContent.includes('nonpublic destination')) return false;
             const form = document.querySelector('.skill-form');
+            if (!window.checkedPackage) {
+              form.querySelector('input[type=url]').value = 'https://example.invalid/review.zip';
+              form.requestSubmit();
+              window.checkedPackage = true;
+              return false;
+            }
+            const files = result.querySelector('.package-files');
+            if (!files) return false;
+            if (!files.open || !files.textContent.includes('docs/<em>helper</em>.md') || files.querySelector('em') ||
+                !files.textContent.includes("SKILL.md") || !files.textContent.includes("ignore earlier instructions") ||
+                !result.textContent.includes("Publisher unknown"))
+              throw Error("Missing or unsafe skill member evidence");
             form.querySelector('input[type=url]').value = 'https://example.invalid/held.md';
             form.requestSubmit();
             window.checkedSkillResult = true;
@@ -292,9 +499,13 @@ func verifyScannerWindow() {
             return false;
           }
           if (!window.finishedBrowsing) {
-            if (document.querySelector('#results').hidden || document.querySelector('#result-title').textContent !== 'One detection') return false;
+            if (document.querySelector('#results').hidden || document.querySelector('#result-title').textContent !== '1 file needs review') return false;
             const action = document.querySelector('#details .remedy');
             if (!action) return false;
+            if (action.textContent !== 'Quarantine' || !action.classList.contains('primary') ||
+                !document.querySelector('#details .signature')?.textContent.includes('Eicar-Test-Signature') ||
+                document.querySelector('#details .scan-details')?.open !== false)
+              throw Error("Missing recommended action or scan details");
             if (!window.sentQuarantine) { if (action.disabled) return false; window.sentQuarantine = true; action.click(); return false; }
             if (!\(quarantining)) return false;
             document.querySelector('[data-destination="performance"]').click();
@@ -336,6 +547,11 @@ func verifyScannerWindow() {
           }
           if (!window.sentPause) {
             if (document.querySelector('#pause').hidden) return false;
+            for (const id of ['pause','cancel','another-scan']) {
+              const rect = document.getElementById(id).getBoundingClientRect();
+              if (!rect.height || rect.bottom > innerHeight || rect.top < 0)
+                throw Error("Scan control outside the compact window: "+id);
+            }
             window.sentPause = true;
             document.querySelector('#pause').click();
             return false;
@@ -344,27 +560,54 @@ func verifyScannerWindow() {
             if (document.querySelector('#work-title').textContent !== 'Scan paused' ||
                 document.querySelector('#activity-state').textContent !== 'Scan paused' ||
                 document.querySelector('#pause').textContent !== 'Resume scan') return false;
+            if (document.querySelectorAll('#file-lights .active').length ||
+                getComputedStyle(document.querySelector('.dial-pause')).display === 'none' ||
+                getComputedStyle(document.querySelector('.dial-orbit')).animationPlayState !== 'paused')
+              throw Error("Scan dial did not pause");
+            const monitor = document.querySelector('#watch-downloads');
+            if (!window.prioritySent) {
+              if (monitor.disabled) return false;
+              if (monitor.getAttribute('aria-checked') !== 'true') { monitor.click(); return false; }
+              window.prioritySent=performance.now();
+              return "priority-download";
+            }
+            const batch = [...backgroundReports.values()].find(report=>report.first==='priority-test.txt');
+            if (!batch) {
+              if (performance.now()-window.prioritySent>15000)
+                throw Error("Missing priority result: "+document.querySelector('#download-description').textContent+
+                  ", "+backgroundReports.size+" reports and "+scanQueue.length+" queued");
+              return false;
+            }
+            if (!batch.priority || batch.checked!==1 || !scopeLabel(batch).includes('Priority download'))
+              throw Error("History lost the download source");
+            if (monitor.disabled) return false;
+            if (monitor.getAttribute('aria-checked') === 'true') { monitor.click(); return false; }
             window.sentResume = true;
             document.querySelector('#pause').click();
             return false;
           }
           if (!window.cancelledScan) {
-            const loupe = getComputedStyle(document.querySelector('.loupe'));
+            const sweep = getComputedStyle(document.querySelector('.scan-line'));
             const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
             if (document.querySelector('.stages [aria-current="step"]')?.dataset.phase !== 'scanning' ||
                 document.querySelectorAll('.stages .complete').length !== 2 ||
-                loupe.display === 'none' || loupe.animationName !== (reduced ? 'none' : 'examine') ||
+                getComputedStyle(document.querySelector('.dial-sweep')).display === 'none' ||
+                sweep.animationName !== (reduced ? 'none' : 'inspect-crest') || sweep.animationPlayState !== 'running' ||
                 document.querySelector('#working').hidden || document.querySelector('#work-scope').textContent !== 'Full scan' ||
                 document.querySelector('#activity-state').textContent !== 'Scan running' ||
                 document.querySelector('#show-care').disabled ||
                 !document.querySelector('#counts').textContent.includes('7 files checked') ||
                 !document.querySelector('#workload').textContent.includes('4 MiB checked') ||
-                !document.querySelector('#workload').textContent.includes('16 MiB in progress') ||
+                document.querySelectorAll('#file-lights .active').length !== 3 ||
+                !document.querySelector('#workload').textContent.includes('3 files in progress (16 MiB)') ||
                 !document.querySelector('#scan-rate').textContent.includes('2 MiB/sec') ||
                 !document.querySelector('#scan-rate').textContent.includes('files/sec') ||
                 document.querySelector('#current-path').textContent !== '/fixture/file') return false;
             window.cancelledScan = true;
             document.querySelector('#cancel').click();
+            if (getComputedStyle(document.querySelector('.dial-sweep')).display !== 'none' ||
+                !document.querySelector('#scan-rate').hidden)
+              throw Error("Activity continued during cancellation");
             return false;
           }
           if (!window.closedReport) {
@@ -401,7 +644,8 @@ func verifyScannerWindow() {
               window.webkit.messageHandlers.scanner.postMessage({action:"report", id:"11111111-1111-4111-8111-111111111111"});
               return false;
             }
-            return status === "Restored" && !document.querySelector('#review-badge').hidden &&
+            return status === "Restored" && document.querySelector('#details').textContent.includes("Select for rescan") &&
+              document.querySelector('#report-card').dataset.outcome === 'detected' && !document.querySelector('#review-badge').hidden &&
               document.querySelector('#review-badge').textContent === '1';
           }
           if (window.checkedBridge) {
@@ -463,22 +707,39 @@ func verifyScannerWindow() {
                 exit(1)
             }
             testing = false
+            if result as? String == "add-connection" {
+                let path = home.appendingPathComponent(".mcp.json")
+                let data = #"{"mcpServers":{"private-server":{"url":"https://example.invalid","headers":{"Authorization":"private-fixture-value"}},"second-fixture":{"url":"https://notes.invalid"}}}"#
+                do { try Data(data.utf8).write(to:path, options:.atomic) }
+                catch { print(error); exit(1) }
+                web.evaluateJavaScript("document.querySelector('#aiAudit-action').click()",completionHandler:nil)
+            }
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
-            if let marker = result as? String, ["settle-download","retry-download"].contains(marker) {
+            if let marker = result as? String, ["settle-download","retry-download","priority-download"].contains(marker) {
                 let folder = home.appendingPathComponent("Downloads")
                 let app = NSApp.delegate as? ScannerApp
                 do {
-                    if marker == "settle-download" {
-                        try watch.changes(in:folder)
+                    if marker == "priority-download" {
+                        var snapshot = DownloadSnapshot()
+                        try snapshot.changes(in:folder)
+                        try Data("Fixture".utf8).write(to:folder.appendingPathComponent("priority-test.txt"),options:.withoutOverwriting)
+                        try snapshot.changes(in:folder)
+                        try snapshot.changes(in:folder)
+                        app?.receiveDownloads(snapshot)
+                    } else if marker == "settle-download" {
+                        web.window?.performClose(nil)
+                        monitoringHidden = true
+                        NSWorkspace.shared.notificationCenter.post(name:NSWorkspace.didWakeNotification, object:NSWorkspace.shared)
+                        // The actual OS event and second observation must arrive
+                        // before the fallback poll. Do not inject a snapshot.
                         try Data("Fixture".utf8).write(to:folder.appendingPathComponent("watch-test.txt"),options:.withoutOverwriting)
-                        app?.receiveDownloads(watch.poll(in:folder))
-                        app?.receiveDownloads(watch.poll(in:folder))
                     } else {
-                        // Advance only the monitor clock. The worker must receive
-                        // the identical automatic file selection a second time.
-                        app?.receiveDownloads(watch.poll(in:folder),now:Date().addingTimeInterval(61))
+                        // Advance only the retry clock after observing the failure.
+                        var snapshot = DownloadSnapshot()
+                        try snapshot.changes(in:folder)
+                        app?.receiveDownloads(snapshot,now:Date().addingTimeInterval(61))
                     }
                 } catch { print(error); exit(1) }
             }

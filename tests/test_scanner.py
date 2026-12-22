@@ -216,7 +216,7 @@ class ScannerTests(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.touch()
         denied = (self.files/"denied").stat()
-        real_list, real_stat = os.listdir, os.stat
+        real_list, real_stat = os.scandir, os.stat
         def listing(fd):
             if os.path.samestat(os.fstat(fd), denied):
                 raise PermissionError(errno.EACCES, "Permission denied")
@@ -230,7 +230,7 @@ class ScannerTests(unittest.TestCase):
                     return SimpleNamespace(st_dev=info.st_dev, st_mode=info.st_mode, st_flags=scanner.SF_DATALESS)
             return info
         r = scanner.new_report("full", [self.files])
-        with patch.object(os, "listdir", side_effect=listing), patch.object(os, "stat", side_effect=metadata), \
+        with patch.object(os, "scandir", side_effect=listing), patch.object(os, "stat", side_effect=metadata), \
              patch.object(scanner, "inspect_file", return_value=("clear", "")):
             scanner.scan_paths("fixture", [self.files], r, lambda e: None, set())
         self.assertEqual((r["checked"], r["skipped"]), (1, 3))
@@ -288,6 +288,20 @@ class ScannerTests(unittest.TestCase):
         inspect.assert_called_once()
         self.assertEqual(r["checked"], 1)
 
+    def test_session_keeps_request_numbers_and_rejects_mismatches(self):
+        with patch.object(scanner.socket,"socket") as make:
+            socket = make.return_value
+            socket.sendmsg.return_value = 1
+            socket.recv.side_effect = [b"1: fd[1]: OK\0", b"2: fd[1]: Fixture FOUND\0",
+                                       b"2: fd[1]: OK\0"]
+            session = scanner.WorkerConnections("fixture")
+            self.assertEqual(scanner.inspect_file(session,1), ("clear",""))
+            self.assertEqual(scanner.inspect_file(session,1), ("detected","Fixture"))
+            with self.assertRaises(RuntimeError):
+                scanner.inspect_file(session,1)
+            self.assertEqual(socket.connect.call_count,1)
+            self.assertEqual(socket.sendmsg.call_count,3)
+
     def test_bounded_parallel_workers_return_every_finding_once(self):
         rendezvous = threading.Barrier(3, timeout=5)
         coordinator = threading.get_ident()
@@ -344,6 +358,18 @@ class ScannerTests(unittest.TestCase):
             self.assertEqual(item["finding"], ref)
             care.execute(self.data, {"source":"vault","id":item["id"]}, "restore", str(target), [])
             self.assertEqual(target.read_text(), target.name)
+
+    def test_longer_retention_needs_consent_and_normal_memory_pressure(self):
+        engine = scanner.WindowEngine()
+        with patch.object(scanner.sys,"platform","darwin"), patch.object(
+                scanner.subprocess, "check_output",side_effect=["1\n","2\n",OSError()]) as status:
+            engine.set_retention(None)
+            engine.set_retention("yes")
+            self.assertEqual(engine.idle_seconds,30)
+            status.assert_not_called()
+            for expected in [300,30,30]:
+                engine.set_retention(True)
+                self.assertEqual(engine.idle_seconds,expected)
 
     def test_quick_rechecks_content_forks_and_versions_even_after_idle(self):
         file = self.files/"sample"
@@ -517,7 +543,7 @@ class ScannerTests(unittest.TestCase):
     def test_cancel_does_not_interrupt_future_locks_or_leave_signals_changed(self):
         prior = signal.getsignal(signal.SIGTERM)
         reached = []
-        real_wait = scanner.futures.wait
+        real_wait = scanner.next_completed
         def during_wait(*args, **kwargs):
             signal.raise_signal(signal.SIGTERM)
             reached.append(True)
@@ -526,7 +552,7 @@ class ScannerTests(unittest.TestCase):
         with patch.object(scanner, "update_definitions", return_value={}), \
              patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
              patch.object(scanner, "inspect_file", return_value=("clear","")), \
-             patch.object(scanner.futures,"wait",side_effect=during_wait):
+             patch.object(scanner,"next_completed",side_effect=during_wait):
             report = scanner.run_scan("custom",[self.files],lambda _:None,self.data)
         self.assertTrue(reached)
         self.assertEqual(report["state"],"cancelled")
@@ -640,6 +666,71 @@ class ScannerTests(unittest.TestCase):
         self.assertFalse((state/"daily-completed.json").exists())
         report = json.loads(next((state/"history").glob("*.json")).read_bytes())
         self.assertEqual(report["state"],"cancelled")
+
+    def test_priority_downloads_recheck_definitions_and_use_only_matching_engine(self):
+        downloads = self.root/"Downloads"
+        downloads.mkdir()
+        sample = downloads/"new"
+        sample.write_text("test data")
+        self.data.mkdir()
+        engine = SimpleNamespace(key="verified",endpoint="socket")
+        def run():
+            return scanner.run_scan("custom",[sample],lambda _:None,self.data,automatic=True,borrowed=engine)
+        with (self.data/"scan.lock").open("a") as foreground, \
+             patch.object(Path,"home",return_value=self.root), \
+             patch.object(scanner,"engine_key",return_value="verified") as key, \
+             patch.object(scanner,"update_definitions",return_value={"versions":{}}) as update, \
+             patch.object(scanner,"private_engine",side_effect=AssertionError("second engine")), \
+             patch.object(scanner,"inspect_file",return_value=("clear","")) as inspect:
+            scanner.fcntl.flock(foreground,scanner.fcntl.LOCK_EX)
+            report = run()
+            self.assertTrue(report["engine_reused"] and report["automatic"] and report["priority"])
+            self.assertEqual((report["state"],report["checked"],report["skipped"]),("finished",1,0))
+            for lock in ("definitions.lock","preflight-scan.lock"):
+                with (self.data/lock).open("a") as held:
+                    scanner.fcntl.flock(held,scanner.fcntl.LOCK_EX)
+                    with self.assertRaises(scanner.DeferDownloads):
+                        run()
+            key.return_value = "updated"
+            with self.assertRaises(scanner.DeferDownloads):
+                run()
+            self.assertEqual((update.call_count,inspect.call_count),(2,1))
+            self.assertEqual(len(list((self.data/"history").glob("*.json"))),1)
+            key.return_value = "verified"
+            update.side_effect = RuntimeError("offline")
+            self.assertIn("definition_failure",run())
+            self.assertEqual(inspect.call_count,1)
+
+    def test_priority_commands_are_scoped_to_the_current_scan_and_downloads(self):
+        commands = scanner.WindowCommands(None)
+        order = []
+        message = {"priorityDownloads":["/elsewhere"],"batch":"batch","id":"running"}
+        with patch.object(commands,"receive",side_effect=[dict(message,id="other"),message,None]), \
+             patch.object(scanner,"run_scan",side_effect=AssertionError("outside Downloads")):
+            commands.checkpoint("running",order.append,lambda:order.append("settled"),
+                                priority=lambda req:scanner.priority_downloads(req,None,order.append))
+        self.assertEqual(order,["settled",{"event":"downloadReport","id":"batch"}])
+
+    def test_before_opening_is_independent_and_never_expands_a_selection(self):
+        self.data.mkdir()
+        item = self.files / "example.txt"
+        item.write_text("Harmless sample")
+        with (self.data/"scan.lock").open("a") as foreground, \
+             patch.object(scanner, "update_definitions", return_value={"versions":{}}) as update, \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", return_value=("clear","")) as inspect:
+            scanner.fcntl.flock(foreground, scanner.fcntl.LOCK_EX)
+            report=care.dispatch({"op":"beforeOpening","paths":[str(item)]}, self.data)
+            self.assertEqual((report["state"],report["checked"]),("finished",1))
+            stored=json.loads((self.data/"history"/(report["id"]+".json")).read_bytes())
+            self.assertTrue(stored["beforeOpening"])
+            item.unlink()
+            item.mkdir()
+            (item/"inner.txt").write_text("Unselected file")
+            partial=care.dispatch({"op":"beforeOpening","paths":[str(item)]}, self.data)
+            self.assertEqual((partial["checked"],partial["skipped"]),(0,1))
+            self.assertEqual(update.call_count,2)
+            inspect.assert_called_once()
 
     def test_skill_preflight_runs_during_full_scan_and_serializes_definition_loading(self):
         self.data.mkdir()

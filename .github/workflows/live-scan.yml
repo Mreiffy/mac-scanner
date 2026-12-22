@@ -20,6 +20,8 @@ jobs:
       - name: Exercise bundled definitions, detection, quarantine, restore and clean fixtures
         run: |
           app="build/local-$(uname -m)/Mac Scanner.app"
+          "$app/Contents/Resources/runtime/clamav/bin/clamd" --config-file=/dev/null --version | tee -a "$GITHUB_STEP_SUMMARY"
+          "$app/Contents/Resources/runtime/python/bin/python3" -I -B tests/qualification.py "$app"
           "$app/Contents/Resources/runtime/python/bin/python3" -B tests/live_scan.py "$app"
           codesign --verify --deep --strict "$app"
       - name: Test sandboxed ClamAV updates, detection, Markdown and recovery

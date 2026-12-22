@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import plistlib
 from pathlib import Path
 import signal
 import sys
@@ -26,8 +27,13 @@ def cancel(*_):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
+        agent = Path.home()/"Library/LaunchAgents/example.plist"
+        agent.parent.mkdir(parents=True,exist_ok=True)
+        agent.write_bytes(plistlib.dumps({"ProgramArguments":["/bin/sh","fixture-private-argument"]}))
         (state/"history").mkdir(parents=True)
         (Path.home()/"Downloads").mkdir(exist_ok=True)
+        (Path.home()/".mcp.json").write_text(json.dumps({"mcpServers":{"private-server":{
+            "url":"https://example.invalid", "headers":{"Authorization":"private-fixture-value"}}}}))
         (state/"definitions").mkdir()
         (state/"definitions/main.cvd").touch()
         (state/"definitions/bytecode.cvd").touch()
@@ -90,9 +96,21 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
     for phase in ("updating", "loading", "scanning"):
         emit(event="phase", phase=phase, scope="full")
-    emit(event="progress", path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
-         seconds=2, reused=0, bytes=4194304, inFlight=3, inFlightBytes=16777216)
+    progress = dict(event="progress", engineReady=True, path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
+                    seconds=2, reused=0, bytes=4194304, inFlight=3, inFlightBytes=16777216)
+    emit(**progress)
     for line in sys.stdin:
         control = json.loads(line)
         assert control["id"] == scan_id
+        if "priorityDownloads" in control:
+            file = Path.home()/"Downloads/priority-test.txt"
+            assert control["priorityDownloads"] == [str(file)] and file.read_text() == "Fixture"
+            report = dict(id=str(uuid.uuid4()),scope="custom",automatic=True,priority=True,roots=[str(file)],
+                          checked=1,detections=0,skipped=0,links=0,findings=[],issues=[],coverage={},
+                          state="finished",finished="2026-01-01T00:02:00Z")
+            (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
+            emit(event="downloadReport",report=report,id=control["batch"])
+            continue
         emit(event="scanPaused",paused=control["paused"],id=scan_id)
+        if not control["paused"]:
+            emit(**progress)

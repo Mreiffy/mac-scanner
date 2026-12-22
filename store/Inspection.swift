@@ -251,9 +251,12 @@ final class Inspection: @unchecked Sendable {
             gaps.append("Couldn’t read resource fork")
         }
         var review: String?
-        if ["md","markdown"].contains(url.pathExtension.lowercased()) {
-            if let data = LocalReview.read(fd) { review = rules.review(data) }
-            else { gaps.append("Markdown review unavailable or over 2 MiB") }
+        if AIFile.supports(url) {
+            if let data = LocalReview.read(fd) {
+                let result = AIFile(url,data,rules)
+                if !result.signals.isEmpty { review = result.signals.sorted().joined(separator:" ") }
+                if result.incomplete { gaps.append("AI settings or instructions could not be fully reviewed") }
+            } else { gaps.append("AI review unavailable or over 2 MiB") }
         }
         var parent = stat()
         let stable = fstat(fd,&st) == 0 && FileStamp(st) == original &&
