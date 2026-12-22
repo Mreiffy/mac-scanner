@@ -177,6 +177,7 @@ class Comparison:
                 result["rows"].append(dict(item, path=path, name=Path(path).name, group=item["group"],
                                            reasons=["reference-only"], partial=False))
         result["rows"].sort(key=lambda r:(not any(reason.startswith("reported-") for reason in r["reasons"]),
+                                          not any(reason in {"install-script","packed-script"} for reason in r["reasons"]),
                                           not any(c.get("change") for c in r.get("connections",[])),
                                           "change" not in r, not r.get("flagged"), bool(r.get("supporting")),
                                           r["reasons"] == ["reference-only"],

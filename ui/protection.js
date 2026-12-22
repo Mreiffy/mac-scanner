@@ -60,6 +60,7 @@ function focusReview(row, gaps=false) {
   target.scrollIntoView({block:"start"});
 }
 function reviewHeadline(value) {
+  if (value.rows?.some(row=>skillSignal(row.reasons))) return "Check skills before use";
   if (value.rows?.some(row=>row.reasons.some(s=>s.startsWith("reported-")))) return "Reported threats to review";
   if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
   if (value.changes && value.partialReference) return "New observations to review";
@@ -111,6 +112,11 @@ function monitorButton(op) {
   return button;
 }
 const permissionLabels = {
+  "reported-skill-source":"Reported skill source", "reported-skill-record":"Recorded download",
+  "reported-skill-archive":"Reported archive", "reported-skill-related":"Repository under review",
+  "reported-skill-file":"Reported skill file", "reported-skill-trace":"Replacement file",
+  "reported-skill-pattern":"Suspicious skill instructions", "reported-skill-reference":"Reported link",
+  "install-script":"Setup script", "packed-script":"Hidden code", "reported-repository":"Reported repository",
   "reported-package":"Reported package", "reported-package-name":"Reported package name", "reported-artifact":"Reported file",
   "mcp-remote":"Remote access", "mcp-command":"Local command", "mcp-wide-files":"Broad file access",
   "mcp-credentials":"Credential settings", "mcp-insecure":"Unencrypted connection",
@@ -275,7 +281,7 @@ function renderReviewResult(box,op,previousCount) {
       ()=>send("care",{op,saveReference:true}),"text-button"));
   }
   if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
-  if (value.flagged && (op!=="aiAudit" || !value.changes) && !value.rows.some(r=>r.reasons.some(s=>s.startsWith("reported-"))))
+  if (value.flagged && (op!=="aiAudit" || !value.changes) && !reviewSignal(value))
     panel.append(node("p","A legitimate tool may need these permissions. Check its source before enabling it.","meta"));
   let shown=0, rows=value.rows;
   const more=control("Show more",()=>append(),"text-button");
@@ -319,6 +325,11 @@ function renderReviewResult(box,op,previousCount) {
       const name=row.skill && row.name!==row.skill ? row.name+" · "+row.skill : row.name;
       heading.append(node("strong",name),node("span",[row.group,status].filter(Boolean).join(" · "),"meta"));
       entry.append(heading);
+      if (row.installNames?.length) {
+        const names=node("p","Listed in this install record · ");
+        names.append(node("bdi",row.installNames.join(", ")+(row.moreInstalls?" and more":"")));
+        entry.append(names,node("p","Use your AI app to remove any affected skills still installed. Keep the record so you can check what happened.","meta"));
+      }
       appendPackages(entry,row);
       if (op==="aiAudit") {
         aiConnections(entry,row,row.id && !state.issue);
@@ -348,6 +359,10 @@ function renderReviewResult(box,op,previousCount) {
   panel.append(list,more);
   box.append(panel);
 }
+function reviewSignal(value) {
+  return value?.rows?.find(r=>r.reasons.some(s=>s.startsWith("reported-"))) ||
+    value?.rows?.find(r=>skillSignal(r.reasons));
+}
 function reviewPriority(state) {
   const box=el("ai-priority"), value=state.value;
   if (!box || state.busy) return;
@@ -355,14 +370,18 @@ function reviewPriority(state) {
   box.hidden=true;
   box.replaceChildren();
   if (!value || state.issue) return;
-  const reported=value.rows.find(r=>r.reasons.some(s=>s.startsWith("reported-")));
+  const reported=reviewSignal(value);
   const row=reported || value.rows[0], link=!reported && row?.connections?.find(c=>c.change);
   const gap=value.rows.find(r=>r.partial && !r.supporting);
   const many=value.connectionChanges>1;
   let title,advice,incomplete=false;
   if (reported) {
     title="Review before using";
-    const code=row.reasons.find(s=>s.startsWith("reported-"));
+    const code=skillSignal(row.reasons) || row.reasons.find(s=>s.startsWith("reported-"));
+    if (code==="reported-skill-source" || code==="reported-skill-file") title="Don’t use this skill";
+    else if (code==="reported-skill-record") title="Check this skill’s source";
+    else if (code==="reported-skill-reference") title="Avoid this link";
+    else if (code==="install-script" || code==="packed-script") title="Pause before running scripts";
     const match=row.packageMatches?.find(p=>code==="reported-package" ? p.version : !p.version);
     advice=checkReasons[code];
     if (match && code==="reported-package")
@@ -402,7 +421,7 @@ function reviewPriority(state) {
   if (icon) code.append(icon);
   const subject=reported || (row?.change && !many ? row : null) ||
     (incomplete && !value.limited && reviewGaps(value)===1 ? gap : null);
-  const label=subject ? [...new Set([subject.group,subject.skill,subject.name].filter(Boolean))].join("  ·  ") : "Installed AI tools";
+  const label=subject ? [...new Set([subject.group,subject.skill,subject.installNames?.[0] || subject.name].filter(Boolean))].join("  ·  ") : "Installed AI tools";
   code.append(node("bdi",label));
   const summary=node("div","","ai-explanation");
   summary.append(code,node("h2",title),node("p",advice));
@@ -612,7 +631,8 @@ function receiveDownloadCheck(event) {
   const titles={
     ready:"No known threats matched",saved:"Saved to Downloads",discarded:"Private copy discarded",
     expired:"Check expired · Nothing saved",review_required:"Review needed · Nothing saved",
-    incomplete:"Check incomplete · Nothing saved",blocked:"Threat detected · Nothing saved"
+    incomplete:"Check incomplete · Nothing saved",blocked:value.reasons?.includes("reported-skill-source") ?
+      "Source blocked · Nothing saved" : "Threat detected · Nothing saved"
   };
   result.append(node("strong",running && !ready ? event.message : titles[verdict]));
   if (ready || verdict==="saved") {
@@ -644,6 +664,12 @@ function receiveDownloadCheck(event) {
   }
   if (!running) {
     send("definitionHealth");
+    if (value.reasons?.includes("use_skill_check")) {
+      actions.append(control("Open skill checker",()=>{
+        goCare("skills");
+        focusSkillForm();
+      },"care-primary"));
+    }
     actions.append(control("Check another link",()=>{
       actions.hidden=result.hidden=true;
       result.replaceChildren();

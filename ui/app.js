@@ -651,6 +651,7 @@ function findingRow(item, index, report) {
   else if (status === "quarantined") advice = "This file is isolated. Leave it in Quarantine unless you’ve verified it’s safe.";
   else if (status) advice = "This is the original scan result. The action is recorded above.";
   if (/\beicar\b/i.test(item.reason)) advice = "This match is for the EICAR antivirus test signature. " + advice;
+  if (item.reason?.startsWith("AI skill ·")) advice = "If you already installed this skill, quit the AI app and check AI security. " + advice;
   row.append(node("p", advice, "finding-advice"));
 
   if (saved) {
@@ -784,6 +785,11 @@ function resultAdvice(r) {
     if (r.actionHistoryUnavailable) advice.push("We couldn’t verify earlier actions. Check Quarantine before scanning these files again.");
     else if (r.detections === 1 && /\beicar\b/i.test(r.findings?.[0]?.reason))
       advice.push("This file matched the EICAR antivirus test signature. Keep it closed while you review it.");
+    else if (r.findings?.some(item=>item.reason?.startsWith("AI skill ·"))) {
+      advice.push(r.detections===1 && r.findings[0].reason.includes("ZIP") ?
+        "This ZIP appeared in a reported skills.sh campaign. Keep it closed and verify its source." :
+        "The scan found a match linked to the skills.sh attack. Keep flagged files closed and review them.");
+    }
     else advice.push(r.detections === 1 ? "This file matched a known threat pattern. Keep it closed." :
       "The flagged files matched known threat patterns. Keep them closed.");
   } else if (r.detections) {
