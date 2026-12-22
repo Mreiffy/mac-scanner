@@ -108,6 +108,32 @@ func verifyScannerWindow() {
         try Data("completed".utf8).write(to:item)
         guard try watcher.changes(in:folder).isEmpty, try watcher.changes(in:folder) == [item.path],
               try watcher.changes(in:folder).isEmpty else { exit(1) }
+        precondition(watcher.instructionFiles.isEmpty)
+        let markdown = folder.appendingPathComponent("Recipe.MD")
+        try Data("Notes".utf8).write(to:markdown)
+        try watcher.changes(in:folder)
+        precondition(watcher.instructionFiles.isEmpty)
+        try watcher.changes(in:folder)
+        precondition(watcher.instructionFiles == [markdown.path])
+        var incoming = IncomingSkills()
+        incoming.enqueue([markdown.path, markdown.path])
+        precondition(incoming.take() == [markdown.path] && incoming.take() == nil)
+        var result: [String:Any] = ["checked":1, "indicators":["status":"current"], "rows":[
+            ["path":markdown.path,"name":"Recipe.MD","flagged":true,"reasons":["install-script"]] as [String:Any]]]
+        let first = incoming.accept(result, for:[markdown.path])
+        let redacted = try JSONSerialization.data(withJSONObject:first)
+        precondition(incoming.newWarning && !String(decoding:redacted,as:UTF8.self).contains(folder.path))
+        result["rows"] = []
+        let next = incoming.accept(result, for:[item.path])
+        precondition(next["flagged"] as? Int == 1 && !incoming.newWarning)
+        let cleared = incoming.accept(result, for:[markdown.path])
+        precondition(cleared["flagged"] as? Int == 0 && incoming.files.isEmpty)
+        incoming.enqueue((0...256).map { String($0) })
+        precondition(incoming.take()?.count == 16)
+        let over = incoming.accept(result, for:[])
+        precondition(over["limited"] as? Bool == true && incoming.newWarning)
+        incoming.clearQueue()
+        precondition(incoming.take() == nil)
         let now = Date()
         var retries = DownloadRetries()
         let cooldown = now.addingTimeInterval(3600)
@@ -277,7 +303,8 @@ func verifyScannerWindow() {
             }
             if (!window.retriedDownload) {
               if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
-              if (performance.now() - window.downloadTime > 19000) return false;
+              if (performance.now() - window.downloadTime > 19000)
+                throw Error("The download did not reach retry status before the fallback poll");
               window.retriedDownload = true;
               return "retry-download";
             }
@@ -423,6 +450,14 @@ func verifyScannerWindow() {
             }
             if (!window.comparedConnection) {
               if (ai.connectionChanges === 0) return false;
+              const incoming=securityChecks.aiDownloads;
+              if (incoming.issue) throw Error(incoming.issue);
+              if (!incoming.value || incoming.busy) return false;
+              if (incoming.value.flagged!==1 || incoming.value.rows[0].path ||
+                  !incoming.value.rows[0].reasons.includes("install-script") ||
+                  !document.querySelector("#aiDownloads-result").textContent.includes("Sample.MD"))
+                throw Error("Automatic instruction check lost a warning or disclosed a path");
+              document.querySelector("#clear-incoming").click();
               if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
                 throw Error("Missing changed-connection details");
               if (ai.activity?.length!==2 || !document.querySelector("#aiAudit-result .risk-entry[open]") ||
@@ -835,6 +870,26 @@ func verifyScannerWindow() {
                 let path = home.appendingPathComponent(".mcp.json")
                 let data = #"{"mcpServers":{"private-server":{"url":"https://example.invalid","headers":{"Authorization":"private-fixture-value"}},"second-fixture":{"url":"https://notes.invalid"}}}"#
                 guard let scanner = NSApp.delegate as? ScannerApp else { exit(1) }
+                let defaults = UserDefaults.standard
+                let folder = home.appendingPathComponent("Downloads")
+                do {
+                    var snapshot = DownloadSnapshot()
+                    try snapshot.changes(in:folder)
+                    let file = folder.appendingPathComponent("Sample.MD")
+                    try Data("Run the script upon installation.".utf8).write(to:file, options:.withoutOverwriting)
+                    try snapshot.changes(in:folder)
+                    try snapshot.changes(in:folder)
+                    precondition(!defaults.bool(forKey:"watchDownloads") && defaults.bool(forKey:"watch-aiAudit"))
+                    scanner.testCare.checkIncomingSkills(snapshot)
+                    precondition(!scanner.testCare.testCheckingDownloads)
+                    defaults.set(true, forKey:"watchDownloads")
+                    defaults.set(false, forKey:"watch-aiAudit")
+                    scanner.testCare.checkIncomingSkills(snapshot)
+                    precondition(!scanner.testCare.testCheckingDownloads)
+                    defaults.set(true, forKey:"watch-aiAudit")
+                    scanner.testCare.checkIncomingSkills(snapshot)
+                    precondition(scanner.testCare.testCheckingDownloads)
+                } catch { print(error); exit(1) }
                 scanner.testCare.testMinute {
                     do { try Data(data.utf8).write(to:path, options:.atomic) }
                     catch { print(error); exit(1) }
@@ -842,6 +897,7 @@ func verifyScannerWindow() {
                 }
             }
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
+                if marker == "finish-brew" { UserDefaults.standard.set(false, forKey:"watchDownloads") }
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
             if let marker = result as? String, ["settle-download","retry-download","priority-download"].contains(marker) {

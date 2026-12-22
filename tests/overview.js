@@ -214,6 +214,68 @@
     reasons:["reported-skill-reference","reported-skill-source"]};
   const warning={...review,flagged:1,rows:[skill]};
   document.querySelector('[data-destination="overview"]').click();
+  const incoming={...warning,rows:[{name:"New notes.md",group:"Downloads",id:"opaque",flagged:true,reasons:["install-script"]}]};
+  respond("careProgress",{op:"aiDownloads",message:"Checking new downloads…"});
+  respond("careData",{op:"aiDownloads",value:incoming});
+  expect(title()==="Check a new download","An automatic download warning was hidden");
+  click("overview-action");
+  const arrived=q("aiDownloads-result");
+  expect(document.activeElement===arrived && arrived.textContent.includes("New notes.md") &&
+    !arrived.querySelector(".remedy"),"Automatic result lacks a safe review route");
+  take();
+  arrived.querySelector(".risk-entry button").click();
+  expect(take().some(r=>r.op==="revealReview" && r.review==="aiDownloads" && r.id==="opaque"),
+    "Automatic review was not bound to a native reference");
+  respond("careProgress",{op:"aiDownloads",message:"Checking another file…"});
+  expect(q("clear-incoming").disabled,"A pending check offered a clear action that could not run");
+  respond("careData",{op:"aiDownloads",value:incoming});
+  click("clear-incoming");
+  expect(take().some(r=>r.op==="clearIncoming"),"Missing session-only clear action");
+  respond("careIdle",{op:"aiDownloads",cleared:true});
+  expect(!arrived.textContent && !securityChecks.aiDownloads.value,"Cleared review was retained");
+  const assistants=(claude,codex)=>respond("careData",{op:"integrations",value:{
+    claude:"previous",codex:"installed",connections:{claude,codex}}});
+  const off={state:"off"}, configured={state:"configured"};
+  assistants(off,off);
+  document.querySelector('[data-destination="overview"]').click();
+  take();
+  click("open-assistant-checks");
+  expect(document.activeElement===q("assistant-checks") && q("assistant-codex").disabled &&
+    take().every(r=>r.op!=="connectAssistant"),"Opening setup changed settings or allowed stale actions");
+  assistants(off,off);
+  expect(q("assistant-hosts").textContent.includes("Instructions only") &&
+    q("incoming-status").textContent.includes("after they arrive"),"Instructions and automatic monitoring were confused");
+  respond("downloadStatus",{enabled:false,state:"off"});
+  expect(q("incoming-status").textContent.includes("Turn on Downloads"),"Disabled monitoring looked active");
+  respond("downloadStatus",{enabled:true,state:"ready"});
+  q("assistant-codex").focus();
+  click("assistant-codex");
+  const connect=take().find(r=>r.op==="connectAssistant");
+  expect(connect?.host==="codex" && connect.enabled && !!connect.requestID &&
+    q("assistant-claude").disabled,"Assistant setup skipped native approval or allowed duplicate actions");
+  respond("careIdle",{requestID:connect.requestID});
+  expect(q("assistant-codex").textContent==="Set up…" && document.activeElement===q("assistant-codex"),
+    "Cancelled setup looked active or lost focus");
+  click("assistant-codex");
+  respond("careIdle",{requestID:take().find(r=>r.op==="connectAssistant").requestID,connection:configured});
+  expect(q("assistant-hosts").textContent.includes("Restart Codex") && !q("assistant-hosts").textContent.includes("Test received ·"),
+    "Configured settings claimed a verified connection");
+  click("assistant-test");
+  click("assistant-refresh");
+  expect(take().some(r=>r.op==="integrations"),"Refresh skipped the assistant status");
+  assistants({state:"disabled"},{...configured,result:"test",date:checked});
+  expect(q("assistant-hosts").textContent.includes("Test received ·") && q("assistant-claude").disabled &&
+    q("assistant-test").parentElement.open,"Missing receipt or disabled hooks override");
+  click("assistant-codex");
+  const remove=take().find(r=>r.op==="connectAssistant");
+  expect(remove?.host==="codex" && remove.enabled===false,"Disconnect action changed the wrong host");
+  respond("careIdle",{requestID:remove.requestID,connection:off});
+  expect(!q("assistant-test") && !q("assistant-hosts").textContent.includes("Test received"),"Opt-out retained a receipt");
+  assistants({state:"paused"},{state:"unavailable"});
+  expect(!q("assistant-claude").disabled && q("assistant-claude").textContent==="Turn off…" &&
+    q("assistant-codex").disabled,"Paused settings cannot be removed, or unsafe settings can be overwritten");
+  assistants(off,off);
+  document.querySelector('[data-destination="overview"]').click();
   respond("careData",{op:"aiAudit",value:warning});
   expect(title()==="Check an AI skill","Home failed to surface a reported skill source");
   click("overview-action");

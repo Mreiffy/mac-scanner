@@ -15,7 +15,22 @@ Choose **Set up checks** on Home, review both checkboxes and choose **Turn on ch
 | AI updates delayed | Leave Mac Scanner running. It retries automatically. Wait to install new AI tools. Run the skill check again after the update. Virus scans check their own definitions separately. |
 | Check missed downloads | Check your connection and the threat updates first. Keep missed files closed and run **Quick scan** to check Downloads again. |
 
-To stop automatic checks, turn off the watches, **Open at login**, **Daily Quick Scan** and notifications in **Manage checks**. For daily app checks, use **Scanner → Mac Scanner updates**. You can still scan files manually. Switching between Simple and Advanced changes the view only.
+To stop background monitoring and scheduled scans, turn off the watches, **Open at login**, **Daily Quick Scan** and notifications in **Manage checks**. For daily app checks, use **Scanner → Mac Scanner updates**. You can still scan files manually. Switching between Simple and Advanced changes the view only.
+
+## Automatic skill checks
+
+**For downloads**, turn on **New downloads** and **Watch AI tools** under **Home → Manage checks**. Allow access to Downloads. You can close the window and keep working. Quitting stops both watches. **Open at login** helps them resume when you sign in. If Home shows **Check a new download**, choose **See downloads**. Keep that file closed. **Show in Finder** locates it. **Clear this list** only clears the current AI download results.
+
+**For Claude Code and local Codex**, set up each assistant once.
+
+1. In **AI security → Automatic skill checks**, choose **Set up…** next to the assistant. Confirm the change in the Mac dialog. **Instructions only** means the assistant has optional guidance and still needs this separate setup.
+2. Restart the assistant. Open `/hooks`. Review the Mac Scanner entry and approve it if prompted. Leave security prompts and other checks enabled.
+3. Ask the assistant to run `echo mac-scanner-check` in its shell. A working connection deliberately stops this harmless command. In Mac Scanner, choose **Refresh** and look for **Test received** with a new time. This confirms that request only.
+4. After setup, checks run on supported requests without a pasted link. If the assistant pauses, keep the skill closed and verify the source. A clean copy cannot authorize a new download. For an incomplete check, refresh protection, then try one public skill folder at a time.
+
+If the test prints normally, the assistant didn't send a usable check. Verify the local profile, version and hook permissions. Managed, custom or remote sessions may not support this. If settings are unavailable, do not replace the file or relax its permissions. Use **Check a skill link** or **Choose files or folders…** and ask your administrator about managed settings.
+
+**To stop** these checks, choose **Turn off…** for each assistant and restart it. Do this before moving or uninstalling the app. If the app was already moved, return it to its original Applications folder and disconnect it there. Closing Mac Scanner does not disable assistant checks. [See supported requests and screenshots](review-25/).
 
 ## Check a skill from a directory
 
@@ -27,7 +42,7 @@ To stop automatic checks, turn off the watches, **Open at login**, **Daily Quick
 
 [Vercel’s guidance](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh) says the analyzed Windows payload exits on macOS. Remove affected skills on your Mac. If the same skill was installed on Windows or Linux with access to a mounted Windows drive, follow the linked incident guidance for that machine. Use a clean device for account recovery. Future copies can behave differently.
 
-**Watch for changes** checks supported installed locations while Mac Scanner runs. For checks before installation, use the link checker or an assistant that calls the Mac Scanner skill. Other programs can still download or run code. Never open a suspicious file to test it.
+**Watch for changes** checks supported installed locations while Mac Scanner runs. Before installation, use an assistant connection you have tested or the link checker. Other programs can still download or run code. Never open a suspicious file to test it.
 
 ## If a local check needs attention
 

@@ -260,7 +260,7 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None, insta
             findings.add(reason)
 
 
-def inspect(data, path, media, rules, require_package, members=None, intel=None):
+def inspect(data, path, media, rules, require_package, members=None, intel=None, *, skill_archives_only=False):
     hits = set()
     if not zipfile.is_zipfile(io.BytesIO(data)):
         if require_package: raise Incomplete("complete_skill_zip_required")
@@ -280,6 +280,13 @@ def inspect(data, path, media, rules, require_package, members=None, intel=None)
     seen, directories, files = set(), set(), set()
     manifest = False
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        # A generic ZIP in Downloads isn't necessarily an AI package. Look only
+        # at the directory before deciding whether to read any member. Exact
+        # reported files still take precedence, even with a missing manifest.
+        if skill_archives_only and not hits and not any(
+                entry.filename.casefold().replace("\\", "/").split("/")[-1] == "skill.md"
+                for entry in bundle.infolist()):
+            return "other", 0, hits
         if len(bundle.infolist()) > 256: raise Incomplete("archive_member_limit")
         for entry in bundle.infolist():
             name = entry.orig_filename
@@ -363,11 +370,11 @@ def check_manifest(data, slug):
         raise Incomplete("skill_directory_unverified")
 
 
-def fetch_candidate(url, require_package, source=None, *, intel=None):
+def fetch_candidate(url, require_package, source=None, *, intel=None, fixed_source=False):
     listing = check_source(url, intel, listing=True)
     def download(target, limit):
         return fetch(target,limit,hosts=source["hosts"] if source is not None else None,
-                     intel=intel, fixed=listing is not None)
+                     intel=intel, fixed=fixed_source or listing is not None)
     parts = endpoint(url)
     segments = parts.path.strip("/").split("/")
     if source is not None:
@@ -464,7 +471,8 @@ def fetch_candidate(url, require_package, source=None, *, intel=None):
     return output.getvalue(), "skill.zip", "application/zip"
 
 
-def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False):
+def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False,
+              fixed_source=False):
     state = state or scanner.APP_DATA
     work = None
     try:
@@ -481,7 +489,7 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         # Untrusted names are only for direct, local display. Keep them out
         # of the assistant's JSON, even for a successful check.
         source = {} if details else None
-        data, path, media = fetch_candidate(url,require_package,source,intel=intel)
+        data, path, media = fetch_candidate(url,require_package,source,intel=intel,fixed_source=fixed_source)
         digest = hashlib.sha256(data).hexdigest()
         known = skill_guard.file_code(bytes.fromhex(digest))
         if known:

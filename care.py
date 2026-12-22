@@ -788,6 +788,9 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         from ai_activity import clear
         clear(state)
         return {"done":True}
+    if op == "aiDownloads":
+        from security_review import incoming_skills
+        return incoming_skills(state, HOME, req.get("paths"))
     if op in ("aiAudit", "aiSelection"):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")
@@ -823,7 +826,21 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         return {"version":rules["version"], "checked":now()}
     if op == "integrations":
         from skill_preflight import HOSTS, integration_status
-        return {host:integration_status(host) for host in HOSTS}
+        import assistant_config
+        values = {host:integration_status(host) for host in HOSTS}
+        values["connections"] = {host:assistant_config.status(HOME,host,state)[0] for host in HOSTS}
+        return values
+    if op in ("planConnection", "changeConnection"):
+        import assistant_config
+        host, enabled = req["host"], req["enabled"]
+        if host not in assistant_config.HOSTS or type(enabled) is not bool:
+            raise ValueError("Choose an assistant.")
+        if op == "planConnection":
+            status, token = assistant_config.status(HOME,host)
+            if status["state"] not in (("off",) if enabled else ("configured","paused")):
+                raise ValueError("Connection changed or unavailable. Refresh and check the original assistant settings.")
+            return {"token":token}
+        return assistant_config.change(HOME,state,host,enabled,req["token"])
     if op == "skillCheck":
         from skill_preflight import preflight
         return preflight(req["url"], require_package=req.get("package") is True, state=state, progress=progress, details=True)

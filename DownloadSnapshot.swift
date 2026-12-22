@@ -14,6 +14,20 @@ struct DownloadSnapshot {
     var needsConfirmation: Bool { !settling.isEmpty }
     private(set) var ready = [String]()
 
+    // Only pass files that have already settled. Ordinary large ZIPs don't
+    // wake the AI worker. Explicit skill files still get a size-limit notice.
+    var instructionFiles: [String] {
+        ready.filter { path in
+            let raw = (path as NSString).lastPathComponent
+            let name = raw.lowercased()
+            if name.hasSuffix(".zip") {
+                return name.contains("skill") || (previous?[raw]?.size ?? .max) <= 2 * 1024 * 1024
+            }
+            return name.hasSuffix(".md") || name.hasSuffix(".markdown") ||
+                name.hasSuffix(".skill") || name == "skills-lock.json"
+        }
+    }
+
     func isSettled(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
         return previous?[name] != nil && !settling.contains(name)

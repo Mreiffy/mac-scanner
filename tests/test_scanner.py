@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -835,6 +836,33 @@ class ScannerTests(unittest.TestCase):
             stream.write(json.dumps(request).encode() + b"\n")
             stream.seek(0)
             self.assertEqual(scanner.WindowCommands(stream).receive(), request)
+
+    def test_automatic_retry_can_reuse_the_window_session_after_an_update_failure(self):
+        home = self.root.resolve()
+        path = home/"Downloads/watch-test.txt"
+        path.parent.mkdir()
+        path.write_text("Fixture")
+        (home/"Library/Application Support/Mac File Scanner/history").mkdir(parents=True)
+        request = dict(scope="custom", automatic=True, paths=[str(path)])
+        frames = "".join(json.dumps(dict(request,id=str(uuid.uuid4())))+"\n" for _ in range(2))
+        worker = Path(__file__).with_name("window_worker.py")
+        # The native test advances the retry clock immediately. Its fixture
+        # must accept two frames even if the first process is still running.
+        result = subprocess.run([sys.executable,"-I","-B",str(worker),"--window-session"],
+            input=frames, text=True, capture_output=True, check=True, timeout=10,
+            env=dict(os.environ,HOME=str(home),CFFIXED_USER_HOME=str(home)))
+        reports = [json.loads(line)["report"] for line in result.stdout.splitlines()]
+        self.assertEqual([r["state"] for r in reports],["failed","finished"])
+        self.assertIn("definition_failure",reports[0])
+        self.assertEqual(reports[1]["checked"],1)
+        # Verify the production command loop also keeps both requests.
+        with tempfile.TemporaryFile() as stream, patch.object(Path,"home",return_value=home), \
+             patch.object(scanner,"run_scan",side_effect=reports) as run:
+            stream.write(frames.encode())
+            stream.seek(0)
+            self.assertEqual(scanner.window_session(stream,lambda _:None),0)
+            self.assertEqual(run.call_count,2)
+            self.assertTrue(all(call.kwargs["automatic"] for call in run.call_args_list))
 
     def test_window_engine_reuses_only_the_verified_unchanged_database(self):
         database = self.data / "definitions"

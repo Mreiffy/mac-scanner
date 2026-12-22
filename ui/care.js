@@ -219,7 +219,7 @@ function goCare(tab="review", jobID=null) {
   renderCare();
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
-  else if (tab === "skills") requestCare("integrations");
+  else if (tab === "skills") refreshConnections();
   else if (tab !== "startup" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
@@ -479,13 +479,132 @@ function skillLinkLabel(source) {
   }
   return host+" / "+(parts.pop() || "skill");
 }
+function updateIncomingStatus() {
+  const label=el("incoming-status");
+  if (!label) return;
+  const watch=overview.downloads;
+  const note=!securityChecks.aiAudit.enabled ? "Turn on watching to check Markdown and skill downloads." :
+    !watch.enabled ? "Turn on Downloads monitoring to check new Markdown and skill packages too." :
+    watch.state==="denied" ? "Allow Downloads access to check new files." :
+    watch.state==="ready" ? "Also checking new Markdown and skill packages after they arrive in Downloads." :
+      "Waiting for access to Downloads…";
+  textIfChanged(label,note);
+}
+function openConnections() {
+  goCare("skills");
+  const panel=el("assistant-checks");
+  panel.focus({preventScroll:true});
+  panel.scrollIntoView({block:"start"});
+}
+function refreshConnections() {
+  if (careJobs.has("integrations") || [...careJobs.values()].some(job=>job.op==="connectAssistant")) return;
+  requestCare("integrations");
+  renderAssistantConnections();
+}
+function assistantPanel() {
+  const panel=node("section","","assistant-checks");
+  panel.id="assistant-checks";
+  panel.tabIndex=-1;
+  panel.setAttribute("aria-labelledby","assistant-title");
+  const top=node("div","","assistant-header");
+  const title=node("h2","Automatic skill checks");
+  title.id="assistant-title";
+  const refresh=control("Refresh",refreshConnections,"text-button");
+  refresh.id="assistant-refresh";
+  refresh.setAttribute("aria-label","Refresh assistant connections");
+  top.append(title,refresh);
+  const hosts=node("div","","assistant-hosts");
+  hosts.id="assistant-hosts";
+  hosts.setAttribute("aria-live","polite");
+  const details=node("details","","assistant-help");
+  details.append(node("summary","What gets checked?"),
+    node("p","These checks run when a connected assistant sends a supported request, even after you quit Mac Scanner. Each request pauses before installation. Mac Scanner never installs a skill."),
+    node("p","The assistant shares proposed shell commands locally. Claude Code can also share web requests. Public skill checks may contact GitHub and refresh protection sources. Only the latest outcome and time are saved."),
+    node("p","Browsers, Terminal, cloud sessions and unsupported actions can bypass this check. A disabled or untrusted hook cannot protect you. Use Check a skill link if you’re unsure."));
+  panel.append(top,node("p","Pause supported install requests in your assistant and check the source before it runs.","assistant-intro"),hosts,details);
+  return panel;
+}
+const assistantOutcomes={
+  blocked:"Source or file blocked",reported:"Reported source paused",review:"Review needed",
+  publisher:"Confirm the publisher",unverified:"Source couldn’t be verified",checked:"Checked copy only · install paused",
+  incomplete:"Check incomplete",busy:"Update in progress · request paused",test:"Test received"
+};
+function renderAssistantConnections() {
+  const box=el("assistant-hosts");
+  if (!box) return;
+  const active=box.contains(document.activeElement) ? document.activeElement.id :
+    document.activeElement===document.body ? box.dataset.returnTo : "";
+  const expanded=box.querySelector(".assistant-test")?.open;
+  const changing=[...careJobs.values()].find(job=>job.op==="connectAssistant");
+  const reading=careJobs.has("integrations");
+  const refresh=el("assistant-refresh");
+  refresh.setAttribute("aria-disabled",String(reading || !!changing));
+  refresh.textContent=reading ? "Refreshing…" : "Refresh";
+  box.setAttribute("aria-busy",String(reading || !!changing));
+  box.replaceChildren();
+  for (const [host,name] of [["claude","Claude Code"],["codex","Codex"]]) {
+    const connection=integrations.connections?.[host];
+    const state=connection?.state;
+    const configured=state==="configured" || state==="paused";
+    const hasSkill=["previous","installed"].includes(integrations[host]);
+    const row=node("div","","assistant-row");
+    const copy=node("div","");
+    const subtitle=state==="paused" ? "Paused in Claude Code" :
+      state==="disabled" ? "Hooks are disabled in Claude Code" :
+      state==="unavailable" ? "Check the original assistant settings" :
+      configured ? "Configured" : state==="off" ? (hasSkill ? "Instructions only" : "Off") :
+        reading || !integrations[host] ? "Checking settings…" : "Settings unavailable";
+    const outcome=configured && assistantOutcomes[connection.result];
+    const title=node("div","","assistant-name");
+    title.append(node("strong",name),node("span",subtitle));
+    copy.append(title);
+    if (state==="configured") {
+      if (outcome) {
+        const status=node("p",outcome+" · "+stamp(connection.date));
+        status.dataset.warning=String(!["checked","test"].includes(connection.result));
+        copy.append(status);
+      } else copy.append(node("p","Restart "+name+". Open /hooks and approve Mac Scanner if prompted."));
+    }
+    const action=changing?.host===host ? "Waiting…" : configured ? "Turn off…" : "Set up…";
+    const button=control(action,()=>{
+      requestCare("connectAssistant",{host,enabled:!configured},"Checking the assistant settings…",name+" automatic checks");
+      renderAssistantConnections();
+    },configured ? "secondary" : "care-primary");
+    button.id="assistant-"+host;
+    button.setAttribute("aria-label",action+" "+name+" automatic skill checks");
+    button.disabled=reading || !!changing || !(configured || state==="off");
+    row.dataset.configured=String(state==="configured");
+    row.append(copy,button);
+    box.append(row);
+  }
+  if (Object.values(integrations.connections || {}).some(v=>v.state==="configured")) {
+    const check=node("details","","assistant-test");
+    check.open=!!expanded;
+    const prompt=node("p","Ask the assistant to run ");
+    prompt.append(node("code","echo mac-scanner-check"),document.createTextNode(" in its shell. Mac Scanner should stop this harmless command. Click Refresh to see “Test received”. If it runs normally, check /hooks in that assistant."));
+    const summary=node("summary","Test the connection");
+    summary.id="assistant-test";
+    check.append(summary,prompt);
+    box.append(check);
+  }
+  box.dataset.returnTo=active && el(active)?.disabled ? active : "";
+  if (active) el(active)?.focus({preventScroll:true});
+}
+window.addEventListener("focus",()=>{
+  if (!el("care").hidden && careTab==="skills") refreshConnections();
+});
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
-    "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
-    "Look for changes each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
+    "Review installed tools on this Mac or check a file, folder or link once.",
+    "Check installed AI tools each minute. Close the window to keep watching. Quit to stop.");
   const jump=control("Check a skill link",focusSkillForm,"secondary");
   jump.id="skill-jump";
   el("aiSelection-action").after(jump);
+  const downloads=node("p","");
+  downloads.id="incoming-status";
+  el("aiAudit-watch").previousElementSibling.append(downloads);
+  updateIncomingStatus();
+  el("aiAudit-result").before(assistantPanel());
   const heading=node("h2","Check before installing");
   heading.id="skill-heading";
   box.append(heading,node("p","Paste a public skills.sh link, GitHub skill folder, Markdown file or ZIP. Rankings can be faked.","meta"));
@@ -553,8 +672,8 @@ function renderSkillChecks(box) {
   results.id = "preflight-results";
   const actions = node("div","","row-actions");
   actions.id = "integrations";
-  box.append(form,results,node("h2","Connect your AI"),
-    node("p","Start a new session after installing. Your assistant has to call Mac Scanner before it installs a skill. Other apps and Terminal can still download files directly.","meta"),
+  box.append(form,results,node("h2","Assistant instructions"),
+    node("p","These optional instructions teach your assistant how to request a checked copy. Start a new session after installing them. Use Automatic skill checks above for supported requests to pause on their own.","meta"),
     actions,node("p","Mac Scanner discards the private copy unless you request a checked copy. A directory listing never authorizes an install.","meta"));
   renderIntegrations();
   updateSkillSubmit();
@@ -570,6 +689,7 @@ function updateSkillSubmit() {
   button.textContent = duplicate ? "Checking…" : "Check URL";
 }
 function renderIntegrations() {
+  renderAssistantConnections();
   const actions = el("integrations");
   if (!actions) return;
   actions.replaceChildren();
@@ -852,6 +972,13 @@ function receiveCare(e) {
   let message = e.message || "";
   let preflight;
   if (job.op === "skillCheck") updateSkillSubmit();
+  if (job.op==="connectAssistant") {
+    if (e.connection) {
+      integrations.connections={...integrations.connections,[job.host]:e.connection};
+      renderAssistantConnections();
+    } else if (e.event==="careError") refreshConnections();
+    else renderAssistantConnections();
+  }
   if (job.op==="aiQuarantine" && e.aiMoved) {
     ++revisions.vault;
     requestCare("overview",{},"Refreshing Quarantine…");

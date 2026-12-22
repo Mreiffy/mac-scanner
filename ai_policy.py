@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 # Never use content, server names, arguments, URLs or config values as reasons.
 # Rules are review signals. A legitimate integration can need these capabilities.
-VERSION = 5
+VERSION = 6
 CONFIGS = {".mcp.json", "mcp.json", "claude_desktop_config.json", "settings.json",
            "settings.local.json", "config.toml", "hooks.json", "config.json", "permissions.json"}
 EXTRA = {

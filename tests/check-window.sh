@@ -7,6 +7,7 @@ tmp="$(mktemp -d "$PWD/build/window.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Mac Scanner.app"
 ditto "build/Mac Scanner.app" "$app"
+/usr/bin/python3 -I -B tests/check_assistant_hook.py "$app"
 # No native bridge or system settings in the setup and permission tests.
 xcrun swift tests/check-overview.swift "$app/Contents/Resources/ui" tests/overview.js
 # A deterministic worker makes the real native launch, pipe and cancellation

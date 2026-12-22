@@ -63,6 +63,7 @@ find "$runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -name clamd -o -na
     while IFS= read -r -d '' binary; do codesign "${sign[@]}" "$binary"; done
 codesign "${sign[@]}" "$app/Contents/MacOS/CareHelper"
 codesign "${sign[@]}" "$app/Contents/MacOS/VerifyIndicators"
+codesign "${sign[@]}" "$app/Contents/MacOS/SkillCheck"
 codesign "${sign[@]}" "$app/Contents/MacOS/VerifiedInstaller"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict --all-architectures "$app"

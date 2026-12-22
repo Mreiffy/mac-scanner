@@ -5,6 +5,7 @@ const overview = {downloads:{}, login:{}, alerts:{}, app:{}, history:false};
 const watchControls = {aiAudit:"simple-ai-watch",startupAudit:"simple-startup-watch"};
 const pendingSetup = new Set();
 const registrationFailures = new Set();
+el("open-assistant-checks").onclick=openConnections;
 
 function openOverview() {
   showScreen("overview");
@@ -157,6 +158,7 @@ function updateSetting(event) {
     default: return false;
   }
   pendingSetup.delete(key);
+  if (key==="downloadStatus" || key==="aiAudit") updateIncomingStatus();
   el("check-notice").hidden=!registrationFailures.size && el("daily-help").hidden && el("login-help").hidden &&
     el("downloads-help").hidden && el("alerts-help").hidden;
   el("setup-again").disabled=!settingsKnown() || pendingSetup.size>0;
@@ -261,6 +263,17 @@ function renderOverview() {
       ai.issue ? "A previous check flagged an item. Check again before using it." : advice,
       "Open AI security",()=>goCare("skills"));
   }
+  const arrived=securityChecks.aiDownloads;
+  if (reviewWarning(arrived)) {
+    return attention("Check a new download",
+      arrived.issue || (arrived.value?.flagged ? "A download contains AI instructions that need review. Keep the file closed." :
+        "Some downloads couldn’t be checked for AI instructions. Keep them closed until you review them."),
+      "See downloads",()=>{
+        goCare("skills");
+        el("aiDownloads-result").focus({preventScroll:true});
+        el("aiDownloads-result").scrollIntoView({block:"start"});
+      });
+  }
   if (access) return attention("Allow Downloads access",
     "Checks are paused. Turn on Downloads Folder for Mac Scanner in Files & Folders, then come back.",
     "Open Files & Folders",allowDownloads);
@@ -348,7 +361,7 @@ window.receiveScanner=event=>{
   applyScannerEvent(event);
   // No timers, scan byte counters or per-file events drive the Home view.
   if (updateSetting(event) || ["scanStarted","scanError","result","downloadReport","scanQueue","error"].includes(event.event) ||
-      (event.event.startsWith("care") && (reviewPages[event.op] || ["definitionRefresh","ruleRefresh","indicatorRefresh"].includes(event.op)))) {
+      (event.event.startsWith("care") && (reviewPages[event.op] || ["aiDownloads","definitionRefresh","ruleRefresh","indicatorRefresh"].includes(event.op)))) {
     renderOverview();
   }
 };

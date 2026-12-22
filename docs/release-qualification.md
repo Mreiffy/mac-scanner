@@ -1,4 +1,12 @@
-# Mac Scanner 1.17.0 · build 24
+# Mac Scanner 1.18.0 · build 25
+
+[Automatic skill checks #50](https://github.com/Mreiffy/mac-scanner/issues/50) · [Staging review](review-25/) · [Owner review #47](https://github.com/Mreiffy/mac-scanner/pull/47)
+
+The direct app adds event-driven checks in Downloads and optional, independently approved assistant connections. Validate both architectures with isolated profiles. Check the opt-in and cancellation paths, receipt privacy, unrelated settings and hooks, opt-out and app removal. Use the harmless test request and the pinned public fixture. Verify that the pending command stays paused even after a successful inspection.
+
+Before distribution, verify the actual approval flow with current local Claude Code and Codex versions in disposable accounts, including a disabled or managed profile. Test Downloads consent, closing the window, quit, login, wake and notifications. Confirm the signed app survives an upgrade with the connection intact. Synthetic hook events and local signatures do not establish host trust or public release readiness.
+
+## Mac Scanner 1.17.0 · build 24
 
 [Reported skills #48](https://github.com/Mreiffy/mac-scanner/issues/48) · [Staging review](review-24/) · [Owner review #47](https://github.com/Mreiffy/mac-scanner/pull/47)
 

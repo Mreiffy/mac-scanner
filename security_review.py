@@ -13,6 +13,7 @@ import ai_activity
 import ai_indicators
 import ai_changes
 import ai_policy
+import assistant_config
 import scanner
 import shared_skills
 import skill_guard
@@ -49,7 +50,8 @@ def label(text):
 
 
 class Review:
-    def __init__(self, capture=False):
+    def __init__(self, capture=False, *, files_only=False):
+        self.files_only = files_only
         self.rows = []
         self.visited = self.total = self.checked = self.skipped = self.flagged = 0
         self.limited = False
@@ -162,6 +164,11 @@ class Review:
             self.add(group, path, {"unavailable"})
             return
         folder = stat.S_ISDIR(info.st_mode)
+        if self.files_only and folder:
+            # A settled file may have been replaced by a directory. An
+            # automatic request never authorizes a recursive folder read.
+            self.add(group, path, {"changed"})
+            return
         if folder and depth and not descend(path):
             return
         if not folder and not include(path):
@@ -194,7 +201,9 @@ class Review:
                 self.add(group, path, {"changed"})
                 return
             if not folder:
-                self.add(group, path, inspect(path, data, info))
+                reasons = inspect(path, data, info)
+                if reasons is not None:
+                    self.add(group, path, reasons)
         finally:
             os.close(fd)
 
@@ -229,14 +238,32 @@ def supporting_file(path, data, info):
     return None
 
 
-def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False, details=False):
-    review = Review(capture and selection is None)
+def incoming_skills(state, home, paths):
+    """Only settled, direct children supplied by the native Downloads monitor."""
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 16:
+        raise ValueError("Invalid download batch")
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.startswith("/") or "\0" in raw:
+            raise ValueError("Invalid download file")
+        path = Path(raw)
+        if (path.parent != home/"Downloads" or path.name.startswith(".") or
+                (path.suffix.casefold() not in {".md", ".markdown", ".skill", ".zip"} and
+                 path.name.casefold() != "skills-lock.json")):
+            raise ValueError("Invalid download location or type")
+    return review_ai(state, home, paths, incoming=True)
+
+
+def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False,
+              details=False, incoming=False):
+    review = Review(capture and selection is None, files_only=incoming)
     review.watch_settings(state, "ai-reference.json", "skill-rules.json", "ai-rule-check.json", ai_indicators.FILE)
     rules, source = local_rules(state)
     intel = ai_indicators.cached(state)
     package_evidence = {}
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
+    connections = {home.joinpath(*parts):host
+                   for host, parts in assistant_config.HOSTS.items()} if comparison else {}
 
     def inspect(path, data, info, shared=None):
         original = shared or path
@@ -253,14 +280,19 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
             comparison.links += 1
             servers.append((location, spec, risks, only))
 
-        if ext == ".zip" or data.startswith(skill_guard.ZIP_HEADER):
+        if ext == ".zip" or (incoming and ext == ".skill") or data.startswith(skill_guard.ZIP_HEADER):
             # A catalog digest remains useful even if the ZIP parser rejects
             # the container or an unsupported member prevents a full check.
             skill_guard.check_bytes(data, reasons)
             try:
-                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False, intel=reports)
+                scope, _, hits = sp.inspect(data, path.name, "application/zip", rules, incoming,
+                                            intel=reports, skill_archives_only=incoming and ext == ".zip")
+                if scope == "other" and not reasons:
+                    return None
                 reasons.update(hits)
             except (ValueError, OSError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error, OverflowError):
+                if reports:
+                    reports.check_bytes(data, reasons)
                 reasons.add("archive-incomplete")
         else:
             if ext not in sp.TEXT_FILES | {".mdc", ".rules", ".instructions"} or info.st_mode & 0o111:
@@ -269,6 +301,15 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                 reasons.add("opaque-content")
             names = [] if details and original.name.casefold() in skill_guard.LOCK_FILES else None
             sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports, names)
+            if "automatic-hooks" in reasons and path in connections:
+                # Both the structured and text rules see PreToolUse. Keep all
+                # other findings, including changes, and recheck the remainder.
+                other = assistant_config.without_own_hook(data,connections[path])
+                if other is not None:
+                    other_reasons = set()
+                    sp.check_text(other, rules, other_reasons, original.name)
+                    if "automatic-hooks" not in other_reasons:
+                        reasons.discard("automatic-hooks")
             if names:
                 package_evidence[str(path)] = {"installNames":names[:4], "moreInstalls":len(names)>4}
             if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:
@@ -291,7 +332,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         review.link_home = home
         roots = [(group, home/path) for group, paths in AI_LOCATIONS.items() for path in paths]
     else:
-        roots = [("Selection", Path(path)) for path in selection]
+        roots = [("Downloads" if incoming else "Selection", Path(path)) for path in selection]
     for group, root in roots:
         review.scan([(group, root)], inspect, optional=selection is None)
         if review.limited:
