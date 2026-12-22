@@ -264,12 +264,16 @@ function renderOverview() {
   if (noAlerts) return attention("Allow notifications",
     "To see warnings when this window is closed, allow notifications and choose a banner or alert in Settings.",
     "Open Notifications",allowAlerts);
-  if (downloads.enabled && downloads.unchecked) return attention("Check missed downloads",
-    "Some downloads still haven’t been checked. Keep them closed and run a quick scan to check Downloads again.",
-    active ? "View scan" : "Run quick scan",quickScan);
   if (updateFailed && !updating) return attention("An update didn’t finish",
     "Some threat information could be out of date. Check your connection and review when to try again.",
     "Review updates",definitions);
+  if (downloads.enabled && downloads.unchecked) {
+    if (!active && last?.scope==="quick" && partial(last)) return attention("Review missed downloads",
+      "The quick scan didn’t cover everything. See what was missed before trying again.","View report",latest);
+    return attention("Check missed downloads",
+      "Some downloads still haven’t been checked. Keep them closed and run a quick scan to check Downloads again.",
+      active ? "View scan" : "Run quick scan",quickScan);
+  }
   if (historyIncomplete) return attention("History is incomplete","Some earlier results couldn’t be loaded. Check the available reports.",
     "Open history",()=>showHistory());
   const ai=securityChecks.aiAudit;

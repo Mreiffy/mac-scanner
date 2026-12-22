@@ -513,8 +513,14 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             self.canLendEngine = event["engineReady"] as? Bool == true
                             self.prioritizeDownloads()
                         }
-                        self.send(event)
                         if event["event"] as? String == "result" {
+                            var result = event
+                            if let rechecked = result.removeValue(forKey:"recheckedDownloads") as? [Int],
+                               self.watchesDownloads, !self.cancelRequested,
+                               self.retries.resolveManualCheck(rechecked) {
+                                self.sendDownloadStatus()
+                            }
+                            self.send(result)
                             self.recoverPriority()
                             self.worker = nil
                             if let report = event["report"] as? [String:Any], let notice = ProtectionNotice.scan(report),
@@ -530,7 +536,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                             self.sendHistory()
                             self.sendDefinitionHealth()
                             self.advanceQueue()
-                        }
+                        } else { self.send(event) }
                     }
                 }
             }
@@ -735,6 +741,10 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         do {
             var message: [String:Any] = ["id":scan.id, "scope":scan.scope, "paths":scan.paths]
             if scan.automatic { message["automatic"] = true }
+            else if watchesDownloads && !retries.exhausted.isEmpty {
+                let missed = retries.beginManualCheck()
+                if !missed.isEmpty { message["recheckDownloads"] = missed }
+            }
             if keepReady { message["keepReady"] = true }
             var request = try JSONSerialization.data(withJSONObject:message)
             request.append(10)

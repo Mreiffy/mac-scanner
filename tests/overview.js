@@ -112,7 +112,11 @@
   respond("appUpdateStatus",{...app,daily:true});
   respond("downloadStatus",{enabled:true,state:"ready",unchecked:2});
   expect(title()==="Check missed downloads","Exhausted retries hidden");
+  respond("history",{items:[{...report,skipped:1}]});
+  expect(title()==="Review missed downloads","Repeated incomplete scan offered no explanation");
+  respond("history",{items:[report]});
   respond("downloadStatus",{enabled:true,state:"ready"});
+  expect(title()==="Checks are on","Resolved download warning remained visible");
   respond("alertStatus",{requested:false,enabled:false});
   respond("schedule",{enabled:false,approval:true});
   respond("careProtection",{op:"aiAudit",enabled:false});

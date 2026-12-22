@@ -109,11 +109,20 @@ func verifyScannerWindow() {
         }
         retries.failed([item.path],queued:[],after:nil,now:now)
         precondition(retries.exhausted == [item.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        var checked = retries
+        precondition(checked.beginManualCheck() == [item.path])
+        precondition(!checked.resolveManualCheck([1]) && checked.exhausted == [item.path])
+        precondition(checked.beginManualCheck() == [item.path])
+        precondition(checked.resolveManualCheck([0]) && checked.exhausted.isEmpty)
+        precondition(retries.beginManualCheck() == [item.path])
         try Data("Replacement".utf8).write(to:item)
         try watcher.changes(in:folder)
         precondition(retries.collect(watcher,now:cooldown).isEmpty)
         try watcher.changes(in:folder)
         precondition(retries.collect(watcher,now:cooldown) == [item.path] && retries.exhausted.isEmpty)
+        for _ in 0..<4 { retries.failed([item.path],queued:[],after:nil,now:now) }
+        precondition(!retries.resolveManualCheck([0]) && retries.exhausted == [item.path])
+        retries.forget([item.path])
         retries.failed([item.path,other.path],queued:[],after:cooldown,now:now)
         retries.forget([other.path]) // A cancelled batch stays cancelled.
         try FileManager.default.removeItem(at:item)

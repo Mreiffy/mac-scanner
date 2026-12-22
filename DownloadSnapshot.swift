@@ -62,9 +62,27 @@ struct DownloadRetries {
     private(set) var pending = Set<String>()
     private(set) var exhausted = Set<String>()
     private(set) var retryAt: Date?
+    private var manualChecks = [String:Int]()
+
+    // Only an outstanding download at the start of this scan can be resolved
+    // by its result. Replacement, removal and a new watch invalidate the index.
+    mutating func beginManualCheck() -> [String] {
+        let paths = exhausted.sorted()
+        manualChecks = Dictionary(uniqueKeysWithValues:paths.enumerated().map { ($1,$0) })
+        return paths
+    }
+
+    mutating func resolveManualCheck(_ indices: [Int]) -> Bool {
+        let completed = Set(indices)
+        let paths = manualChecks.compactMap { completed.contains($0.value) ? $0.key : nil }
+        manualChecks.removeAll()
+        forget(paths)
+        return !paths.isEmpty
+    }
 
     mutating func forget<S: Sequence>(_ paths: S) where S.Element == String {
         for path in paths {
+            manualChecks[path] = nil
             attempts[path] = nil
             pending.remove(path)
             exhausted.remove(path)
