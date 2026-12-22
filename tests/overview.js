@@ -214,6 +214,23 @@
     reasons:["reported-skill-reference","reported-skill-source"]};
   const warning={...review,flagged:1,rows:[skill]};
   document.querySelector('[data-destination="overview"]').click();
+  const incoming={...warning,rows:[{name:"New notes.md",group:"Downloads",id:"opaque",flagged:true,reasons:["install-script"]}]};
+  respond("careProgress",{op:"aiDownloads",message:"Checking new downloads…"});
+  respond("careData",{op:"aiDownloads",value:incoming});
+  expect(title()==="Check a new download","An automatic download warning was hidden");
+  click("overview-action");
+  const arrived=q("aiDownloads-result");
+  expect(document.activeElement===arrived && arrived.textContent.includes("New notes.md") &&
+    !arrived.querySelector(".remedy"),"Automatic result lacks a safe review route");
+  take();
+  arrived.querySelector(".risk-entry button").click();
+  expect(take().some(r=>r.op==="revealReview" && r.review==="aiDownloads" && r.id==="opaque"),
+    "Automatic review was not bound to a native reference");
+  click("clear-incoming");
+  expect(take().some(r=>r.op==="clearIncoming"),"Missing session-only clear action");
+  respond("careIdle",{op:"aiDownloads",cleared:true});
+  expect(!arrived.textContent && !securityChecks.aiDownloads.value,"Cleared review was retained");
+  document.querySelector('[data-destination="overview"]').click();
   respond("careData",{op:"aiAudit",value:warning});
   expect(title()==="Check an AI skill","Home failed to surface a reported skill source");
   click("overview-action");

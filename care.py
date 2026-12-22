@@ -788,6 +788,9 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         from ai_activity import clear
         clear(state)
         return {"done":True}
+    if op == "aiDownloads":
+        from security_review import incoming_skills
+        return incoming_skills(state, HOME, req.get("paths"))
     if op in ("aiAudit", "aiSelection"):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")

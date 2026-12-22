@@ -260,7 +260,7 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None, insta
             findings.add(reason)
 
 
-def inspect(data, path, media, rules, require_package, members=None, intel=None):
+def inspect(data, path, media, rules, require_package, members=None, intel=None, *, skill_archives_only=False):
     hits = set()
     if not zipfile.is_zipfile(io.BytesIO(data)):
         if require_package: raise Incomplete("complete_skill_zip_required")
@@ -280,6 +280,13 @@ def inspect(data, path, media, rules, require_package, members=None, intel=None)
     seen, directories, files = set(), set(), set()
     manifest = False
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        # A generic ZIP in Downloads isn't necessarily an AI package. Look only
+        # at the directory before deciding whether to read any member. Exact
+        # reported files still take precedence, even with a missing manifest.
+        if skill_archives_only and not hits and not any(
+                entry.filename.casefold().replace("\\", "/").split("/")[-1] == "skill.md"
+                for entry in bundle.infolist()):
+            return "other", 0, hits
         if len(bundle.infolist()) > 256: raise Incomplete("archive_member_limit")
         for entry in bundle.infolist():
             name = entry.orig_filename

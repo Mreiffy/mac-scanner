@@ -482,7 +482,7 @@ function skillLinkLabel(source) {
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
     "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
-    "Look for changes each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
+    "Check installed AI tools each minute. With Downloads monitoring on, also check new Markdown and skill packages after they arrive. Close the window to keep watching. Quit to stop. Selected folders are checked once.");
   const jump=control("Check a skill link",focusSkillForm,"secondary");
   jump.id="skill-jump";
   el("aiSelection-action").after(jump);

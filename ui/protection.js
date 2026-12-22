@@ -3,6 +3,7 @@
 const securityChecks = {
   startupAudit: {label:"Startup & add-ons", button:"Review this Mac", watch:true},
   aiAudit: {label:"Installed AI tools", button:"Check this Mac", watch:true},
+  aiDownloads: {label:"AI checks in Downloads"},
   aiSelection: {label:"Selected files", button:"Choose files or folders…"}
 };
 el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
@@ -89,7 +90,7 @@ function localActivity(entries) {
   for (const [op,state] of Object.entries(securityChecks)) {
     const open=()=>{
       goCare(op==="startupAudit" ? "startup" : "skills");
-      const target=el(op+(state.busy ? "-action" : "-result"));
+      const target=el(op+(state.busy && state.button ? "-action" : "-result"));
       target?.focus({preventScroll:true});
       target?.scrollIntoView({block:"nearest"});
     };
@@ -225,20 +226,24 @@ function reviewAdvice(row,code) {
 }
 function renderReviewResult(box,op,previousCount) {
   const state=securityChecks[op], value=state.value;
+  const incoming=op==="aiDownloads";
   const followup=op==="aiAudit" && el("ai-followup");
   const refocus=followup && followup.contains(document.activeElement);
   if (followup) followup.replaceChildren();
   if (state.issue) box.append(node("p",state.issue,"report-warning"));
-  if (!value) return;
+  if (!value || (incoming && !value.checked && !reviewWarning(state))) return;
   const panel=node("section","","protection-result");
   panel.dataset.warning=String(reviewWarning(state));
-  panel.append(node("strong",(state.issue ? "Previous result · " : "")+state.label+" · "+reviewHeadline(value)));
+  const headline=incoming && !reviewWarning(state) ? "No instruction warnings" : reviewHeadline(value);
+  panel.append(node("strong",(state.issue ? "Previous result · " : "")+state.label+" · "+headline));
   const gaps=reviewGaps(value);
-  const summary=[value.checked+" checked"];
+  const summary=[value.checked+(incoming ? " checked this session" : " checked")];
   if (gaps || !value.supporting) summary.push(gaps+" incomplete");
   if (value.supporting) summary.push(value.supporting+" outside text review");
-  summary.push(stamp(value.finished));
+  if (value.finished) summary.push(stamp(value.finished));
   panel.append(node("p",summary.join(" · "),"meta"));
+  if (incoming && reviewWarning(state))
+    panel.append(node("p","Keep these files closed. Check the publisher and the full skill before you use it. Nothing was installed or removed.","meta"));
   const gap = value.rows.find(r=>r.partial && !r.supporting);
   if (op==="aiAudit" && gaps && gap && !state.issue) {
     const remaining=gaps+(gaps===1 ? " item still needs a check" : " items still need a check");
@@ -283,8 +288,10 @@ function renderReviewResult(box,op,previousCount) {
     if (value.canSave && !state.issue) panel.append(control(value.reference ? "Replace comparison…" : "Save comparison…",
       ()=>send("care",{op,saveReference:true}),"text-button"));
   }
-  if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
-  if (value.flagged && (op!=="aiAudit" || !value.changes) && !reviewSignal(value))
+  if (value.limited) panel.append(node("p",incoming ?
+    "Some checks or reports were incomplete. Choose the affected downloads to check them again. This list holds up to 64 warnings." :
+    "Review limit reached. Choose smaller folders to finish checking.","report-warning"));
+  if (!incoming && value.flagged && (op!=="aiAudit" || !value.changes) && !reviewSignal(value))
     panel.append(node("p","A legitimate tool may need these permissions. Check its source before enabling it.","meta"));
   let shown=0, rows=value.rows;
   const more=control("Show more",()=>append(),"text-button");
@@ -360,6 +367,11 @@ function renderReviewResult(box,op,previousCount) {
   }
   do { append(); } while (shown<previousCount && shown<rows.length);
   panel.append(list,more);
+  if (incoming) {
+    const clear=control("Clear this list",()=>send("care",{op:"clearIncoming"}),"text-button");
+    clear.id="clear-incoming";
+    panel.append(clear);
+  }
   box.append(panel);
 }
 function reviewSignal(value) {
@@ -449,10 +461,13 @@ function updateSecurity(op) {
     card.dataset.warning=String(reviewWarning(state));
   }
   const action=el(op+"-action"), result=el(op+"-result");
-  if (!action || !result) return;
-  action.textContent=state.busy ? "Cancel check" : state.button;
-  action.onclick=()=>state.busy ? send("care",{op:"cancelReview",review:op}) : runLocalCheck(op);
-  action.setAttribute("aria-busy",String(!!state.busy));
+  if (!result) return;
+  if (action) {
+    action.textContent=state.busy ? "Cancel check" : state.button;
+    action.onclick=()=>state.busy ? send("care",{op:"cancelReview",review:op}) : runLocalCheck(op);
+    action.setAttribute("aria-busy",String(!!state.busy));
+  }
+  if (op==="aiDownloads") result.setAttribute("aria-busy",String(!!state.busy));
   const toggle=el(op+"-watch");
   if (toggle && state.watch) {
     const replacement=monitorButton(op);
@@ -507,7 +522,7 @@ function protectionPanel(box, ops, title, description, monitoring) {
   row.append(copy,button);
   card.append(row);
   box.append(card);
-  for (const key of ops) {
+  for (const key of (op==="aiAudit" ? ["aiDownloads",...ops] : ops)) {
     const result=node("div","");
     result.id=key+"-result";
     result.tabIndex=-1;
@@ -518,6 +533,7 @@ function protectionPanel(box, ops, title, description, monitoring) {
 }
 function receiveSecurity(event) {
   const state=securityChecks[event.op];
+  if (event.cleared) state.value=null;
   if (event.historyCleared && state.value) {
     state.value.activity=[];
     state.value.activityIssue=false;

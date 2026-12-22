@@ -1,6 +1,74 @@
 import AppKit
 import Darwin
 
+// Session-only results. A later clean download must not hide a warning for a
+// different file. File paths never leave native code for WebKit or history.
+struct IncomingSkills {
+    private var waiting = [String]()
+    private var rows = [[String:Any]]()
+    private var checked = 0
+    private var limited = false
+    private var overflow = false
+    private var lastCheck: String?
+    private(set) var files = [String:URL]()
+    private(set) var newWarning = false
+
+    mutating func enqueue(_ paths: [String]) {
+        var queued = Set(waiting)
+        for path in paths where queued.insert(path).inserted {
+            guard waiting.count < 256 else { overflow = true; break }
+            waiting.append(path)
+        }
+    }
+
+    mutating func take() -> [String]? {
+        guard !waiting.isEmpty else { return nil }
+        // At most 16 x 2 MiB in one review. Let other tasks run between batches.
+        let next = Array(waiting.prefix(16))
+        waiting.removeFirst(next.count)
+        return next
+    }
+
+    mutating func clearQueue() { waiting.removeAll(); overflow = false }
+    mutating func failed() { limited = true }
+
+    mutating func accept(_ report: [String:Any], for paths: [String]) -> [String:Any] {
+        let batch = Set(paths)
+        let before = limited
+        if overflow { limited = true; overflow = false }
+        if report["limited"] as? Bool == true { limited = true }
+        else {
+            files = files.filter { !batch.contains($0.value.path) }
+            let remaining = files
+            rows.removeAll { remaining[$0["id"] as? String ?? ""] == nil }
+        }
+        let count = report["checked"] as? Int ?? 0
+        checked += count
+        var added = [[String:Any]]()
+        for var row in report["rows"] as? [[String:Any]] ?? [] {
+            guard let path = row.removeValue(forKey:"path") as? String, batch.contains(path)
+                else { limited = true; continue }
+            let id = UUID().uuidString
+            files[id] = URL(fileURLWithPath:path)
+            row["id"] = id
+            added.append(row)
+        }
+        if count > 0 || !added.isEmpty {
+            lastCheck = report["finished"] as? String
+            if (report["indicators"] as? [String:Any])?["status"] as? String != "current" { limited = true }
+        }
+        rows.insert(contentsOf:added, at:0)
+        while rows.count > 64 {
+            if let id = rows.removeLast()["id"] as? String { files[id] = nil }
+            limited = true
+        }
+        newWarning = !added.isEmpty || (limited && !before)
+        return ["rows":rows, "checked":checked, "limited":limited, "finished":lastCheck ?? "",
+                "flagged":rows.filter { $0["flagged"] as? Bool == true }.count,
+                "skipped":rows.filter { $0["partial"] as? Bool == true }.count]
+    }
+}
+
 final class CareController {
     private static func bundleIdentity() -> [UInt64]? {
         let bundle = Bundle.main
@@ -18,7 +86,8 @@ final class CareController {
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
     private static let feeds: Set<String> = ["definitionRefresh", "ruleRefresh", "indicatorRefresh"]
-    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations", "secureDownload"]).union(localChecks).union(feeds)
+    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations", "secureDownload", "aiDownloads"]).union(localChecks).union(feeds)
+    private var incoming = IncomingSkills()
     private struct DownloadOffer {
         let id = UUID().uuidString
         let name: String
@@ -69,6 +138,39 @@ final class CareController {
     }
 
     var hasEnabledWatches: Bool { monitors.contains(where:watching) }
+
+    private var watchesSkillsInDownloads: Bool {
+        !closing && !removingSelf && watching("aiAudit") && UserDefaults.standard.bool(forKey:"watchDownloads")
+    }
+
+    func checkIncomingSkills(_ snapshot: DownloadSnapshot) {
+        guard watchesSkillsInDownloads else { return }
+        incoming.enqueue(snapshot.instructionFiles)
+        nextIncomingBatch()
+    }
+
+    func stopIncomingSkills() {
+        incoming.clearQueue()
+        if let proc = jobs["aiDownloads"] {
+            cancelledJobs.insert("aiDownloads")
+            if proc.isRunning { proc.terminate() }
+        }
+    }
+
+    private func nextIncomingBatch() {
+        let key = "aiDownloads"
+        guard watchesSkillsInDownloads, !pending.contains(key), let batch = incoming.take() else { return }
+        automatic.insert(key)
+        pending.insert(key)
+        emit(["event":"careProgress","message":"Checking new downloads for AI instructions…"], for:key)
+        query(["op":key, "paths":batch], key:key) { result in
+            guard self.watchesSkillsInDownloads else { self.emit(["event":"careIdle"], for:key); return }
+            let value = self.incoming.accept(result, for:batch)
+            self.reviewFiles[key] = self.incoming.files
+            self.emit(["event":"careData", "value":value], for:key)
+            if self.incoming.newWarning && (!NSApp.isActive || !self.window.isVisible) { self.watchAlert?(.ai) }
+        }
+    }
 
     // One deadline for all watches and feeds. With the watches disabled there
     // is no minute timer. An in-flight refresh schedules its next check on exit.
@@ -126,6 +228,8 @@ final class CareController {
     }
 
     #if SCANNER_UI_TEST
+    var testCheckingDownloads: Bool { pending.contains("aiDownloads") }
+
     func testMinute(_ after: (() -> Void)? = nil) {
         let original = snapshots["aiAudit"]
         precondition(original != nil)
@@ -184,6 +288,7 @@ final class CareController {
         }
         send(tagged)
         if finished {
+            if key == "aiDownloads" { nextIncomingBatch() }
             if Self.feeds.contains(key) { scheduleProtection() }
             if recheck.remove(key) != nil && watching(key) { runMonitor(key) }
             didFinish?()
@@ -191,6 +296,12 @@ final class CareController {
     }
 
     private func failure(_ message: String, for key: String) {
+        if key == "aiDownloads" {
+            incoming.failed()
+            if watchesSkillsInDownloads && (!NSApp.isActive || !window.isVisible) { watchAlert?(.ai) }
+            emit(["event":"careError", "message":"A download couldn’t be checked for AI instructions. Keep it closed and choose it in AI security."], for:key)
+            return
+        }
         emit(["event":"careError", "message":message], for:key)
     }
 
@@ -262,7 +373,7 @@ final class CareController {
                 self.jobs.removeValue(forKey:key)
                 if interactive { try? writer.close() }
                 if self.cancelledJobs.remove(key) != nil {
-                    if interactive {
+                    if interactive || key == "aiDownloads" {
                         self.emit(["event":"careIdle"],for:key)
                     } else if self.skillChecks.contains(key) {
                         self.emit(["event":"careIdle", "message":"Skill check cancelled."], for:key)
@@ -321,6 +432,15 @@ final class CareController {
 
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
+        // The page cannot supply paths to the automatic read-only worker.
+        if op == "aiDownloads" { return }
+        if op == "clearIncoming" {
+            guard !pending.contains("aiDownloads") else { return }
+            incoming = IncomingSkills()
+            reviewFiles["aiDownloads"] = nil
+            send(["op":"aiDownloads","event":"careIdle","cleared":true])
+            return
+        }
         if op == "discardDownload" {
             guard !publishingDownload, let proc = jobs["secureDownload"], proc.isRunning,
                   cancelledJobs.insert("secureDownload").inserted else { return }
@@ -359,6 +479,7 @@ final class CareController {
             guard let key = body["review"] as? String, monitors.contains(key),
                   let enabled = body["enabled"] as? Bool else { return }
             UserDefaults.standard.set(enabled, forKey:"watch-" + key)
+            if key == "aiAudit" && !enabled { stopIncomingSkills() }
             snapshots[key] = nil
             recheck.remove(key)
             send(["event":"careProtection", "op":key, "enabled":enabled])

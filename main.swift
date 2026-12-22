@@ -354,6 +354,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard let enabled = body["enabled"] as? Bool else { return }
             guard enabled != watchesDownloads else { sendDownloadStatus(); return }
             UserDefaults.standard.set(enabled, forKey:"watchDownloads")
+            if !enabled { care.stopIncomingSkills() }
             activeDownloads = nil
             priorityDownloads = nil
             lastDownloadCheck = nil
@@ -568,6 +569,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let waiting = retries.pending.count, failed = retries.exhausted.count
         downloadAccess = snapshot != nil
         if let snapshot = snapshot {
+            // Don't wait for ClamAV updates or rescan the same batch on an
+            // antivirus retry. The AI pass reads only local files and reports.
+            if !snapshot.ready.isEmpty { care.checkIncomingSkills(snapshot) }
             let ready = retries.collect(snapshot,now:now)
             if !ready.isEmpty { queueDownloads(ready); return }
         }
