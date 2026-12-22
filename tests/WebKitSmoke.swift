@@ -303,7 +303,8 @@ func verifyScannerWindow() {
             }
             if (!window.retriedDownload) {
               if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
-              if (performance.now() - window.downloadTime > 19000) return false;
+              if (performance.now() - window.downloadTime > 19000)
+                throw Error("The download did not reach retry status before the fallback poll");
               window.retriedDownload = true;
               return "retry-download";
             }
