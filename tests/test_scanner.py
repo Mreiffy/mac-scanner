@@ -711,6 +711,21 @@ class ScannerTests(unittest.TestCase):
                                 priority=lambda req:scanner.priority_downloads(req,None,order.append))
         self.assertEqual(order,["settled",{"event":"downloadReport","id":"batch"}])
 
+    def test_priority_worker_keeps_the_eight_file_limit(self):
+        paths = [Path.home()/"Downloads"/f"sample-{i}.txt" for i in range(9)]
+        engine = object()
+        results = []
+        with patch.object(scanner, "run_scan", return_value={"state":"finished"}) as run:
+            for count in (0, 8, 9):
+                command = {"batch":str(count), "priorityDownloads":[str(p) for p in paths[:count]]}
+                scanner.priority_downloads(command, engine, results.append)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[:2], ("custom", paths[:8]))
+        self.assertIs(run.call_args.kwargs["borrowed"], engine)
+        self.assertTrue(run.call_args.kwargs["automatic"])
+        self.assertEqual([(r["id"], "report" in r) for r in results],
+                         [("0", False), ("8", True), ("9", False)])
+
     def test_before_opening_is_independent_and_never_expands_a_selection(self):
         self.data.mkdir()
         item = self.files / "example.txt"
