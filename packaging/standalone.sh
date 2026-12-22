@@ -93,6 +93,7 @@ if [[ $mode == --release ]]; then
     codesign --verify --strict "$image"
     spctl --assess --type open --context context:primary-signature "$image"
     mv "$image" build/
+    echo "Signed image ready for $arch. Verify the pair with packaging/prepare_downloads.py before publication."
 else
     dest=${SCANNER_LOCAL_OUTPUT:-"build/local-$arch"}
     mkdir -p "$dest"

@@ -1,5 +1,9 @@
 # Mac Scanner
 
+**[Get Mac Scanner for your Mac](docs/download.md)** · [Official releases](https://github.com/Mreiffy/mac-scanner/releases) · [Help](docs/support.md)
+
+For a point-and-click installation, use the disk image for your Mac listed in a stable release. If there are no releases or only source files, please wait for the signed installer. You don’t need a developer tool or a command to install a published version.
+
 A local malware scanner and maintenance app for macOS, with a native window, a botanical interface, and reviewable file actions. Choose a Quick scan, a Full scan, or individual files and folders. Before every scan, the app asks FreshClam to update ClamAV’s official threat definitions. It starts inspecting files only after FreshClam confirms the daily, main, and bytecode databases.
 
 ![Mac Scanner Home with setup, scan choices and the status of each check](docs/review-23/simple-960.png)
@@ -224,7 +228,7 @@ The Mac build also exercises the native WebKit bridge, Trash, and care worker on
 
 On each target architecture, `packaging/standalone.sh --local` builds an ad-hoc-signed app for local testing. The build verifies the download hashes for the upstream Python runtime and ClamAV package. The app uses its bundled workers and ClamAV certificate directory. Homebrew is optional for Mac care’s cask management.
 
-For distribution, set `DEVELOPER_ID_APPLICATION` to the Developer ID Application identity and `NOTARY_PROFILE` to a valid notarytool keychain profile. Run `packaging/standalone.sh --release` on each architecture. It tests the bundled engine, signs with the hardened runtime, and notarizes and staples the app and disk image. Publish the two DMGs under a matching `v<version>` tag with the corresponding upstream source archives and their licenses. The update menu recognizes the generated asset names. Publishing requires the maintainer’s signing identity and Apple notarization credentials.
+For distribution, follow the [owner’s release checklist](docs/direct-release.md). Build and notarize on both architectures. Verify the pair, review the generated download links and include the corresponding upstream source archives and licenses. The checks never create tags or publish a release.
 
 For a harmless end-to-end detection check, use the standard [EICAR antivirus test file](https://www.eicar.org/download-anti-malware-testfile/), select it in a custom scan, and confirm that the result names the test signature. The [ClamAV documentation](https://docs.clamav.net/) describes the detection engine and its limits.
 
