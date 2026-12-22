@@ -5,6 +5,7 @@ const overview = {downloads:{}, login:{}, alerts:{}, app:{}, history:false};
 const watchControls = {aiAudit:"simple-ai-watch",startupAudit:"simple-startup-watch"};
 const pendingSetup = new Set();
 const registrationFailures = new Set();
+el("open-assistant-checks").onclick=openConnections;
 
 function openOverview() {
   showScreen("overview");
@@ -157,6 +158,7 @@ function updateSetting(event) {
     default: return false;
   }
   pendingSetup.delete(key);
+  if (key==="downloadStatus" || key==="aiAudit") updateIncomingStatus();
   el("check-notice").hidden=!registrationFailures.size && el("daily-help").hidden && el("login-help").hidden &&
     el("downloads-help").hidden && el("alerts-help").hidden;
   el("setup-again").disabled=!settingsKnown() || pendingSetup.size>0;

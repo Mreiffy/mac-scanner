@@ -467,7 +467,11 @@ function updateSecurity(op) {
     action.onclick=()=>state.busy ? send("care",{op:"cancelReview",review:op}) : runLocalCheck(op);
     action.setAttribute("aria-busy",String(!!state.busy));
   }
-  if (op==="aiDownloads") result.setAttribute("aria-busy",String(!!state.busy));
+  if (op==="aiDownloads") {
+    result.setAttribute("aria-busy",String(!!state.busy));
+    const clear=el("clear-incoming");
+    if (clear) clear.disabled=!!state.busy;
+  }
   const toggle=el(op+"-watch");
   if (toggle && state.watch) {
     const replacement=monitorButton(op);

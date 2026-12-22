@@ -96,7 +96,7 @@ main:has(#overview:not([hidden]), #home:not([hidden]), #care:not([hidden])) #che
 #automatic-scans .text-button { padding: 5px 0 0; display: block; }
 #automatic-scans .text-button::before { content: none; }
 #automatic-scans [role=switch] { flex: none; }
-#automatic-scans .automatic-option:has(.text-button:not([hidden])) [role=switch] { color: #8d4317; background: #fff6e8; }
+#automatic-scans .automatic-option:has(.text-button:not([hidden],#open-assistant-checks)) [role=switch] { color: #8d4317; background: #fff6e8; }
 #guided-setup {
   color: var(--ink); width: min(518px,94vw); max-height: calc(100vh - 28px);
   padding: 0; border: 0; background: white; border-radius: 16px; box-shadow: 0 18px 80px #12241f45;
