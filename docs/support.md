@@ -2,6 +2,9 @@
 
 ## If a local check needs attention
 
+- **AI security** distinguishes unreadable items from routine supporting files. Choose **See why** to open the first unresolved item. Check its original location and settings before using the tool. A coverage warning alone does not establish an infection. Linked helpers, images and caches can be checked separately by selecting the original folder in **Scanner**.
+- **Battery use** depends on active scans and enabled watches. An unchanged AI or startup watch normally compares metadata once per minute and rereads files after 30 minutes. A manual check or wake also rereads files. The last review time can stay unchanged while a watch is working. Use the menu bar shield to see enabled monitors. Quitting stops monitoring. Turning off a watch stops those checks and leaves other watches active.
+
 - **Threat definitions** shows what was checked and when. Use **Refresh protection** to retry. Leave the app running for periodic updates. A ClamAV service cooldown can delay retries even if you click again. If a signed AI report is missing or stale, existing local warnings still matter. Retry before keeping any skill.
 - **Check a download** uses a private copy. Use a direct public file link, without private tokens. Review the displayed source before saving. The copy expires after five minutes. If an item with the same name already exists, Mac Scanner leaves it alone. The separate Downloads watch starts after arrival.
 - **Mac Scanner updates** shows the installed app version and last release check. “No public release yet” means no stable release was published for the app to compare. Local builds need a manual update even when all protection data is current. On an eligible signed build, turn off **Install on quit** to require confirmation for every release.
