@@ -22,6 +22,17 @@ The screenshots show the direct app's WebKit content with example settings and r
 | Change one setting | ![Individual settings](settings-960.png) | ![Compact settings](settings-610.png) |
 | Open the full scanner | ![Advanced](advanced-960.png) | ![Compact Advanced](advanced-610.png) |
 
+## When a threat update fails
+
+The [original panel](https://github.com/Mreiffy/mac-scanner/commit/4e63356e8dcae3e83ff322b1532895ffdba93c47) could focus a button below the window. [Issue #43](https://github.com/Mreiffy/mac-scanner/issues/43) moves the [action and retry advice](https://github.com/Mreiffy/mac-scanner/commit/328323de324f583adf861478a056defc1ee2a1e3) above technical details. These are two views of the same sample network error in build 23.
+
+| Shortcut | Before | After |
+| --- | --- | --- |
+| Home → Review updates, 610 × 402 | ![Compact window with the retry action below the visible area](updates/before-review-610.png) | ![Compact window with refresh and connection advice](updates/after-review-610.png) |
+| Advanced → Threat definitions, 960 × 616 | ![Previous details before the refresh action](updates/before-advanced-960.png) | ![Refresh action above database details](updates/after-advanced-960.png) |
+
+The [WebKit checks](https://github.com/Mreiffy/mac-scanner/commit/c754695ce11b95d66349cb1e26cc0aa19a5b23e0) run at both sizes. They also check the menu bar shortcut, long messages, service cooldowns, recovery and focus on progress when an update is running. Only pressing **Refresh protection** requests a refresh. The provider can require a wait before the next attempt.
+
 ## Where the existing controls went
 
 | Workflow | Simple | Advanced |
