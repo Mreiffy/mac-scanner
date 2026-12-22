@@ -117,8 +117,6 @@ main:has(#overview:not([hidden]), #home:not([hidden]), #care:not([hidden])) #che
 }
 @media (prefers-reduced-motion: no-preference) {
   #overview:not([hidden]) .folder { transform-origin: center bottom; animation: folder-settle 360ms cubic-bezier(.22,.7,.25,1); }
-  #guided-setup[open] { animation: reveal-setup 175ms ease-out; }
-  @keyframes reveal-setup { from { opacity: 0; transform: translateY(5px); } }
 }
 @media (max-width: 930px) {
   .topbar { gap: 10px; }

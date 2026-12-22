@@ -19,6 +19,7 @@
     finished:checked,links:0,findings:[],issues:[],roots:[],definitions:{checked,versions:{daily:"12345"}}};
   const app={daily:false,installed:"1.16.0",status:"never",eligible:false,onQuit:false};
   const review={checked:1,skipped:0,flagged:0,rows:[],finished:checked};
+  respond("enginePolicy",{enabled:false});
   respond("history",{items:[]});
   respond("definitionHealth",{value:{missing:["daily"]}});
   respond("appUpdateStatus",app);
@@ -30,12 +31,17 @@
   expect(title()==="Set up your Mac" && !q("overview-action").disabled,"Setup missing");
   click("overview-action");
   expect(q("guided-setup").open && document.activeElement===q("setup-title"),"Dialog focus");
+  expect(getComputedStyle(q("guided-setup")).opacity==="1" && q("setup-enable").offsetWidth>0,
+    "The consent dialog must be visible even if WebKit suspends animations");
   click("setup-cancel");
   expect(!q("guided-setup").open && !take().length,"Cancel sent a request");
   click("more-tools");
   expect(q("more-tools").getAttribute("aria-expanded")==="true","More tools did not open");
   click("advanced-mode");
   expect(!q("home").hidden && q("advanced-mode").getAttribute("aria-pressed")==="true","Advanced view");
+  click("inspect-engine");
+  expect(document.activeElement===q("keep-ready") && q("keep-ready").getAttribute("aria-checked")==="false",
+    "Engine link changed the memory policy");
   click("simple-mode");
   const modes=take();
   expect(!q("overview").hidden && modes.length===2 && modes.every(r=>r.action==="interfaceMode") &&
