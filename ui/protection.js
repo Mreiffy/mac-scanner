@@ -217,6 +217,8 @@ function aiConnections(entry,row,valid) {
   entry.append(list,more,node("p","These settings describe possible access. Publisher and actual access are unknown. Disable unfamiliar connections in the AI app and restart it.","meta"));
 }
 function reviewAdvice(row,code) {
+  if (code==="reported-skill-source" && (row.installNames || row.group==="Skill installs"))
+    return "An install record points to a source reported in the skills.sh attack. If the skill is still installed, stop tasks using it and remove it from your AI app.";
   if (code==="config-unreadable" && !["MCP","Selection"].includes(row.group))
     return "We couldn’t read these settings. Leave the tool off until you’ve checked its settings in "+row.group+".";
   return localReasons[code] || checkReasons[code] || "Review this item manually.";
@@ -329,7 +331,7 @@ function renderReviewResult(box,op,previousCount) {
       if (row.installNames?.length) {
         const names=node("p","Listed in this install record · ");
         names.append(node("bdi",row.installNames.join(", ")+(row.moreInstalls?" and more":"")));
-        entry.append(names,node("p","Use your AI app to remove any affected skills still installed. Keep the record so you can check what happened.","meta"));
+        entry.append(names,node("p","Keep the record. It can remain after removal and doesn’t show whether a skill ran.","meta"));
       }
       appendPackages(entry,row);
       if (op==="aiAudit") {
@@ -384,7 +386,7 @@ function reviewPriority(state) {
     else if (code==="reported-skill-reference") title="Avoid this link";
     else if (code==="install-script" || code==="packed-script") title="Pause before running scripts";
     const match=row.packageMatches?.find(p=>code==="reported-package" ? p.version : !p.version);
-    advice=checkReasons[code];
+    advice=reviewAdvice(row,code);
     if (match && code==="reported-package")
       advice="This file mentions "+packageLabel(match)+", a version reported as harmful by threat.cafe. Don’t install this version.";
     else if (match && code==="reported-package-name")

@@ -651,7 +651,7 @@ function findingRow(item, index, report) {
   else if (status === "quarantined") advice = "This file is isolated. Leave it in Quarantine unless you’ve verified it’s safe.";
   else if (status) advice = "This is the original scan result. The action is recorded above.";
   if (/\beicar\b/i.test(item.reason)) advice = "This match is for the EICAR antivirus test signature. " + advice;
-  if (item.reason?.startsWith("AI skill ·")) advice = "If you already installed this skill, quit the AI app and check AI security. " + advice;
+  if (item.reason?.startsWith("AI skill ·")) advice = "If you already installed this skill, stop tasks using it and open AI security. " + advice;
   row.append(node("p", advice, "finding-advice"));
 
   if (saved) {

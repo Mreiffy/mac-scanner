@@ -256,7 +256,7 @@ function renderOverview() {
   const flagged=reviewSignal(ai.value);
   if (flagged) {
     const code=skillSignal(flagged.reasons);
-    const advice=code ? checkReasons[code] : "An installed tool matches a security report. Check the details before using it.";
+    const advice=code ? reviewAdvice(flagged,code) : "An installed tool matches a security report. Check the details before using it.";
     return attention(code ? "Check an AI skill" : "Review an AI tool",
       ai.issue ? "A previous check flagged an item. Check again before using it." : advice,
       "Open AI security",()=>goCare("skills"));

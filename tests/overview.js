@@ -246,9 +246,18 @@
   const held=submitLink("review_required",["confirm-skill-publisher"]);
   expect(held.textContent.includes("Confirm the publisher") && !held.textContent.includes("No known matches"),
     "Directory listed a trusted result");
+  held.querySelector("button").click();
+  expect(document.activeElement===url && !take().some(r=>r.op==="skillCheck"),"Publisher action followed an unverified link");
+  edit("https://skills.sh/another/paper-kit/notes");
   const blocked=submitLink("blocked",["reported-skill-source"]);
   expect(blocked.textContent.includes("Source blocked") && blocked.textContent.includes("Don’t use the skill"),
     "Missing blocked source advice");
+  expect(blocked.textContent.includes("another/paper-kit") && q("preflight-results").lastElementChild.textContent.includes("example/paper-kit"),
+    "Cloned names made two publishers look identical");
+  blocked.querySelector("button").click();
+  expect(take().filter(r=>r.op==="aiAudit").length===1 && document.activeElement===q("aiAudit-action"),
+    "Reported source action did not request a local check");
+  respond("careData",{op:"aiAudit",value:review});
   edit("https://example.org/notes.md");
   expect(!pkg.disabled && !pkg.checked && q("skill-notice").hidden && !url.hasAttribute("aria-describedby"),
     "Directory setting leaked to a different link");

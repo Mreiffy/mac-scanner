@@ -404,7 +404,7 @@ function renderCare() {
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
-  "reported-skill-source":"This source was reported in the skills.sh attack. Don’t use the skill. If it’s installed, quit the AI app and remove the skill there.",
+  "reported-skill-source":"This source was reported in the skills.sh attack. Don’t use the skill. If it’s installed, stop any tasks using it and remove it from your AI app.",
   "reported-skill-related":"Researchers listed this repository for review. Don’t install from it until you can confirm the publisher.",
   "reported-skill-file":"This matches a file JFrog analyzed in the skills.sh attack. Stop using the skill and remove it from your AI app.",
   "reported-skill-archive":"This ZIP matches a listing in the reported campaign. Keep it closed. If you used it, check your installed tools.",
@@ -413,7 +413,7 @@ const checkReasons = {
   "reported-skill-record":"An install record matches a reported download. Check the skill in your AI app. This record alone can’t tell you if it ran.",
   "reported-skill-reference":"This file mentions a source linked to the skills.sh incident. Don’t follow that link. A mention alone doesn’t mean anything ran.",
   "reported-repository-reference":"This file mentions a repository with a release flagged by threat.cafe. Verify the exact version before using it.",
-  "confirm-skill-publisher":"Find the publisher’s own website and confirm the GitHub owner and repository. Check that exact GitHub folder before installing.",
+  "confirm-skill-publisher":"Find the skill on the publisher’s own website. Compare the GitHub owner and repository below, then check the original folder link.",
   "install-script":"The skill asks you to run a setup script. Leave it off until you understand what the script does.",
   "packed-script":"A helper includes signs of unpacking and running hidden code. Don’t run it until it has been reviewed.",
   use_skill_check:"Use AI security to check the skill link. A directory page doesn’t contain the whole skill.",
@@ -466,6 +466,18 @@ function skillSignal(reasons) {
 function focusSkillForm() {
   el("skill-link").focus({preventScroll:true});
   el("skill-heading").scrollIntoView({block:"start"});
+}
+function skillLinkLabel(source) {
+  // Copied listings can have the exact same name. Include the owner on each
+  // card, even if a source was blocked before downloading metadata.
+  const host=source.hostname.replace(/\.+$/,"");
+  const parts=source.pathname.split("/").filter(Boolean);
+  if (["skills.sh","www.skills.sh"].includes(host) && parts.length===3 &&
+      parts.every(p=>/^[A-Za-z0-9_.-]{1,100}$/.test(p))) {
+    const [owner,repo,skill]=parts;
+    return host+" / "+(owner==="site" ? repo : owner+"/"+repo)+" / "+skill;
+  }
+  return host+" / "+(parts.pop() || "skill");
 }
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
@@ -524,7 +536,7 @@ function renderSkillChecks(box) {
     let source;
     try { source = new URL(url.value); } catch { error("Enter a public HTTPS URL."); return; }
     if (source.protocol !== "https:" || source.username || source.password) { error("Enter a public HTTPS URL without credentials."); return; }
-    const label = source.hostname + " / " + (source.pathname.split("/").filter(Boolean).pop() || "skill");
+    const label = skillLinkLabel(source);
     syncPackage();
     requestCare("skillCheck",{url:url.value,package:pkg.checked},"Checking the source for " + label + "…",label);
     updateSkillSubmit();
@@ -541,7 +553,9 @@ function renderSkillChecks(box) {
   results.id = "preflight-results";
   const actions = node("div","","row-actions");
   actions.id = "integrations";
-  box.append(form,results,node("h2","Connect your AI"),node("p","Start a new agent session after installing. The skill checks a private copy on this Mac and discards it unless you request a checked copy.","meta"),actions);
+  box.append(form,results,node("h2","Connect your AI"),
+    node("p","Start a new session after installing. Your assistant has to call Mac Scanner before it installs a skill. Other apps and Terminal can still download files directly.","meta"),
+    actions,node("p","Mac Scanner discards the private copy unless you request a checked copy. A directory listing never authorizes an install.","meta"));
   renderIntegrations();
   updateSkillSubmit();
   renderPreflightResults();
@@ -681,6 +695,19 @@ function renderPreflightResults() {
       if (value.source?.tree) details.append(node("p","GitHub tree · "+value.source.tree,"path-detail"));
       card.append(details);
     } else if (value.indicators?.status==="current") card.append(node("p",advisorySummary(value.indicators),"meta"));
+    if (onlyPublisher) {
+      card.append(control("Enter publisher link",()=>{
+        focusSkillForm();
+        el("skill-link").select();
+      },"text-button"));
+    } else if (warning?.startsWith("reported-skill-")) {
+      card.append(control("Check installed skills",()=>{
+        const action=el("aiAudit-action");
+        action.focus({preventScroll:true});
+        action.scrollIntoView({block:"center"});
+        runLocalCheck("aiAudit");
+      },"secondary"));
+    }
     results.append(card);
   }
 }
@@ -847,7 +874,7 @@ function receiveCare(e) {
     if (e.value.rule_version) {
       feedStatus.set("ruleRefresh","current");
       displayRefreshStatus();
-      ruleStatus = "AI rules v" + e.value.rule_version + " · Verified for this check";
+      ruleStatus = "AI rules v" + e.value.rule_version + " · Checked " + stamp(new Date().toISOString());
       el("rules-note").textContent = ruleStatus;
       el("rules-note").dataset.warning = "false";
       if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
