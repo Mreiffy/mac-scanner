@@ -1,4 +1,8 @@
-# Mac Scanner 1.13.0 · build 20
+# Mac Scanner 1.14.0 · build 21
+
+See the [build 21 review](review-21/) for background work, installed AI coverage, before-and-after images and verification steps for [#32](https://github.com/Mreiffy/mac-scanner/issues/32) and [#33](https://github.com/Mreiffy/mac-scanner/issues/33). The prior measurements below apply to the builds named in each section. A local test signature does not qualify this build for public distribution.
+
+## Mac Scanner 1.13.0 · build 20
 
 This is a candidate for owner review. The direct Mac app and the sandboxed Fernwatch development build have different capabilities. Neither has independent antivirus certification.
 

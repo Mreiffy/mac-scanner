@@ -400,6 +400,38 @@ func verifyScannerWindow() {
             }
             if (ai.activity.length || document.querySelector("#ai-history")) return false;
             if (!ai.savedReference || !ai.flagged) throw Error("Clearing erased comparison or warnings");
+            // Exercise the review filters in the real web view without writing
+            // synthetic files to the installed-tools comparison or history.
+            const panel=document.querySelector("#aiAudit-result"), banner=document.querySelector("#ai-priority");
+            const shared={id:"shared",group:"Test",name:"SKILL.md",skill:"Notes",shared:true,reasons:["reference-only"]};
+            const asset={id:"art",group:"Test",name:"icon.png",partial:true,supporting:true,reasons:["image-asset"]};
+            const gap={id:"gap",group:"Test",name:"settings.json",partial:true,reasons:["config-unreadable"]};
+            const sample={finished:ai.finished,checked:1,skipped:1,supporting:1,sharedDocuments:1,
+                          sharedSkills:1,connectionCount:0,rows:[shared,asset]};
+            const demo=value=>{securityChecks.aiAudit.value=value;updateSecurity("aiAudit");};
+            demo(sample);
+            if (!banner.hidden || reviewWarning(securityChecks.aiAudit) || !panel.textContent.includes("1 shared skill checked"))
+              throw Error("Routine supporting item triggered an alert");
+            panel.querySelector('[data-filter="shared"]').click();
+            if (panel.querySelectorAll(".risk-entry").length!==1 || panel.querySelector(".remedy"))
+              throw Error("Unsafe shared action or filter");
+            const missing={...sample,skipped:2,rows:[shared,asset,gap]};
+            demo(missing);
+            if (banner.hidden || !banner.textContent.includes("settings.json")) throw Error("Missing a new coverage gap");
+            banner.querySelector("button").click();
+            if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary'))
+              throw Error("Incomplete item did not get focus");
+            demo({...missing,unchangedReview:true});
+            if (!banner.hidden || !panel.querySelector(".coverage-gaps") || !reviewWarning(securityChecks.aiAudit))
+              throw Error("Identical gap repeated the alert or erased the warning");
+            panel.querySelector('[data-filter="support"]').click();
+            const match={...shared,id:"reported",flagged:true,reasons:["reported-package"]};
+            demo({...missing,flagged:1,unchangedReview:true,rows:[asset,match,gap]});
+            if (banner.hidden || !banner.textContent.includes("Review before using")) throw Error("Reported match hidden");
+            banner.querySelector("button").click();
+            if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary'))
+              throw Error("Previous filter hid a reported match");
+            demo(ai);
             if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();
             window.audited = true;
           }

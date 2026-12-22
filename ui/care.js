@@ -666,7 +666,7 @@ function advisorySummary(value) {
   if (!value?.version) return "AI package reports unavailable. Local instruction checks still work.";
   const last=value.checked ? " · Checked "+stamp(value.checked) : "";
   const warning=value.expired ? "Expired · " : value.status!=="current" ? "Update needed · " : "";
-  return warning+"threat.cafe v"+value.version+" · "+value.count.toLocaleString()+" file signatures"+last;
+  return warning+"threat.cafe v"+value.version+" · "+value.count.toLocaleString()+(value.count===1 ? " file signature" : " file signatures")+last;
 }
 function showIndicators(value) {
   const warning=value?.status!=="current";
