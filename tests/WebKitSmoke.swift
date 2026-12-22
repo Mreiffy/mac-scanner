@@ -446,6 +446,13 @@ func verifyScannerWindow() {
             if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary') ||
                 !panel.querySelector('.package-matches')?.textContent.includes('sample-package 1.2.3'))
               throw Error("Previous filter hid a reported match");
+            const nameOnly={...match,reasons:["reported-package-name"],
+                            packageMatches:[{name:"sample-other",registry:"pypi"}]};
+            demo({...sample,flagged:1,rows:[asset,nameOnly]});
+            if (banner.hidden || !banner.textContent.includes("sample-other (PyPI) without a specific version") ||
+                panel.textContent.includes("1.2.3") ||
+                !panel.querySelector(".package-matches")?.textContent.includes("No version specified"))
+              throw Error("Name-only warning suggested an unverified version");
             demo(ai);
             if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();
             window.audited = true;
