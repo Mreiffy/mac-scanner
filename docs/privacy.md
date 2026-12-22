@@ -26,6 +26,16 @@ Reported campaign sources and fingerprints are bundled with the app and matched 
 
 While you opt into watching installed AI tools, Mac Scanner keeps the last 30 distinct summaries on this Mac. Each includes times, counts, coverage, rule version and warning categories. One combined fingerprint lets the app skip repeated results. This history omits file and connection names, paths, addresses, instructions and credentials. Turn off the watch to stop recording. In AI security, check this Mac, expand **Change history on this Mac** and choose **Clear history** to remove the summaries. A separate receipt stores when the AI rule feed was last checked successfully and a fingerprint of those rules.
 
+## Automatic skill checks
+
+The direct Mac app uses its existing Downloads monitor when both **New downloads** and **Watch AI tools** are on. It reads supported files in place on this Mac. The AI download warning list is held in memory until cleared or the app quits. The ordinary malware scan keeps its own reports. Notification text omits filenames.
+
+Opening AI security reads the status of supported local assistant settings. Choosing **Set up…** and confirming adds a command to the assistant’s user settings, `~/.claude/settings.json` or `~/.codex/hooks.json`. The assistant controls trust. A connected assistant can start Mac Scanner’s local helper even when the window and app are closed. The assistant supplies a tool event that may contain sensitive text. The helper passes only the relevant tool type and proposed shell command or Claude Code web address to its checker through a local pipe. It does not run that command or read the conversation transcript.
+
+For a supported literal skill request, Mac Scanner can contact GitHub for the public repository, folder or document, and contact its normal rule, report and malware update services. This can disclose owner, repository, ref and path information to GitHub. A repository name in a public-style install command can identify a private project. Avoid putting secrets in paths or commands. Use local file selection for private material. Mac Scanner does not send the whole tool event, credentials or command line to these services. It does not forward the assistant’s authentication headers.
+
+The helper saves only the most recent result category and time per assistant in the local app data folder. It returns a short fixed explanation to the assistant when it pauses an action. The assistant may keep its own activity history. Choosing **Turn off…** removes the matching command and clears its local receipt. It does not delete a separately installed instruction skill or change the assistant’s own trust settings.
+
 ## Network connections
 
 **Check a download** contacts the public URL you enter and any eligible redirect destinations. Avoid sensitive URLs, credentials and signed private links. A private temporary copy stays on this Mac during inspection. No download URL or content is added to scanner history. A file is placed in Downloads only after confirmation. A separate Downloads monitor, if enabled, can subsequently scan it and create a normal local report.
