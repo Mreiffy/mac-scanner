@@ -29,6 +29,12 @@
   respond("alertStatus",{requested:false,enabled:false});
   for (const op of ["aiAudit","startupAudit"]) respond("careProtection",{op,enabled:false});
   expect(title()==="Set up your Mac" && !q("overview-action").disabled,"Setup missing");
+  const delayed={status:"retry",delay:900};
+  const current={status:"current",version:1,count:20,checked};
+  respond("careData",{op:"indicatorRefresh",value:delayed});
+  expect(title()==="Set up your Mac" && q("summary-updates").textContent.includes("Before first scan") &&
+    !q("feed-alert").hidden,"An AI feed delay blocked setup or hid missing definitions");
+  respond("careData",{op:"indicatorRefresh",value:current});
   click("overview-action");
   expect(q("guided-setup").open && document.activeElement===q("setup-title"),"Dialog focus");
   expect(getComputedStyle(q("guided-setup")).opacity==="1" && q("setup-enable").offsetWidth>0,
@@ -140,6 +146,37 @@
   respond("definitionHealth",{value:definitions});
   expect(title()==="Checks are on","Verified settings did not recover");
   expect(q("refresh-advice").hidden && !q("refresh-advice").textContent,"Outdated retry advice after recovery");
+  respond("careData",{op:"indicatorRefresh",value:delayed});
+  expect(title()==="AI updates delayed" && q("overview-note").textContent.includes("Wait to install") &&
+    q("overview-note").textContent.includes("automatically") && q("summary-updates").textContent.includes("AI"),
+    "AI delay confused with antivirus failure");
+  click("overview-action");
+  expect(!q("feed-alert").hidden && q("refresh-status").textContent.includes("AI") &&
+    q("health-status").textContent.includes("Last verified") && visibleWithinWorkspace(refresh),
+    "Missing source and retry detail");
+  click("advanced-mode");
+  click("simple-mode");
+  expect(title()==="AI updates delayed","Mode switch lost a feed delay");
+  respond("downloadStatus",{enabled:true,state:"denied"});
+  expect(title()==="Allow Downloads access","AI delay hid a permission problem");
+  respond("downloadStatus",{enabled:true,state:"ready",unchecked:1});
+  expect(title()==="Check missed downloads","AI delay hid missed downloads");
+  respond("downloadStatus",{enabled:true,state:"ready"});
+  respond("history",{items:[{...report,detections:1}]});
+  expect(title()==="Review flagged files","AI delay hid a detection");
+  respond("history",{items:[report]});
+  respond("definitionHealth",{value:{success:{checked:"2020-01-01T00:00:00Z"},missing:[]}});
+  expect(title()==="Check for updates","AI delay hid outdated virus definitions");
+  respond("definitionHealth",{value:{...definitions,failure:{message:"network unavailable"}}});
+  expect(title()==="An update didn’t finish" && !q("refresh-status").textContent.includes("AI"),
+    "Mixed failures appeared to affect AI alone");
+  respond("definitionHealth",{value:definitions});
+  respond("careError",{op:"ruleRefresh"});
+  respond("careData",{op:"indicatorRefresh",value:current});
+  expect(title()==="AI updates delayed","Rule failure lost when reports recovered");
+  respond("careData",{op:"ruleRefresh",value:current});
+  expect(title()==="Checks are on" && q("feed-alert").hidden && !q("refresh-status").textContent.includes("AI"),
+    "AI warning persisted after both sources recovered");
   respond("history",{items:[report,{...report,id:"older",detections:1,older:true}]});
   expect(title()==="Review flagged files","Last clean result hid an outstanding detection");
   respond("history",{items:[report]});

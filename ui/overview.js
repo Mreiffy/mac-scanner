@@ -201,8 +201,8 @@ function renderOverview() {
   const missing=!!health?.missing?.length || !health?.success?.checked;
   const verified=Date.parse(health?.success?.checked);
   const stale=!missing && (!Number.isFinite(verified) || Date.now()-verified>86400000 || verified>Date.now()+300000);
-  const feedFailed=[...feedStatus.values()].includes("retry");
-  const updateFailed=!!health?.failure || feedFailed;
+  const aiDelayed=aiUpdateDelayed();
+  const updateFailed=!!health?.failure || feedStatus.get("definitionRefresh")==="retry";
   const access=downloads.enabled && downloads.state==="denied";
   const needsLogin=login.approval || schedule.approval;
   const noAlerts=alerts.requested && !alerts.enabled;
@@ -227,8 +227,9 @@ function renderOverview() {
     noAlerts ? allowAlerts : ()=>manageChecks("protection-alerts"),noAlerts);
   summaryRow("updates",updating ? "Checking…" : updateFailed ? "Retry needed" :
     !health ? "Unavailable" : missing ? health.success ? "Missing" : "Before first scan" :
-    stale ? "Check again" : "Verified "+new Date(verified).toLocaleDateString(undefined,{month:"short",day:"numeric"}),
-    definitions,!updating && (updateFailed || stale || !health || (missing && health.success)));
+    stale ? "Check again" : aiDelayed ? "AI update delayed" :
+    "Verified "+new Date(verified).toLocaleDateString(undefined,{month:"short",day:"numeric"}),
+    definitions,!updating && (updateFailed || aiDelayed || stale || !health || (missing && health.success)));
   const appFailed=["failed","invalid","rateLimited","deferred","wrongMac"].includes(app.status);
   summaryRow("app",appFailed ? "Check details" : app.status==="available" ? "Update ready" :
     app.status==="checking" ? "Checking…" : app.daily ? "Daily" : "Off",()=>manageChecks("release-check"),appFailed);
@@ -315,6 +316,12 @@ function renderOverview() {
         "See details",()=>goCare(tab));
     }
   }
+  // Only separate the AI delay after confirming recent virus definitions and
+  // surfacing any findings, missed files or permission issues above.
+  if (aiDelayed) return attention("AI updates delayed",
+    "Virus definitions were checked "+stamp(health.success.checked)+
+    ". Mac Scanner will retry automatically. Wait to install new AI tools until the update finishes.",
+    "Review updates",definitions);
   if (!last) return showWelcome("Automatic checks set up","Ready for a first scan",
     "Run a quick scan now or leave it for the next daily check at 9 AM.","Run quick scan",quickScan);
   if (appFailed) return attention("Check for a new version",
