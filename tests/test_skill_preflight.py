@@ -197,6 +197,12 @@ class PreflightTests(unittest.TestCase):
             dest = Path(sp.install_integration("codex")["path"])
             self.assertEqual(sp.integration_status("codex"), "installed")
             self.assertEqual(sp.install_integration("codex")["path"],str(dest))
+            previous = b"Earlier stock instructions"
+            dest.write_bytes(previous)
+            with patch.object(sp,"PREVIOUS_INTEGRATION",hashlib.sha256(previous).hexdigest()):
+                self.assertEqual(sp.integration_status("codex"),"previous")
+                with self.assertRaises(ValueError): sp.install_integration("codex")
+                self.assertEqual(dest.read_bytes(),previous)
             dest.write_text("existing customized content")
             self.assertEqual(sp.integration_status("codex"), "different")
             with self.assertRaises(ValueError): sp.install_integration("codex")

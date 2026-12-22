@@ -247,7 +247,7 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None, insta
     if intel:
         intel.check_text(text, findings)
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
-    skill_guard.text_signals(normalized, findings)
+    skill_guard.text_signals(normalized, findings, intel)
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
     if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
     floor = bundled_minimum()

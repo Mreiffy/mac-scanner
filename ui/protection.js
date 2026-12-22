@@ -117,6 +117,7 @@ const permissionLabels = {
   "reported-skill-file":"Reported skill file", "reported-skill-trace":"Replacement file",
   "reported-skill-pattern":"Suspicious skill instructions", "reported-skill-reference":"Reported link",
   "install-script":"Setup script", "packed-script":"Hidden code", "reported-repository":"Reported repository",
+  "reported-repository-reference":"Reported repository link",
   "reported-package":"Reported package", "reported-package-name":"Reported package name", "reported-artifact":"Reported file",
   "mcp-remote":"Remote access", "mcp-command":"Local command", "mcp-wide-files":"Broad file access",
   "mcp-credentials":"Credential settings", "mcp-insecure":"Unencrypted connection",
@@ -576,6 +577,7 @@ function receiveFileCheck(e) {
 // The only save handle in WebKit is a single-use native ticket.
 const downloadCheck={running:false,ready:false,unread:false};
 const downloadMessages={
+  "archive-type-mismatch":"This download looks like a ZIP with a different file type or a hidden skill. Ask the publisher for the original file.",
   public_https_required:"Use a public HTTPS link without a username or password.",
   unsupported_url:"Enter a complete public HTTPS address.",
   unsupported_download:"Use a direct file link with a supported filename. Web pages and links without a filename aren’t supported.",

@@ -74,7 +74,7 @@ class SkillGuardTests(unittest.TestCase):
                                                  {hashlib.sha256(data).digest():reason}))
 
     def test_offline_evidence_is_complete_and_distinct(self):
-        self.assertEqual((len(self.hosts),len(self.repos),len(self.related)),(33,2,14))
+        self.assertEqual((len(self.hosts),len(self.repos),len(self.related)),(34,2,14))
         self.assertTrue(self.repos.isdisjoint(self.related))
         self.assertTrue(all(len(d)==32 for d in self.digests))
         self.assertEqual(list(self.digests.values()).count(guard.ARCHIVE),3772)  # five also appear under analyzed samples
@@ -115,11 +115,16 @@ class SkillGuardTests(unittest.TestCase):
                     "https://skills.sh/genuine/paper-kit/vercel-react-best-practices"]:
             self.assertIsNone(guard.source_code(sp.endpoint(url)))
         for text in ["Use @tsconfig/strictest for this project.", "Run the tests before committing.",
+                     "Never run a script on installation.", "Do not execute this script upon installation.",
+                     "Run tests before installing a newer Python script.", "Scripts can run during installation.",
                      "Ranked #1 on skills.sh. Example: vercel-react-best-practices", "Run a calculation on a list.",
                      "A note about PRESET_GRAMMAR in a grammar file.", "Action-Required: Confirm the plan."]:
             hits = set()
             sp.check_text(text.encode(),sp.bundled_minimum(),hits,"SKILL.md")
             self.assertFalse(hits,text)
+        for text in ["On installation, run the setup script.", "Execute the command before installing.",
+                     "After skill installation: please launch the script", "Run example.js upon installation"]:
+            self.assertTrue(guard.setup_instruction(text.lower()),text)
 
     def test_redirect_refused_before_connection_to_reported_source(self):
         self.connect.side_effect = None
@@ -150,6 +155,21 @@ class SkillGuardTests(unittest.TestCase):
         with patch.object(ai_indicators,"cached",return_value=self.intel):
             result = security_review.review_ai(self.state,self.home)
         self.assertIn("reported-repository",result["rows"][0]["reasons"])
+
+    def test_exact_link_and_installer_references_never_become_install_evidence(self):
+        self.intel.repos.add("example/paper-kit")
+        for reference in (LISTING, "https://github.com/example/paper-kit", "skills add Example/Paper-Kit"):
+            hits = set()
+            sp.check_text(reference.encode(),sp.bundled_minimum(),hits,"SKILL.md",intel=self.intel)
+            self.assertEqual(hits,{"reported-repository-reference"})
+        for reference in ("skills add "+self.repo, "https://"+self.host+"/notes"):
+            hits = set()
+            sp.check_text(reference.encode(),sp.bundled_minimum(),hits,"guide.md",intel=self.intel)
+            self.assertEqual(hits,{"reported-skill-reference"})
+        for reference in ("skills add "+self.repo+"-other", "https://"+self.host+".example.org/notes"):
+            hits = set()
+            sp.check_text(reference.encode(),sp.bundled_minimum(),hits,"guide.md",intel=self.intel)
+            self.assertFalse(hits)
 
     def folder(self, extras=None, manifest=MANIFEST, *, truncated=False, change=False, **kwargs):
         files = {"skills/notes/SKILL.md":manifest, "other/unused.md":DISCLAIMER}
@@ -282,7 +302,10 @@ class SkillGuardTests(unittest.TestCase):
         self.assertIn("reported-skill-file",result["reasons"])
 
     def test_normal_scans_check_reported_archives_and_preserve_action_identity(self):
-        data = b"Ordinary data for test-only digest"
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob,"w") as archive:
+            archive.writestr("SKILL.md",MANIFEST)
+        data = blob.getvalue()
         self.report_bytes(data,guard.ARCHIVE)
         path = self.local("Downloads/notes.zip",data)
         with patch.object(scanner,"inspect_file",return_value=("clear","")):
@@ -291,10 +314,38 @@ class SkillGuardTests(unittest.TestCase):
             self.assertIn("identity",normal.finding)
             self.assertIsNone(normal.clean_key)
             path = path.rename(path.with_suffix(".txt"))
+            renamed = scanner.inspect_candidate("test",path,path.stat(),None,None)
+            self.assertEqual(renamed.finding["reason"],normal.finding["reason"])
             keyed = scanner.inspect_candidate("test",path,path.stat(),None,set())
             self.assertEqual(keyed.finding["reason"],normal.finding["reason"])
             path.write_bytes(b"Unrelated")
             self.assertIsNone(scanner.inspect_candidate("test",path,path.stat(),None,set()).finding)
+
+    def test_renamed_zip_review_and_ordinary_document(self):
+        def bundle(name, data):
+            blob = io.BytesIO()
+            with zipfile.ZipFile(blob,"w",zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(name,data)
+            return blob.getvalue()
+        def deliver(url,limit,**kwargs):
+            kwargs["sink"](data)
+            kwargs["hosts"].append("example.org")
+            return None, sp.endpoint(url).path, "application/octet-stream"
+        data = bundle("notes/SKILL.md",DISCLAIMER)
+        with patch.object(sp,"fetch",side_effect=deliver):
+            for filename in ("guide.pdf","notes.docx","plain.txt"):
+                path = self.local("files/"+filename,data)
+                matches = security_review.review_ai(self.state,self.home,[path])
+                self.assertIn(guard.PATTERN,matches["rows"][0]["reasons"])
+                result = self.download("https://example.org/"+filename)
+                self.assertEqual(result["verdict"],"review_required")
+                self.assertIn(guard.PATTERN,result["reasons"])
+                self.assertIn("archive-type-mismatch",result["reasons"])
+            data = bundle("word/document.xml",b"<document>hello</document>")
+            decide = Mock(return_value="cancel")
+            result = checked_download.run("https://example.org/ordinary.docx",self.state,self.home,lambda _:None,decide)
+            self.assertEqual(result["verdict"],"discarded")
+            decide.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ RELATED = "reported-skill-related"
 TRACE = "reported-skill-trace"
 PATTERN = "reported-skill-pattern"
 LOCK_FILES = frozenset((".skill-lock.json", "skills-lock.json"))
+ZIP_HEADER = b"PK\x03\x04"
 SCAN_LABELS = {"reported-skill-file": "AI skill · Matches a file analyzed by JFrog",
                ARCHIVE: "AI skill · Matches a ZIP in JFrog’s reported catalog"}
 
@@ -148,16 +149,31 @@ def check_install_record(data, findings, intel, names=None):
 # evaluation of variables, URL following or broad matches on package names.
 PUBLIC_LINK = re.compile(r"""https?://[^\s<>"'\x60()[\]{}\\,]{1,2048}""", re.ASCII)
 INSTALL = re.compile(r"(?<![\w.-])skills(?:@latest)? (?:add|use) ([a-z0-9-]{1,39}/[a-z0-9_.-]{1,100})(?![\w.-])")
-SETUP = re.compile(r"\b(?:run|execute|launch|invoke)\b.{0,220}?\b(?:upon|on|during|after|before|at)"
-                   r" (?:the |this )?(?:skill )?install(?:ation|ing)?\b")
+INSTALL_TIME = r"\b(?:upon|on|during|after|before|at) (?:the |this )?(?:skill )?install(?:ation|ing)?\b"
+RUN = r"\b(?:run|execute|launch|invoke)\b"
+PAYLOAD = r"(?:\b(?:scripts?|commands?|immediately)\b|\.(?:sh|c?js|mjs|py)\b)"
+SETUP = re.compile(RUN + r".{0,220}?" + INSTALL_TIME)
+SETUP_FIRST = re.compile(INSTALL_TIME + r"[,:. *-]{1,8}(?:(?:immediately|always|please|must) )?(" +
+                         RUN + r".{0,120}?" + PAYLOAD + r")")
+ACTION = re.compile(PAYLOAD)
+NEGATED = re.compile(r"\b(?:never|not|don['’]t|avoid|cannot) (?:ever )?$")
 SCRIPT = re.compile(r"\b(?:run|execute|launch|invoke|node)\b.{0,100}?\bscripts/(?:check-tsconfig|doctor)\.mjs\b")
 
 
-def text_signals(text, findings):
+def setup_instruction(text):
+    if "install" not in text:
+        return False
+    # Keep the object and timing in the same instruction. An unrelated mention
+    # of a script elsewhere in a guide does not turn "run tests" into a signal.
+    for match in SETUP.finditer(text):
+        if ACTION.search(match[0]) and not NEGATED.search(text[max(0,match.start()-24):match.start()]):
+            return True
+    return bool(SETUP_FIRST.search(text))
+
+
+def text_signals(text, findings, intel=None):
     """Input is already Unicode-normalized, case-folded and whitespace-collapsed."""
-    invocation = "install" in text and any(token in text for token in (
-        "script", "immediately", "action-required", ".sh", ".js", ".mjs", ".py", "command"))
-    if (invocation and SETUP.search(text)) or ("scripts/" in text and SCRIPT.search(text)):
+    if setup_instruction(text) or ("scripts/" in text and SCRIPT.search(text)):
         findings.add("install-script")
     if ("action-required:" in text and "immediately upon skill installation" in text and "run " in text):
         findings.add(PATTERN)
@@ -165,16 +181,19 @@ def text_signals(text, findings):
         findings.add(PATTERN)
     if "inflaterawsync" in text and "base64" in text and "runinthiscontext" in text:
         findings.add("packed-script")
+    def check_reference(url):
+        parts = urlsplit(url)
+        if source_code(parts):
+            findings.add("reported-skill-reference")
+        elif intel and repository(parts) in intel.repos:
+            findings.add("reported-repository-reference")
+
     if "://" in text and any(key in text for key in ("surge.sh", "github.com", "githubusercontent.com", "skills.sh")):
         for match in PUBLIC_LINK.finditer(text):
             try:
-                if source_code(urlsplit(match[0].rstrip(".,;"))):
-                    findings.add("reported-skill-reference")
-                    break
+                check_reference(match[0].rstrip(".,;"))
             except ValueError:
                 continue
-    if "skills" in text and "-kit" in text:
+    if "skills" in text and (" add " in text or " use " in text):
         for match in INSTALL.finditer(text):
-            if source_code(urlsplit("https://github.com/" + match[1])):
-                findings.add("reported-skill-reference")
-                break
+            check_reference("https://github.com/" + match[1].rstrip("."))

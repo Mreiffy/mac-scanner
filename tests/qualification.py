@@ -16,6 +16,8 @@ sys.path.insert(0,str(CODE))
 import ai_activity
 import ai_policy
 import security_review
+import skill_guard
+import skill_preflight as sp
 
 # Record negative controls independently. Never aggregate this into a malware
 # "detection rate" or use it as an estimate for real customer data.
@@ -101,6 +103,19 @@ def installed_changes(home):
 
 
 def evidence():
+    hosts,repos,_,files = skill_guard.snapshot()
+    for host in hosts:
+        try:
+            sp.check_source("https://skills.sh/site/"+host+"/sample",listing=True)
+        except sp.SourceWarning as exc:
+            if exc.result()["verdict"] != "blocked":
+                raise AssertionError("Source did not stop a listing")
+        else:
+            raise AssertionError("Reported listing passed")
+    integration = set()
+    sp.check_text(sp.SKILL_SOURCE.read_bytes(),sp.bundled_minimum(),integration,"SKILL.md")
+    if integration or not hosts or not repos or not files:
+        raise AssertionError("Missing incident coverage or unexpected integration warning")
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         state = home/"state"
@@ -133,6 +148,8 @@ def evidence():
     return dict(version=info["CFBundleShortVersionString"],build=info["CFBundleVersion"],
                 arch=platform.machine(),python=platform.python_version(),bundled=bool(BUNDLE),
                 ai_policy=ai_policy.VERSION,rules=json.loads(raw)["version"],
+                incident_hosts=len(hosts),incident_fingerprints=len(files),
+                incident_sha256=hashlib.sha256(skill_guard.SNAPSHOT.read_bytes()).hexdigest(),
                 rule_sha256=hashlib.sha256(raw).hexdigest(),
                 expected_signals=len(SIGNALS),negative_controls=len(BENIGN),
                 installed_mcp_locations=formats,private_history="redacted and deduplicated",

@@ -412,6 +412,7 @@ const checkReasons = {
   "reported-skill-trace":"This matches a replacement file seen after a malicious skill ran. Stop using the skill and review it on every device where you used it.",
   "reported-skill-record":"An install record matches a reported download. Check the skill in your AI app. This record alone can’t tell you if it ran.",
   "reported-skill-reference":"This file mentions a source linked to the skills.sh incident. Don’t follow that link. A mention alone doesn’t mean anything ran.",
+  "reported-repository-reference":"This file mentions a repository with a release flagged by threat.cafe. Verify the exact version before using it.",
   "confirm-skill-publisher":"Find the publisher’s own website and confirm the GitHub owner and repository. Check that exact GitHub folder before installing.",
   "install-script":"The skill asks you to run a setup script. Leave it off until you understand what the script does.",
   "packed-script":"A helper includes signs of unpacking and running hidden code. Don’t run it until it has been reviewed.",

@@ -253,7 +253,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
             comparison.links += 1
             servers.append((location, spec, risks, only))
 
-        if ext == ".zip":
+        if ext == ".zip" or data.startswith(skill_guard.ZIP_HEADER):
             # A catalog digest remains useful even if the ZIP parser rejects
             # the container or an unsupported member prevents a full check.
             skill_guard.check_bytes(data, reasons)

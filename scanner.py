@@ -629,14 +629,17 @@ def inspect_candidate(endpoint, path, meta, directory_fd, clean, check_cancel=No
         # Only exact reports enter file findings, never generic instructions.
         digest = key
         skill_issue = None
-        if (digest is None and before.st_size <= 4 * MIB and
-                path.suffix.lower() in {".zip", ".js", ".cjs", ".mjs", ".exe", ".bin"}):
+        if digest is None and before.st_size <= 4 * MIB:
             try:
-                digest = fingerprint(fd, before, check_cancel)
+                # A ZIP can be renamed. Look at four bytes on the same verified
+                # descriptor, without changing ClamAV's read position.
+                if (path.suffix.lower() in {".zip", ".js", ".cjs", ".mjs", ".exe", ".bin"} or
+                        (before.st_size >= 22 and os.pread(fd,4,0) == skill_guard.ZIP_HEADER)):
+                    digest = fingerprint(fd, before, check_cancel)
+                    if digest is None:
+                        skill_issue = ("changed", "File changed while checking AI skill reports")
             except OSError:
                 skill_issue = ("access", "Could not verify this file against AI skill reports")
-            if digest is None and not skill_issue:
-                skill_issue = ("changed", "File changed while checking AI skill reports")
         match = skill_guard.SCAN_LABELS.get(skill_guard.file_code(digest[-1])) if digest else None
         reused = key is not None and key in clean and not match
         if not reused and endpoint is None:

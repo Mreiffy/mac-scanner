@@ -28,6 +28,7 @@ OFFER_SECONDS = 300
 TYPES = sp.TEXT_FILES | {".zip", ".pdf", ".docx", ".xlsx", ".pptx", ".rtf", ".epub",
                         ".dmg", ".pkg", ".png", ".jpg", ".jpeg", ".heic", ".webp",
                         ".gif", ".mp3", ".mp4", ".mov", ".wav", ".m4a"}
+ZIP_DOCUMENTS = {".docx", ".xlsx", ".pptx", ".epub"}
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 COPY_SIZE = 256 * 1024
 
@@ -166,14 +167,24 @@ def inspect(file, path, state, url, hosts, progress):
     if (not os.path.samestat(original, path.lstat()) or
             os.fstat(file.fileno()).st_ctime_ns != original.st_ctime_ns or fingerprint(file) != digest):
         raise sp.Incomplete("candidate_changed")
-    if ext in sp.TEXT_FILES or ext == ".zip" or media=="application/zip":
+    archive = ext == ".zip" or media=="application/zip"
+    if ext != ".zip" and os.pread(file.fileno(),4,0) == skill_guard.ZIP_HEADER:
+        # Office documents and EPUBs use ZIP containers by design. Only
+        # review those as skills if a manifest name is present in the bytes.
+        if ext not in ZIP_DOCUMENTS:
+            archive = True
+            signals.add("archive-type-mismatch")
+        elif size <= sp.LIMIT and b"skill.md" in os.pread(file.fileno(),size,0).lower():
+            archive = True
+            signals.add("archive-type-mismatch")
+    if ext in sp.TEXT_FILES or archive:
         if size > sp.LIMIT:
             raise sp.Incomplete("large_ai_download")
         progress("Checking instructions and package contents…")
         rules = sp.current_rules(state)
         file.seek(0)
         data = file.read(sp.LIMIT+1)
-        if ext == ".zip" or media=="application/zip" or ext in (".md",".markdown"):
+        if archive or ext in (".md",".markdown"):
             _,_,hits = sp.inspect(data,name,media,rules,False,intel=intel)
             signals.update(hits)
         else:
