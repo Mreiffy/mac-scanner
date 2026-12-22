@@ -17,6 +17,18 @@ Choose **Set up checks** on Home, review both checkboxes and choose **Turn on ch
 
 To stop automatic checks, turn off the watches, **Open at login**, **Daily Quick Scan** and notifications in **Manage checks**. For daily app checks, use **Scanner → Mac Scanner updates**. You can still scan files manually. Switching between Simple and Advanced changes the view only.
 
+## Check a skill from a directory
+
+1. Open **AI security → Check a skill link**. Paste a public skills.sh link. Don’t paste a command, private link or access token.
+2. If you see **Source blocked**, don’t install it. Choose **Check installed skills** if you might have tried it. If the app asks you to **Confirm the publisher**, find the skill on its creator’s own site. Match both the GitHub owner and repository and use **Enter publisher link** to check that folder. Popularity and a familiar name can be copied.
+3. If you see a warning about setup scripts, hidden code, a missing file or an incomplete check, leave the skill off. Ask the publisher for the original complete package. A previous check only covers the version that was inspected.
+
+**Already installed a skill?** Choose **AI security → Check this Mac → Review details**. For a project, use **Choose files or folders…** to include its skills folder and `skills-lock.json`. A record may remain after removal and cannot prove a skill ran. Keep the record. Stop any tasks using a reported skill, remove the affected skill in the AI app, then restart that app and check again. A shared skill may need to be removed at its original location. Quarantining one document leaves its helpers in place.
+
+[Vercel’s guidance](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh) says the analyzed Windows payload exits on macOS. Remove affected skills on your Mac. If the same skill was installed on Windows or Linux with access to a mounted Windows drive, follow the linked incident guidance for that machine. Use a clean device for account recovery. Future copies can behave differently.
+
+**Watch for changes** checks supported installed locations while Mac Scanner runs. For checks before installation, use the link checker or an assistant that calls the Mac Scanner skill. Other programs can still download or run code. Never open a suspicious file to test it.
+
 ## If a local check needs attention
 
 - **AI security** distinguishes unreadable items from routine supporting files. Choose **See why** to open the first unresolved item. Check its original location and settings before using the tool. A coverage warning alone does not establish an infection. Linked helpers, images and caches can be checked separately by selecting the original folder in **Scanner**.
