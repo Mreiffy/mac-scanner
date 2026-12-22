@@ -425,7 +425,7 @@ const checkReasons = {
   "opaque-content":"Some content could not be read as plain text.",
   "hidden-formatting":"Invisible formatting characters could conceal part of the text.",
   "hidden-package-content":"The package contains hidden files or folders.",
-  "external-file-reference":"The package references an external file. Check that file separately.",
+  "external-file-reference":"This points to a file stored separately. Check that file before using it.",
   "malware-signature":"ClamAV found a malware signature. Keep the file closed.",
   rule_refresh_failed:"Couldn’t verify the latest AI rules. Check your connection and try again.",
   malware_check_incomplete:"ClamAV could not finish. Check Threat definitions on the Scanner page and try again.",

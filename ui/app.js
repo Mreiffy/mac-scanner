@@ -112,7 +112,9 @@ function refreshActivity() {
   const skillAlert = skills.some(r => r.value.verdict !== "no_known_matches");
   const completed = unread === 1 ? "1 new report" : unread + " new reports";
   const taskLabel = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0];
-  status.textContent = taskLabel || (pending ? review : skills.length ? skillNotice : localAlerts.length ? "Security review" : unread ? completed : "Idle");
+  // This menu spans the whole workspace, even when viewing one report or a filtered history.
+  status.textContent = taskLabel || (pending ? "All scans · " + pending.toLocaleString() + " to review" :
+    skills.length ? skillNotice : localAlerts.length ? "Security review" : unread ? completed : "Activity");
   status.dataset.state = entries.length ? "busy" : pending || skillAlert || localAlerts.length ? "attention" : unread || skills.length ? "new" : "idle";
   if (active && entries.length === 1 && (el("working").dataset.paused || el("working").dataset.cancelling)) status.dataset.state = "idle";
   const badge = el("review-badge");
@@ -779,7 +781,7 @@ function resultAdvice(r) {
     else advice.push(r.detections === 1 ? "This file matched a known threat pattern. Keep it closed." :
       "The flagged files matched known threat patterns. Keep them closed.");
   } else if (r.detections) {
-    advice.push("No flagged files are left to review.");
+    if (!r.skipped) advice.push("No flagged files are left to review.");
   } else if (r.definition_failure) {
     advice.push("We couldn’t verify the latest threat definitions. No files were checked.");
   } else if (r.state === "finished" && !r.checked && !r.skipped) {
