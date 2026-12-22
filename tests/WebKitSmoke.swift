@@ -571,15 +571,17 @@ func verifyScannerWindow() {
               window.prioritySent=performance.now();
               return "priority-download";
             }
-            const batch = [...backgroundReports.values()].find(report=>report.first==='priority-test.txt');
-            if (!batch) {
+            const batches = [...backgroundReports.values()].filter(r=>r.priority);
+            if (batches.length < 3) {
               if (performance.now()-window.prioritySent>15000)
                 throw Error("Missing priority result: "+document.querySelector('#download-description').textContent+
                   ", "+backgroundReports.size+" reports and "+scanQueue.length+" queued");
               return false;
             }
-            if (!batch.priority || batch.checked!==1 || !scopeLabel(batch).includes('Priority download'))
-              throw Error("History lost the download source");
+            if (batches.map(b=>b.checked).join(',')!=='8,8,1' ||
+                batches.some(b=>!scopeLabel(b).includes('Priority download')) ||
+                scanQueue.some(item=>item.automatic) || !scanQueue.some(item=>item.scope==='quick'))
+              throw Error("Priority downloads did not drain in order alongside the queued Quick scan");
             if (monitor.disabled) return false;
             if (monitor.getAttribute('aria-checked') === 'true') { monitor.click(); return false; }
             window.sentResume = true;
@@ -724,10 +726,21 @@ func verifyScannerWindow() {
                     if marker == "priority-download" {
                         var snapshot = DownloadSnapshot()
                         try snapshot.changes(in:folder)
-                        try Data("Fixture".utf8).write(to:folder.appendingPathComponent("priority-test.txt"),options:.withoutOverwriting)
-                        try snapshot.changes(in:folder)
-                        try snapshot.changes(in:folder)
-                        app?.receiveDownloads(snapshot)
+                        // Nine settle together. Eight more arrive while the first
+                        // eight are reserved, before the main thread reads a reply.
+                        var arrivals = [DownloadSnapshot]()
+                        for group in [0..<9, 9..<17] {
+                            for index in group {
+                                let file = folder.appendingPathComponent("priority-\(index).txt")
+                                try Data("Fixture".utf8).write(to:file, options:.withoutOverwriting)
+                            }
+                            try snapshot.changes(in:folder)
+                            try snapshot.changes(in:folder)
+                            arrivals.append(snapshot)
+                        }
+                        let order = try JSONSerialization.data(withJSONObject:arrivals.flatMap { $0.ready })
+                        try order.write(to:home.appendingPathComponent("priority-order.json"))
+                        for arrival in arrivals { app?.receiveDownloads(arrival) }
                     } else if marker == "settle-download" {
                         web.window?.performClose(nil)
                         monitoringHidden = true

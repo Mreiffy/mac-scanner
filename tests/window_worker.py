@@ -99,18 +99,27 @@ if __name__ == "__main__":
     progress = dict(event="progress", engineReady=True, path="/fixture/file", checked=7, skipped=0, detections=0, workers=4,
                     seconds=2, reused=0, bytes=4194304, inFlight=3, inFlightBytes=16777216)
     emit(**progress)
+    batches = set()
+    inspected = []
     for line in sys.stdin:
         control = json.loads(line)
         assert control["id"] == scan_id
         if "priorityDownloads" in control:
-            file = Path.home()/"Downloads/priority-test.txt"
-            assert control["priorityDownloads"] == [str(file)] and file.read_text() == "Fixture"
-            report = dict(id=str(uuid.uuid4()),scope="custom",automatic=True,priority=True,roots=[str(file)],
-                          checked=1,detections=0,skipped=0,links=0,findings=[],issues=[],coverage={},
+            order = json.loads((Path.home()/"priority-order.json").read_text())
+            paths = control["priorityDownloads"]
+            assert len(set(order)) == len(order) == 17
+            assert paths and paths == order[len(inspected):len(inspected)+8]
+            assert control["batch"] not in batches
+            batches.add(control["batch"])
+            inspected.extend(paths)
+            assert all(Path(path).read_text() == "Fixture" for path in paths)
+            report = dict(id=str(uuid.uuid4()),scope="custom",automatic=True,priority=True,roots=paths,
+                          checked=len(paths),detections=0,skipped=0,links=0,findings=[],issues=[],coverage={},
                           state="finished",finished="2026-01-01T00:02:00Z")
             (state/"history"/(report["id"]+".json")).write_text(json.dumps(report))
             emit(event="downloadReport",report=report,id=control["batch"])
             continue
         emit(event="scanPaused",paused=control["paused"],id=scan_id)
         if not control["paused"]:
+            assert len(batches) == 3 and len(inspected) == 17
             emit(**progress)
