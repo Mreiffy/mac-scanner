@@ -542,11 +542,17 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private func prioritizeDownloads() {
         guard manualScan, canLendEngine, watchesDownloads, !cancelRequested, !awaitingQuit,
               priorityDownloads == nil, let current = session, worker === current.process,
-              let next = scanQueue.first, next.automatic, next.paths.count <= 8,
-              var data = try? JSONSerialization.data(withJSONObject:[
-                "id":currentScanID, "batch":next.id, "priorityDownloads":next.paths
-              ] as [String:Any]) else { return }
-        priorityDownloads = scanQueue.removeFirst()
+              let next = scanQueue.first, next.automatic, !next.paths.isEmpty else { return }
+        // Match the worker's eight-file limit. Keep the queued ID for removal
+        // and give each in-flight batch its own ID for replies and recovery.
+        let batch = ScanRequest(scope:next.scope, paths:Array(next.paths.prefix(8)),
+                                fromReview:next.fromReview, automatic:true)
+        guard var data = try? JSONSerialization.data(withJSONObject:[
+            "id":currentScanID, "batch":batch.id, "priorityDownloads":batch.paths
+        ] as [String:Any]) else { return }
+        if batch.paths.count == next.paths.count { scanQueue.removeFirst() }
+        else { scanQueue[0].paths.removeFirst(batch.paths.count) }
+        priorityDownloads = batch
         sendQueue()
         data.append(10)
         writeWorker(data, to:current)
@@ -571,6 +577,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             priorityDownloads = nil
             activeDownloads = batch.paths
             finishDownloads(report)
+            // Paused scans emit no progress events to start the next batch.
+            if report["state"] as? String == "finished" { prioritizeDownloads() }
         }
         send(event)
         if (report["detections"] as? Int ?? 0) > 0, !NSApp.isActive || !self.window.isVisible {
