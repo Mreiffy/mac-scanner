@@ -5,6 +5,13 @@ import Security
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
+    let login = NSAppleEventDescriptor(eventClass:kCoreEventClass, eventID:kAEOpenApplication,
+        targetDescriptor:nil, returnID:AEReturnID(kAutoGenerateReturnID), transactionID:AETransactionID(kAnyTransactionID))
+    precondition(!OpenAtLogin.backgroundLaunch(event:nil, monitoring:true))
+    precondition(!OpenAtLogin.backgroundLaunch(event:login, monitoring:true))
+    login.setParam(NSAppleEventDescriptor(enumCode:keyAELaunchedAsLogInItem), forKeyword:keyAEPropData)
+    precondition(OpenAtLogin.backgroundLaunch(event:login, monitoring:true))
+    precondition(!OpenAtLogin.backgroundLaunch(event:login, monitoring:false))
     // Background notices have a fixed route and never include the file name.
     let clean: [String:Any] = ["state":"finished", "path":"private-file", "detections":0, "skipped":0]
     precondition(ProtectionNotice.scan(clean) == nil)
@@ -253,6 +260,13 @@ func verifyScannerWindow() {
             return toggle.getAttribute("aria-checked") === "false" && !description.includes("waiting");
           }
           if (!window.requestedLocalReview) {
+            if (document.querySelector('#setup-again').disabled) return false;
+            if (document.body.dataset.mode !== 'simple' || document.querySelector('#overview').hidden)
+              throw Error('The default view should be Home');
+            document.querySelector('#advanced-mode').click();
+            if (document.body.dataset.mode !== 'advanced' || document.querySelector('#home').hidden ||
+                document.querySelector('#simple-ai-watch').disabled)
+              throw Error('Could not open the full scanner');
             window.requestedLocalReview = true;
             document.querySelector('#local-checks').click();
             return false;
@@ -555,6 +569,10 @@ func verifyScannerWindow() {
           if (!window.visitedHistory) {
             if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
                 document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
+            document.querySelector('#simple-mode').click();
+            if (document.querySelector('#working').hidden || document.querySelector('#current-path').textContent !== '/fixture/file')
+              throw Error('Mode change interrupted a running scan');
+            document.querySelector('#advanced-mode').click();
             document.querySelector('#show-history').click();
             if (document.querySelectorAll('.history-row').length !== 31) return false;
             document.querySelector('[data-filter=review]').click();

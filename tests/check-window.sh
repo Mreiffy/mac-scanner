@@ -7,6 +7,8 @@ tmp="$(mktemp -d "$PWD/build/window.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Mac Scanner.app"
 ditto "build/Mac Scanner.app" "$app"
+# No native bridge or system settings in the setup and permission tests.
+xcrun swift tests/check-overview.swift "$app/Contents/Resources/ui" tests/overview.js
 # A deterministic worker makes the real native launch, pipe and cancellation
 # test independent of network access. It never enumerates the runner's disk.
 cp tests/window_worker.py "$app/Contents/Resources/window_worker.py"
