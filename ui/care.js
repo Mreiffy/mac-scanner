@@ -306,7 +306,7 @@ function renderCare() {
     links(box,[["Privacy settings","privacy"],["macOS updates","system"]]);
     box.append(operationButton("Uninstall Mac Scanner…","uninstallSelf",()=>requestCare("uninstallSelf",{},"Preparing your confirmation…"),"text-button uninstall-self"));
   } else if(careTab==="vault") {
-    box.append(node("p","Isolated files stay here until you restore or permanently delete them.","intro"));
+    box.append(node("p","You can leave files isolated here. Only restore a file if you’ve verified it’s safe. Permanent deletion can’t be undone.","intro"));
     if (!careVault.length && careLoaded) {
       const empty = node("div", "", "empty-state");
       empty.append(node("strong", "Quarantine is empty."), node("p", "When a scan flags a file, open its report to review the match and quarantine it.", "meta"),
@@ -314,12 +314,22 @@ function renderCare() {
       box.append(empty);
     }
     for(const v of careVault) {
-      const r=node("div","","detail");r.append(node("strong",v.reason),node("div",v.path),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
+      const r=node("div","","detail");
+      const filename=node("strong",v.path.split("/").pop() || v.path);
+      filename.dir="auto";
+      r.append(filename,node("div",v.path,"detail-path"),node("span",stamp(v.time)+" · "+sizeText(v.bytes),"meta"));
+      const reason=node("details","","signature");
+      reason.append(node("summary","Why this file was isolated"),node("p",v.reason,"meta"));
+      r.append(reason);
       const actions=node("div","","row-actions"),ref={source:"vault",id:v.id};
       if (v.notice) r.append(node("p",v.notice,"meta"));
       if (!v.blocked) {
         actions.append(careAction(v.interrupted?"Finish restore…":"Restore…",ref,"restore",v.path));
-        if (!v.interrupted) actions.append(careAction("Delete permanently…",ref,"erase",v.path));
+        if (!v.interrupted) {
+          const erase=careAction("Delete permanently…",ref,"erase",v.path);
+          erase.classList.add("permanent");
+          actions.append(erase);
+        }
       }
       r.append(actions);box.append(r);
     }
@@ -348,17 +358,28 @@ function renderCare() {
     const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching data, or check for updates."};
     box.append(node("p",descriptions[careTab],"intro"));
     const reviewCard = node("div", "", "review-card");
+    const reviewedCleanup = careTab==="cleanup" && careReview;
     reviewCard.append(node("h2", "File and app review"),
       node("p", "One review finds items for Cleanup, Storage, and Applications. You choose what to remove.", "meta"),
       operationButton(careReview ? "Refresh file review" : "Review files and apps", "inventory",
-        () => requestCare("inventory", {}, "Starting the file and app review…"), "care-primary"));
-    box.append(reviewCard);
+        () => requestCare("inventory", {}, "Starting the file and app review…"), reviewedCleanup ? "secondary" : "care-primary"));
+    if (!reviewedCleanup) box.append(reviewCard);
     if(careReview) {
       box.append(node("p","Reviewed "+stamp(careReview.time)+" · Up to 120 items per group","meta"));
       const w=careReview.warnings;
-      if(w.inaccessible || w.comparison_limit || w.photo_limit) box.append(node("p",[w.inaccessible? w.inaccessible+" inaccessible or changed items":"",w.comparison_limit?"Duplicate comparison reached its work limit":"",w.photo_limit?"Photo comparison limited to 800 images":""].filter(Boolean).join(" · "),"meta"));
+      const access=w.inaccessible ? w.inaccessible+(w.inaccessible===1 ? " item was" : " items were")+" inaccessible or changed during this review" : "";
+      if(access || w.comparison_limit || w.photo_limit) box.append(node("p",[access,w.comparison_limit?"Duplicate comparison reached its work limit":"",w.photo_limit?"Photo comparison limited to 800 images":""].filter(Boolean).join(" · "),"meta"));
       const g=careReview.groups;
-      if(careTab==="cleanup") listRows(box,"Cache and log files",g.cleanup);
+      if(reviewedCleanup) {
+        const remaining=g.cleanup.filter(item=>!completedActions.has(refKey({source:"catalog",id:item.id})));
+        const count=remaining.length;
+        const bytes=remaining.reduce((sum,item)=>sum+item.bytes,0);
+        const candidates=node("div","","review-card");
+        candidates.append(node("h2",count ? count+(count===1 ? " file to review" : " files to review")+" · "+sizeText(bytes) : "No files left to review"),
+          node("p","You choose what to remove. Apps may recreate cached files. Moving items to the Trash won’t free space until you empty it.","meta"));
+        listRows(candidates,"Cache and log files",g.cleanup);
+        box.append(candidates,reviewCard);
+      }
       if(careTab==="storage" && careReview.usage) {
         const sizes=Object.entries(careReview.usage).sort((a,b)=>b[1]-a[1]);const high=sizes[0]?.[1] || 1;
         box.append(node("h2","Files by folder"));

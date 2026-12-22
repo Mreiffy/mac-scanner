@@ -230,6 +230,7 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .report-nav { justify-content: space-between; margin-bottom: 14px; }
 .report-nav .back { margin: 0; }
 .report-nav .secondary { padding: 6px 12px; }
+#repeat.quiet { background:transparent; border-color:transparent; color:var(--green); text-decoration:underline; text-underline-offset:3px; }
 #working[data-paused] #pause { color: #fff; background: var(--green); border-color: var(--green); }
 #report-card { --accent: #20583c; --wash: #e8f2e3; overflow: hidden; margin-bottom: 16px; }
 #report-card[data-outcome="partial"] { --accent: #7b5017; --wash: #fcf1d8; }
@@ -244,6 +245,14 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 #result-context { color: var(--accent); font-weight: 600; font-size: 13px; margin-bottom: 5px; }
 #result-title { color: var(--accent); font-size: clamp(29px,3.8vw,46px); text-wrap: balance; }
 #result-summary { margin: 8px 0 0; max-width: 66ch; font-size: 14px; }
+#report-actions:not(:empty) { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; margin-top:12px; }
+#report-actions .care-primary { padding:7px 13px; }
+@media (min-width:900px) and (min-height:600px) {
+  #report-actions .jump-file:only-child { background:transparent; color:var(--green); padding:0; text-decoration:underline; text-underline-offset:3px; }
+}
+.coverage-list { margin:16px 0 22px; }
+.coverage-list h2 { margin:0 0 4px; }
+.coverage-list :is(h2, summary) { scroll-margin-top:15px; }
 #report-card #result-counts { background: white; }
 #result-counts .metric strong { font-size: clamp(21px,2.7vw,32px); }
 #report-card[data-outcome="handled"] [data-metric="detections"] strong { color: var(--ink); }
@@ -261,6 +270,7 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .finding-advice { margin: 12px 0; font-size: 14px; }
 .finding-list .primary::after { content: none; }
 .finding-list .text-button.remedy { color: #88391c; margin-left: auto; }
+.row-actions .text-button.permanent { color:#88391c; }
 .signature { font-size: 13px; margin-top: 14px; color: var(--muted); }
 .signature p, .scan-details p, .coverage-group p { margin: 8px 0; }
 .scan-details { margin-top: 16px; }
@@ -348,6 +358,10 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   #definition-health { padding: 0; }
 }
 @media (max-height: 540px) {
+  .report-nav { margin-bottom:8px; }
+  .result-heading { padding:13px 16px; }
+  #result-title { font-size:26px; }
+  #report-card #result-counts { padding:7px 0; }
   #working { margin-top: -8px; }
   #working .scan-dial { max-width: 85px; }
   #working .work-heading > div { padding: 9px 0; }

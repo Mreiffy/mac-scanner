@@ -312,6 +312,14 @@ func verifyScannerWindow() {
                 [{checked:0},{skipped:1},{state:'cancelled'},{state:'failed'},{detections:1}].some(change =>
                   outcome({...normal,...change}) === 'clear' || resultAdvice({...normal,...change}).includes('No action')))
               throw Error("Misleading scan coverage");
+            const resolved = {...normal,detections:1,actions:{0:"quarantined"}};
+            const partialResult = {...resolved,skipped:3};
+            if (headline(resolved)!=="File quarantined" || headline(partialResult)!=="3 unchecked · 1 quarantined" ||
+                outcome(partialResult)!=="partial" || needsReview(partialResult) ||
+                !headline({...partialResult,actions:{0:"restored"}}).includes("needs review") ||
+                !headline({...normal,skipped:1}).includes("1 item unchecked") ||
+                !retryAdvice({message:"Could not resolve host"}).includes("connection"))
+              throw Error("Report lost a remaining task or update recovery advice");
             const unsaved = findingRow(items[0],0,{...pendingReport,saved:false});
             const unknown = findingRow(items[0],0,{...pendingReport,actionHistoryUnavailable:true});
             if (unsaved.querySelector('button') || unknown.querySelector('.remedy') ||
@@ -539,6 +547,15 @@ func verifyScannerWindow() {
                 !document.querySelector('#details .signature')?.textContent.includes('Eicar-Test-Signature') ||
                 document.querySelector('#details .scan-details')?.open !== false)
               throw Error("Missing recommended action or scan details");
+            if (!window.checkedShortcut) {
+              const next=document.querySelector('#report-actions button');
+              if (!next || next.getBoundingClientRect().bottom>innerHeight) throw Error("File shortcut is off screen");
+              next.click();
+              if (document.activeElement!==document.querySelector(".finding-list article") ||
+                  !document.activeElement.textContent.includes("EICAR")) throw Error("Incorrect flagged file shortcut");
+              window.checkedShortcut=true;
+              return false;
+            }
             if (!window.sentQuarantine) { if (action.disabled) return false; window.sentQuarantine = true; action.click(); return false; }
             if (!\(quarantining)) return false;
             document.querySelector('[data-destination="performance"]').click();
