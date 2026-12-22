@@ -1,4 +1,16 @@
-# Mac Scanner 1.13.0 · build 20
+# Mac Scanner 1.15.0 · build 22
+
+[Issue #37](https://github.com/Mreiffy/mac-scanner/issues/37) · [Feature PR #38](https://github.com/Mreiffy/mac-scanner/pull/38) · [Owner review #36](https://github.com/Mreiffy/mac-scanner/pull/36) · [Before and after](review-22/)
+
+The direct Mac app distinguishes skipped items, pending detections and files already handled. [Report actions](https://github.com/Mreiffy/mac-scanner/commit/91dab8c3c8cedbf589b955e03cd6895259a8ab44) keep the original finding index. [AI review](https://github.com/Mreiffy/mac-scanner/commit/0cad7e7432ddf0a873daa51b43f7f884df0e1d7b) shows package names and exact pins from verified reports in the current view, with separate language for a report without a version. This adds no new background work, permissions or persistent history fields.
+
+The first [Mac build](https://github.com/Mreiffy/mac-scanner/actions/runs/51080766838) and [detection and recovery workflow](https://github.com/Mreiffy/mac-scanner/actions/runs/51081054445) target [c8926b5](https://github.com/Mreiffy/mac-scanner/commit/c8926b5977455d8a6e5cb84624958d1fd1cd6825). The [final UI](https://github.com/Mreiffy/mac-scanner/commit/a87048c9a49431f2905a55cfa463205b490ddc6e) clarifies the global activity label and file-reference guidance. The local WebKit review covered 30 synthetic views at normal and compact sizes. Browser checks covered six window sizes. The PRs link the final integration results. Verify both architectures at the candidate revision before distribution. Local test signing does not establish notarization, independent malware detection rates or App Store readiness.
+
+## Mac Scanner 1.14.0 · build 21
+
+See the [build 21 review](review-21/) for background work, installed AI coverage, before-and-after images and verification steps for [#32](https://github.com/Mreiffy/mac-scanner/issues/32) and [#33](https://github.com/Mreiffy/mac-scanner/issues/33). The prior measurements below apply to the builds named in each section. A local test signature does not qualify this build for public distribution.
+
+## Mac Scanner 1.13.0 · build 20
 
 This is a candidate for owner review. The direct Mac app and the sandboxed Fernwatch development build have different capabilities. Neither has independent antivirus certification.
 

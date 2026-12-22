@@ -80,7 +80,6 @@ final class AppUpdates: NSObject {
             }
         }
         checkIfDue()
-        timer = Timer.scheduledTimer(withTimeInterval:900,repeats:true) { [weak self] _ in self?.checkIfDue() }
     }
 
     func publish() {
@@ -98,7 +97,7 @@ final class AppUpdates: NSObject {
         settings.set(enabled,forKey:"dailyAppUpdates")
         if !enabled { settings.removeObject(forKey:"installUpdatesTeam") }
         publish()
-        if enabled { checkIfDue() }
+        checkIfDue()
     }
 
     func toggleInstall() {
@@ -123,8 +122,18 @@ final class AppUpdates: NSObject {
     }
 
     func checkIfDue() {
-        guard daily, status.due(since:last) else { return }
-        check(manual:false)
+        timer?.invalidate()
+        timer = nil
+        guard daily, !checking else { return }
+        if installer == nil, status.due(since:last) {
+            check(manual:false)
+            return
+        }
+        let delay = max(60, last.addingTimeInterval(status.interval).timeIntervalSinceNow)
+        timer = Timer.scheduledTimer(withTimeInterval:delay, repeats:false) { [weak self] _ in
+            self?.checkIfDue()
+        }
+        timer?.tolerance = min(300, delay * 0.05)
     }
 
     @objc func manual() {
@@ -185,6 +194,7 @@ final class AppUpdates: NSObject {
         settings.set(installed,forKey:"appCheckVersion")
         settings.set(status.rawValue,forKey:"appCheckResult")
         publish()
+        checkIfDue()
         // Background checks update the menu and the page without taking focus.
         guard manual, let window = window, window.isVisible, window.attachedSheet == nil else { return }
         alert.beginSheetModal(for:window) { choice in

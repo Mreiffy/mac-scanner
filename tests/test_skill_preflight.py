@@ -193,6 +193,22 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("retained_path", review)
         self.assertNotIn("@example", json.dumps(review))
 
+    def test_only_direct_app_receives_literal_package_evidence_for_an_archive(self):
+        self.intel.packages.add(("npm", "@example/check", "2.0"))
+        body = self.archive([("SKILL.md","View notes"),("helpers.md","private note @example/check@2.0")])
+        for details in (True, False):
+            review = self.check(body, require_package=True, details=details, keep=True)
+            self.assertEqual(review["verdict"], "review_required")
+            self.assertNotIn("retained_path", review)
+            self.assertNotIn("private note", json.dumps(review))
+            if details:
+                self.assertEqual(review["packageMatches"], [{"registry":"npm","name":"@example/check","version":"2.0"}])
+                self.assertEqual(review["members"][0]["name"], "helpers.md")
+            else:
+                self.assertNotIn("@example/check", json.dumps(review))
+                self.assertNotIn("packageMatches", review)
+        self.assertNotIn("packageMatches", self.check(b"Plain text", details=True))
+
     def test_missing_verified_intelligence_never_authorizes_retention(self):
         self.refresh.return_value = None
         value = self.check(b"Ordinary notes",keep=True)

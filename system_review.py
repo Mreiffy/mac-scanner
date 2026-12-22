@@ -91,9 +91,10 @@ def baseline(state):
         raise ValueError("The saved startup comparison could not be read. No items were marked unchanged.") from None
 
 
-def review_startup(state, home, *, library=Path("/Library"), save_token=None):
+def review_startup(state, home, *, library=Path("/Library"), save_token=None, capture=False):
+    review = Review(capture)
+    review.watch_settings(state, "startup-reference.json")
     previous = baseline(state)
-    review = Review()
     records = {}
     names = {}
     inventory = []
@@ -145,7 +146,7 @@ def review_startup(state, home, *, library=Path("/Library"), save_token=None):
             raise ValueError("The list changed or was incomplete. Check it again before saving a comparison.")
         previous = {"date":now(), "items":records}
         atomic(state/"startup-reference.json",previous)
-        return review_startup(state,home,library=library)
+        return review_startup(state,home,library=library,capture=capture)
     return dict(result, changes=changes, reference=previous["date"] if previous else None,
                 removed=len(set(previous["items"])-records.keys()) if previous and complete else None,
                 baselineToken=token if complete and records else None)

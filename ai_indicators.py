@@ -1,6 +1,6 @@
 """Locally match a signed threat.cafe snapshot. No remote code, expressions or lookups."""
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -52,6 +52,7 @@ def pypi_name(name):
 # A report with versions=["*"] identifies a name, never a particular release.
 # Match literal package references. Do not resolve a tag, range or shell command.
 PACKAGE_NAME = r"(?:@[\w.-]{1,128}/)?[\w.-]{1,214}"
+DISPLAY_LIMIT = 4
 PIN = re.compile(
     rf"(?<![\w@./+-])({PACKAGE_NAME})(@|==)([~^]?[0-9][\w.+-]{{0,95}}|(?:\*|latest)\.?)(?![\w@./+-])", re.ASCII)
 NPM_LAUNCH = re.compile(
@@ -68,6 +69,19 @@ class Indicators:
     hashes: set = field(default_factory=set)
     packages: set = field(default_factory=set)
     repos: set = field(default_factory=set)
+    _matches: dict = field(default=None, repr=False, compare=False)
+
+    def for_display(self):
+        """Share the verified lookup sets, but isolate each local result's evidence."""
+        return replace(self, _matches={})
+
+    def package_details(self):
+        if not self._matches:
+            return {}
+        matches = list(self._matches)
+        return {"packageMatches": [{"registry":kind, "name":name, "version":pin}
+                                   for kind, name, pin in matches[:DISPLAY_LIMIT]],
+                "morePackages": len(matches) > DISPLAY_LIMIT}
 
     def delay(self, now):
         if self.checked > now or self.checked < self.generated - 300:
@@ -91,6 +105,15 @@ class Indicators:
             findings.add("reported-package")
         elif (*key, "*") in self.packages:
             findings.add("reported-package-name")
+            version = None
+        else:
+            return
+        # Only canonical, literal feed matches reach the direct app. Never copy a
+        # command, range, unreported version or surrounding text from the input.
+        if (self._matches is not None and len(self._matches) <= DISPLAY_LIMIT
+                and kind in ("npm", "pypi") and re.fullmatch(PACKAGE_NAME, key[1], re.ASCII)
+                and (version is None or re.fullmatch(r"[0-9][\w.+-]{0,95}", version, re.ASCII))):
+            self._matches[(*key, version)] = None
 
     def check_text(self, text, findings):
         if "@" in text or "==" in text:

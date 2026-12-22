@@ -141,6 +141,7 @@ def inspect(file, path, state, url, hosts, progress):
     intel = ai_indicators.refresh(state,sp.fetch)
     signals = set()
     if intel:
+        intel = intel.for_display()
         intel.check_origin(url,signals)
         if digest in intel.hashes:
             signals.add("reported-artifact")
@@ -172,7 +173,7 @@ def inspect(file, path, state, url, hosts, progress):
         else:
             sp.check_text(data,rules,signals,name,intel=intel)
     if signals:
-        return {"verdict":"review_required", "reasons":sorted(signals)}
+        return {"verdict":"review_required", "reasons":sorted(signals), **(intel.package_details() if intel else {})}
     if not intel or not intel.delay(int(time.time())):
         raise sp.Incomplete("indicators_unavailable")
     return {"verdict":"ready", "name":name, "source":hosts[-1], "size":size, "sha256":digest,

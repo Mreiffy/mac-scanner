@@ -312,6 +312,14 @@ func verifyScannerWindow() {
                 [{checked:0},{skipped:1},{state:'cancelled'},{state:'failed'},{detections:1}].some(change =>
                   outcome({...normal,...change}) === 'clear' || resultAdvice({...normal,...change}).includes('No action')))
               throw Error("Misleading scan coverage");
+            const resolved = {...normal,detections:1,actions:{0:"quarantined"}};
+            const partialResult = {...resolved,skipped:3};
+            if (headline(resolved)!=="File quarantined" || headline(partialResult)!=="3 unchecked · 1 quarantined" ||
+                outcome(partialResult)!=="partial" || needsReview(partialResult) ||
+                !headline({...partialResult,actions:{0:"restored"}}).includes("needs review") ||
+                !headline({...normal,skipped:1}).includes("1 item unchecked") ||
+                !retryAdvice({message:"Could not resolve host"}).includes("connection"))
+              throw Error("Report lost a remaining task or update recovery advice");
             const unsaved = findingRow(items[0],0,{...pendingReport,saved:false});
             const unknown = findingRow(items[0],0,{...pendingReport,actionHistoryUnavailable:true});
             if (unsaved.querySelector('button') || unknown.querySelector('.remedy') ||
@@ -353,13 +361,14 @@ func verifyScannerWindow() {
             if (!document.querySelector('#activity-list').textContent.includes('Installed AI tools'))
               throw Error("No activity entry for AI warnings");
             const ai = securityChecks.aiAudit.value;
-            if (ai.sessionReference || ai.baselineToken || ai.rows[0].reviewToken || JSON.stringify(ai).includes('private-server'))
+            if (ai._watch || ai.sessionReference || ai.baselineToken || ai.rows[0].reviewToken || JSON.stringify(ai).includes('private-server'))
               throw Error("Private comparison material reached the web view");
             if (!window.addedConnection) {
               window.addedConnection = true;
               return "add-connection";
             }
             if (!window.comparedConnection) {
+              if (ai.connectionChanges === 0) return false;
               if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
                 throw Error("Missing changed-connection details");
               if (ai.activity?.length!==2 || !document.querySelector("#aiAudit-result .risk-entry[open]") ||
@@ -399,6 +408,52 @@ func verifyScannerWindow() {
             }
             if (ai.activity.length || document.querySelector("#ai-history")) return false;
             if (!ai.savedReference || !ai.flagged) throw Error("Clearing erased comparison or warnings");
+            // Exercise the review filters in the real web view without writing
+            // synthetic files to the installed-tools comparison or history.
+            const panel=document.querySelector("#aiAudit-result"), banner=document.querySelector("#ai-priority");
+            const shared={id:"shared",group:"Test",name:"SKILL.md",skill:"Notes",shared:true,reasons:["reference-only"]};
+            const asset={id:"art",group:"Test",name:"icon.png",partial:true,supporting:true,reasons:["image-asset"]};
+            const gap={id:"gap",group:"Test",name:"settings.json",partial:true,reasons:["config-unreadable"]};
+            const sample={finished:ai.finished,checked:1,skipped:1,supporting:1,sharedDocuments:1,
+                          sharedSkills:1,connectionCount:0,rows:[shared,asset]};
+            const demo=value=>{securityChecks.aiAudit.value=value;updateSecurity("aiAudit");};
+            demo(sample);
+            if (!banner.hidden || reviewWarning(securityChecks.aiAudit) || !panel.textContent.includes("1 shared skill checked"))
+              throw Error("Routine supporting item triggered an alert");
+            panel.querySelector('[data-filter="shared"]').click();
+            if (panel.querySelectorAll(".risk-entry").length!==1 || panel.querySelector(".remedy"))
+              throw Error("Unsafe shared action or filter");
+            const missing={...sample,skipped:2,rows:[shared,asset,gap]};
+            demo(missing);
+            if (banner.hidden || !banner.textContent.includes("settings.json")) throw Error("Missing a new coverage gap");
+            banner.querySelector("button").click();
+            if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary'))
+              throw Error("Incomplete item did not get focus");
+            demo({...missing,unchangedReview:true});
+            const followup=document.querySelector("#ai-followup .coverage-gaps");
+            if (!banner.hidden || !followup || !reviewWarning(securityChecks.aiAudit))
+              throw Error("Identical gap repeated the alert or erased the warning");
+            followup.click();
+            if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary') ||
+                !panel.textContent.includes("Recheck installed tools")) throw Error("Repeated gap lost the recovery action");
+            panel.querySelector('[data-filter="support"]').click();
+            const match={...shared,id:"reported",flagged:true,reasons:["reported-package"],
+                         packageMatches:[{name:"sample-package",version:"1.2.3",registry:"npm"}]};
+            demo({...missing,flagged:1,unchangedReview:true,rows:[asset,match,gap]});
+            if (banner.hidden || !banner.textContent.includes("sample-package 1.2.3") || followup.isConnected)
+              throw Error("Reported package hidden behind a previous check");
+            banner.querySelector("button").click();
+            if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary') ||
+                !panel.querySelector('.package-matches')?.textContent.includes('sample-package 1.2.3'))
+              throw Error("Previous filter hid a reported match");
+            const nameOnly={...match,reasons:["reported-package-name"],
+                            packageMatches:[{name:"sample-other",registry:"pypi"}]};
+            demo({...sample,flagged:1,rows:[asset,nameOnly]});
+            if (banner.hidden || !banner.textContent.includes("sample-other (PyPI) without a specific version") ||
+                panel.textContent.includes("1.2.3") ||
+                !panel.querySelector(".package-matches")?.textContent.includes("No version specified"))
+              throw Error("Name-only warning suggested an unverified version");
+            demo(ai);
             if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();
             window.audited = true;
           }
@@ -506,6 +561,15 @@ func verifyScannerWindow() {
                 !document.querySelector('#details .signature')?.textContent.includes('Eicar-Test-Signature') ||
                 document.querySelector('#details .scan-details')?.open !== false)
               throw Error("Missing recommended action or scan details");
+            if (!window.checkedShortcut) {
+              const next=document.querySelector('#report-actions button');
+              if (!next || next.getBoundingClientRect().bottom>innerHeight) throw Error("File shortcut is off screen");
+              next.click();
+              if (document.activeElement!==document.querySelector(".finding-list article") ||
+                  !document.activeElement.textContent.includes("EICAR")) throw Error("Incorrect flagged file shortcut");
+              window.checkedShortcut=true;
+              return false;
+            }
             if (!window.sentQuarantine) { if (action.disabled) return false; window.sentQuarantine = true; action.click(); return false; }
             if (!\(quarantining)) return false;
             document.querySelector('[data-destination="performance"]').click();
@@ -712,9 +776,12 @@ func verifyScannerWindow() {
             if result as? String == "add-connection" {
                 let path = home.appendingPathComponent(".mcp.json")
                 let data = #"{"mcpServers":{"private-server":{"url":"https://example.invalid","headers":{"Authorization":"private-fixture-value"}},"second-fixture":{"url":"https://notes.invalid"}}}"#
-                do { try Data(data.utf8).write(to:path, options:.atomic) }
-                catch { print(error); exit(1) }
-                web.evaluateJavaScript("document.querySelector('#aiAudit-action').click()",completionHandler:nil)
+                guard let scanner = NSApp.delegate as? ScannerApp else { exit(1) }
+                scanner.testCare.testMinute {
+                    do { try Data(data.utf8).write(to:path, options:.atomic) }
+                    catch { print(error); exit(1) }
+                    scanner.testCare.testMinute()
+                }
             }
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())

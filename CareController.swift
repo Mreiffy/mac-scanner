@@ -30,6 +30,11 @@ final class CareController {
     private var closing = false
     private var reviewFiles = [String:[String:URL]]()
     private var protectionTimer: Timer?
+    private var nextReview = Date.distantPast
+    private var snapshots = [String:ReviewSnapshot]()
+    private var inspecting = Set<String>()
+    private var recheck = Set<String>()
+    private let inspectionQueue = DispatchQueue(label:"MacScanner.reviewChanges", qos:.utility)
     private var nextRefresh = [String:Date]()
     private var automatic = Set<String>()
     private let monitors = ["aiAudit", "startupAudit"]
@@ -56,31 +61,90 @@ final class CareController {
             send(["event":"careProtection", "op":op, "enabled":enabled])
         }
         pollProtection()
-        protectionTimer = Timer.scheduledTimer(withTimeInterval:60, repeats:true) { [weak self] _ in
-            self?.pollProtection()
-        }
-        protectionTimer?.tolerance = 3
     }
 
-    // Native scheduling also works when WebKit suspends timers for a hidden window.
-    func pollProtection() {
-        for op in monitors where UserDefaults.standard.bool(forKey:"watch-" + op) { runMonitor(op) }
+    private func watching(_ key: String) -> Bool {
+        UserDefaults.standard.bool(forKey:"watch-" + key)
+    }
+
+    // One deadline for all watches and feeds. With the watches disabled there
+    // is no minute timer. An in-flight refresh schedules its next check on exit.
+    private func scheduleProtection() {
+        protectionTimer?.invalidate()
+        protectionTimer = nil
+        guard !closing else { return }
+        var dates = Self.feeds.compactMap { pending.contains($0) ? nil : nextRefresh[$0] }
+        if monitors.contains(where:watching) { dates.append(nextReview) }
+        guard let first = dates.min() else { return }
+        let delay = max(1,first.timeIntervalSinceNow)
+        protectionTimer = Timer.scheduledTimer(withTimeInterval:delay, repeats:false) { [weak self] _ in
+            self?.pollProtection(force:false)
+        }
+        protectionTimer?.tolerance = min(30,delay * 0.05)
+    }
+
+    // Startup and wake always re-read content. Idle checks reuse only metadata
+    // from the preceding review. Uncertain results fall back to a full check.
+    func pollProtection(force: Bool = true) {
+        guard !closing else { return }
+        let now = Date()
+        if force || nextReview <= now || nextReview.timeIntervalSince(now) > 60 {
+            nextReview = now.addingTimeInterval(60)
+            for key in monitors where watching(key) {
+                if pending.contains(key) {
+                    if force { recheck.insert(key) }
+                    continue
+                }
+                guard !force, let snapshot = snapshots[key] else { runMonitor(key); continue }
+                guard inspecting.insert(key).inserted else { continue }
+                inspectionQueue.async { [weak self] in
+                    let changed = !snapshot.unchanged()
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self else { return }
+                        self.inspecting.remove(key)
+                        guard changed, self.snapshots[key] === snapshot, self.watching(key) else { return }
+                        self.runMonitor(key)
+                    }
+                }
+            }
+        }
         for op in Self.feeds {
             // The worker rechecks on-disk cooldowns, including after a clock change.
             let due = nextRefresh[op] ?? .distantPast
             if Date() >= due || due.timeIntervalSinceNow > 86400 { runMonitor(op) }
         }
+        scheduleProtection()
     }
 
     private func runMonitor(_ op: String) {
-        guard !pending.contains(op), !removingSelf else { return }
+        guard !pending.contains(op), !removingSelf, !closing else { return }
         automatic.insert(op)
         handle(["op":op], scanning:false) {}
     }
 
+    #if SCANNER_UI_TEST
+    func testMinute(_ after: (() -> Void)? = nil) {
+        let original = snapshots["aiAudit"]
+        precondition(original != nil)
+        nextReview = .distantPast
+        pollProtection(force:false)
+        guard let after = after else { return }
+        // Serial barriers observe the actual native decision, without waiting a minute.
+        inspectionQueue.async { [weak self] in
+            DispatchQueue.main.async {
+                precondition(self?.snapshots["aiAudit"] === original && self?.pending.contains("aiAudit") == false)
+                print("Unchanged minute skipped the AI worker")
+                after()
+            }
+        }
+    }
+    #endif
+
     func stopRefreshes() {
         protectionTimer?.invalidate()
         closing = true
+        snapshots.removeAll()
+        recheck.removeAll()
         try? downloadOffer?.writer.close()
         downloadOffer = nil
         for key in refreshes.union(automatic) {
@@ -116,7 +180,11 @@ final class CareController {
             if removalID == key { removalID = nil }
         }
         send(tagged)
-        if finished { didFinish?() }
+        if finished {
+            if Self.feeds.contains(key) { scheduleProtection() }
+            if recheck.remove(key) != nil && watching(key) { runMonitor(key) }
+            didFinish?()
+        }
     }
 
     private func failure(_ message: String, for key: String) {
@@ -127,6 +195,8 @@ final class CareController {
         let proc = Process()
         let input = Pipe(), output = Pipe()
         proc.executableURL = WorkerRuntime.python
+        let background = automatic.contains(key)
+        if background { proc.qualityOfService = .utility }
         proc.arguments = ["-I", "-B", Bundle.main.resourceURL!.appendingPathComponent("care.py").path]
         let interactive = key == "secureDownload"
         if interactive { proc.arguments?.append("--download") }
@@ -141,7 +211,7 @@ final class CareController {
             try proc.run()
             jobs[key] = proc
         } catch { failure(error.localizedDescription, for:key); return }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: background ? .utility : .userInitiated).async {
             // A large confirmed batch may exceed the capacity of an OS pipe.
             do {
                 try writer.write(contentsOf:data)
@@ -286,12 +356,19 @@ final class CareController {
             guard let key = body["review"] as? String, monitors.contains(key),
                   let enabled = body["enabled"] as? Bool else { return }
             UserDefaults.standard.set(enabled, forKey:"watch-" + key)
+            snapshots[key] = nil
+            recheck.remove(key)
             send(["event":"careProtection", "op":key, "enabled":enabled])
-            if enabled { runMonitor(key) }
+            if enabled {
+                if nextReview <= Date() { nextReview = Date().addingTimeInterval(60) }
+                if pending.contains(key) { recheck.insert(key) }
+                else { runMonitor(key) }
+            }
             else if automatic.contains(key), let job = jobs[key], job.isRunning {
                 cancelledJobs.insert(key)
                 job.terminate()
             }
+            scheduleProtection()
             return
         }
         if op == "revealReview" {
@@ -322,6 +399,7 @@ final class CareController {
             return
         }
         pending.insert(key)
+        snapshots[key] = nil
         if op == "uninstallSelf" { removalID = key }
         func fail(_ message: String) { self.failure(message, for:key) }
         func reply(_ event: [String:Any]) { self.emit(event, for:key) }
@@ -337,6 +415,7 @@ final class CareController {
             let saving = monitors.contains(op) && body["saveReference"] as? Bool == true
             func review(_ paths: [String]) {
                 var request: [String:Any] = ["op":op,"paths":paths]
+                if self.monitors.contains(op) { request["capture"] = self.watching(op) }
                 if op == "aiAudit" {
                     request["session"] = self.aiSession
                     request["watching"] = UserDefaults.standard.bool(forKey:"watch-aiAudit")
@@ -348,6 +427,11 @@ final class CareController {
                 self.emit(["event":"careProgress","message":"Reading local files…"], for:key)
                 self.query(request, key:key) { result in
                     var value = result
+                    // The watch list includes unflagged paths. Never send it to WebKit.
+                    let watch = value.removeValue(forKey:"_watch")
+                    if !self.closing, self.monitors.contains(key), self.watching(key) {
+                        self.snapshots[key] = ReviewSnapshot(watch)
+                    }
                     if self.monitors.contains(key) {
                         self.baselineTokens[key] = value.removeValue(forKey:"baselineToken") as? String
                         value["canSave"] = self.baselineTokens[key] != nil
@@ -373,8 +457,12 @@ final class CareController {
                             }
                             files[id] = URL(fileURLWithPath:path)
                             entry["id"] = id
-                            for reason in row["reasons"] as? [String] ?? [] where reason != "reference-only" {
-                                signals.insert(id + "/" + reason)
+                            // A helper can carry a code warning even when it is
+                            // outside text review. Only silent exclusions are routine.
+                            if row["supporting"] as? Bool != true || row["flagged"] as? Bool == true {
+                                for reason in row["reasons"] as? [String] ?? [] where reason != "reference-only" {
+                                    signals.insert(id + "/" + reason)
+                                }
                             }
                         }
                         return entry
@@ -387,7 +475,10 @@ final class CareController {
                         if value["limited"] as? Bool == true || value["referenceInvalid"] as? Bool == true {
                             signals.insert("incomplete")
                         }
-                        if self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
+                        // A repeated inventory after relaunch still shows its
+                        // full report. Only a new watch signal needs a Dock bounce.
+                        let repeated = value["unchangedReview"] as? Bool == true && self.lastSignals[key] == nil
+                        if !repeated, self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
                            !signals.isSubset(of:self.lastSignals[key] ?? []) {
                             NSApp.requestUserAttention(.informationalRequest)
                         }

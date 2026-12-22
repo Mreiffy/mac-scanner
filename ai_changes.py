@@ -104,10 +104,13 @@ class Comparison:
         self.changes = 0
         self.overflow = False
 
-    def collect(self, path, data, metadata, reasons, servers, group):
+    def collect(self, path, data, metadata, reasons, servers, group, *, shared=None):
         key = digest(str(path))
         previous = self.old["files"].get(key) if self.old else None
-        record = descriptor(content(data, metadata), reasons)
+        fingerprint = content(data, metadata)
+        if shared is not None:
+            fingerprint = digest([str(shared),fingerprint])
+        record = descriptor(fingerprint, reasons)
         self.files[key] = record
         record["links"] = {}
         # When the initial pass had gaps, a newly readable file might have
@@ -133,6 +136,14 @@ class Comparison:
             if removed:
                 details["removedConnections"] = removed
                 self.removed_links += removed
+        if shared is not None:
+            # The alias is for display only. Never issue a quarantine or
+            # configuration-reveal capability for a shared target.
+            details.update(shared=True, group=group)
+            if shared.name == "SKILL.md":
+                details["skill"] = True
+            self.extras[str(path)] = details
+            return
         kind = scope(path, self.home, len(servers) == 1 and servers[0][3])
         if kind == "skill":
             details["skill"] = True
@@ -162,12 +173,13 @@ class Comparison:
             if item and not row["partial"]:
                 row.update(item)
         for path, item in self.extras.items():
-            if path not in visible and (item.get("skill") or item.get("connections")):
+            if path not in visible and (item.get("skill") or item.get("connections") or item.get("shared")):
                 result["rows"].append(dict(item, path=path, name=Path(path).name, group=item["group"],
                                            reasons=["reference-only"], partial=False))
         result["rows"].sort(key=lambda r:(not any(reason.startswith("reported-") for reason in r["reasons"]),
                                           not any(c.get("change") for c in r.get("connections",[])),
-                                          "change" not in r, r["reasons"] == ["reference-only"],
+                                          "change" not in r, not r.get("flagged"), bool(r.get("supporting")),
+                                          r["reasons"] == ["reference-only"],
                                           r["group"],r["name"],r["path"]))
         result.update(reference=self.old["date"] if self.old else None, savedReference=self.saved,
                       referenceInvalid=self.invalid, baselineToken=fingerprint,

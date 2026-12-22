@@ -21,7 +21,19 @@ const phases = {
 let scope = "quick", selection = [], reports = [], active = false, returnToHistory = false;
 let scanID, scanQueue = [], scanSubmitting = false, scanFromReview = false;
 let scanScopeInFlight, automaticScan = false;
-let elapsedTimer, retryTimer, lastProgressTime, combinedReportID;
+let elapsedTimer, scanClock, careClock, retryTimer, lastProgressTime, combinedReportID;
+// Share a single visible clock. Work and error handling stay native when hidden.
+function syncClocks() {
+  window.clearInterval(elapsedTimer);
+  elapsedTimer = undefined;
+  const hidden = document.hidden;
+  document.documentElement.classList.toggle("window-hidden", hidden);
+  if (hidden || !(scanClock || careClock)) return;
+  const tick = () => { scanClock?.(); careClock?.(); };
+  tick();
+  elapsedTimer = window.setInterval(tick, 1000);
+}
+document.addEventListener("visibilitychange", syncClocks);
 const backgroundReports = new Map();
 const unsavedReports = new Map();
 let historyFilter = "all";
@@ -100,7 +112,9 @@ function refreshActivity() {
   const skillAlert = skills.some(r => r.value.verdict !== "no_known_matches");
   const completed = unread === 1 ? "1 new report" : unread + " new reports";
   const taskLabel = entries.length > 1 ? entries.length + " tasks running" : entries[0]?.[0];
-  status.textContent = taskLabel || (pending ? review : skills.length ? skillNotice : localAlerts.length ? "Security review" : unread ? completed : "Idle");
+  // This menu spans the whole workspace, even when viewing one report or a filtered history.
+  status.textContent = taskLabel || (pending ? "All scans · " + pending.toLocaleString() + " to review" :
+    skills.length ? skillNotice : localAlerts.length ? "Security review" : unread ? completed : "Activity");
   status.dataset.state = entries.length ? "busy" : pending || skillAlert || localAlerts.length ? "attention" : unread || skills.length ? "new" : "idle";
   if (active && entries.length === 1 && (el("working").dataset.paused || el("working").dataset.cancelling)) status.dataset.state = "idle";
   const badge = el("review-badge");
@@ -252,8 +266,8 @@ function showPhase(phase, scanScope, reveal=true) {
         }
       }
     };
-    tick();
-    elapsedTimer = window.setInterval(tick, 1000);
+    scanClock = tick;
+    syncClocks();
   }
   if (el("working").dataset.cancelling) return;
   if (phase==="loading") {
@@ -339,8 +353,11 @@ function retryAdvice(failure) {
   if (Number.isFinite(retry)) {
     return retry > Date.now() ? "Retry after " + stamp(retry) + "." : "The reported cooldown has ended. You can retry now.";
   }
-  if (/cool-down|rate.limit|429/i.test(failure.message)) return "Retry after the cooldown specified by FreshClam.";
-  return "Start a new scan after resolving the update error.";
+  if (/cool.?down|rate.limit|429/i.test(failure.message)) return "The update service is limiting requests. Wait before retrying. Check the error details for a retry time.";
+  if (/could not resolve|network|timed? ?out|couldn.?t connect|failed to connect|connection refused|name resolution/i.test(failure.message))
+    return "We couldn’t reach the update server. Check your internet connection, then try again.";
+  if (/no space left|disk full/i.test(failure.message)) return "Free up some space on this Mac, then try again.";
+  return "Try again. If the update still fails, check Threat definitions on the Scanner screen.";
 }
 function renderHealth(health,build) {
   const detail = el("health-detail");
@@ -402,21 +419,26 @@ function scopeLabel(r) {
 }
 function headline(r) {
   const hits = r.detections === 1 ? "1 detection" : r.detections + " detections";
+  if (r.definition_failure && !r.detections) return "Update unavailable";
   if (r.state === "failed" || r.state === "cancelled") {
     const state = r.state === "failed" ? "Scan stopped" : "Scan cancelled";
     return r.detections ? state + " · " + hits : state;
   }
+  const skipped = r.skipped ? r.skipped.toLocaleString() + " unchecked" : "";
   if (r.detections && !needsReview(r)) {
     const isolated = Object.values(r.actions).filter(v => v === "quarantined").length;
+    if (skipped) return skipped + " · " + r.detections.toLocaleString() +
+      (isolated === r.detections ? " quarantined" : " handled");
     if (isolated === r.detections) return isolated === 1 ? "File quarantined" : isolated + " files quarantined";
     return r.detections === 1 ? "Detection handled" : "Detections handled";
   }
   if (r.detections) {
     const pending = pendingFindings(r);
-    return pending === 1 ? "1 file needs review" : pending.toLocaleString() + " files need review";
+    const label = pending === 1 ? "1 file needs review" : pending.toLocaleString() + " files need review";
+    return skipped ? label + " · " + skipped : label;
   }
   if (!r.checked) return "No files checked";
-  if (r.skipped) return "Some items couldn’t be checked";
+  if (r.skipped) return r.skipped.toLocaleString() + (r.skipped === 1 ? " item unchecked" : " items unchecked");
   return "No threats detected";
 }
 function setHistory(list, incomplete = false) {
@@ -448,10 +470,11 @@ function stats(container, r) {
       container.append(metric);
     }
     const count = r[key] || 0;
-    const value = count.toLocaleString(), label = count === 1 ? one : many;
+    const handled = key === "detections" && count && container.id === "result-counts" && !needsReview(r);
+    const value = count.toLocaleString(), label = (handled ? "original " : "") + (count === 1 ? one : many);
     if (metric.firstChild.textContent !== value) metric.firstChild.textContent = value;
     if (metric.lastChild.textContent !== label) metric.lastChild.textContent = label;
-    metric.classList.toggle("attention", count > 0 && key !== "checked");
+    metric.classList.toggle("attention", count > 0 && key !== "checked" && !handled);
   }
 }
 function openReport(r) {
@@ -506,8 +529,8 @@ function renderHistory() {
     const result = node("span","","history-outcome");
     result.dataset.outcome = state;
     const counts = [(r.checked || 0).toLocaleString() + " checked"];
-    if (r.skipped) counts.push(r.skipped.toLocaleString() + " skipped");
-    if (needsReview(r)) counts.push(pendingFindings(r) + " to review");
+    if (r.skipped && (r.state !== "finished" || !r.checked)) counts.push(r.skipped.toLocaleString() + " skipped");
+    if (needsReview(r) && r.state !== "finished") counts.push(pendingFindings(r) + " to review");
     result.append(node("strong",headline(r)),node("small",counts.join(" · ")));
     b.append(mark,name,result,node("span","›","chevron"));
     b.onclick = () => openReport(r);
@@ -524,21 +547,25 @@ const dispositions = {quarantined:"Quarantined", restored:"Restored", deleted:"D
 function renderFindings(container, report) {
   const {findings:entries, detections:total} = report;
   if (!total) return;
-  const heading = node("h2", "Flagged files");
+  const heading = node("h2", needsReview(report) ? "Flagged files" : "Handled files");
   heading.tabIndex = -1;
   const toolbar = node("div", "", "finding-tools");
   toolbar.append(heading);
   container.append(toolbar);
   // Keep the original order and indices. Native actions use the report index as part of their identity.
   const pending = entries.findIndex((_, i) => report.actionHistoryUnavailable || !completedDispositions.has(report.actions?.[i]));
-  if (pending > 0 || (pending === 0 && entries.length > findingsPerPage)) {
-    toolbar.append(control("First file to review", () => {
-      navigate(Math.floor(pending / findingsPerPage));
+  function focusPending() {
+    const page = Math.floor(pending / findingsPerPage);
+    if (findingPage !== page) {
+      navigate(page);
       refreshControls();
-      const card = list.children[pending % findingsPerPage];
-      card.focus({preventScroll:true});
-      card.scrollIntoView({block:"center"});
-    }, "text-button"));
+    }
+    const card = list.children[pending % findingsPerPage];
+    card.focus({preventScroll:true});
+    card.scrollIntoView({block:"center"});
+  }
+  if (pending > 0 || (pending === 0 && entries.length > findingsPerPage)) {
+    toolbar.append(control("First file to review", focusPending, "text-button"));
   }
   if (total > entries.length) {
     container.append(node("p", "This older report saved details for " + entries.length + " of " + total +
@@ -588,6 +615,7 @@ function renderFindings(container, report) {
   container.append(list);
   if (last) container.append(pagination());
   navigate(findingPage);
+  return pending >= 0 ? focusPending : null;
 }
 function findingRow(item, index, report) {
   const saved = report.saved !== false;
@@ -608,13 +636,13 @@ function findingRow(item, index, report) {
   row.append(title, path);
 
   let advice = inApp ? "The match is inside an app. Review the whole app before removing it."
-    : "Quarantine moves this file to an isolated folder. You can restore it later.";
+    : "We recommend quarantine if you don’t recognize this file. It stays isolated and you can restore it later.";
   if (!hasIdentity) advice = "Scan the file again to confirm its identity before removing it.";
   if (!saved) advice = "Keep this file closed. Scan it again to enable file actions.";
   else if (report.actionHistoryUnavailable) advice = "Check Quarantine and scan the original location again before taking action.";
   else if (status === "review") advice = "Check Quarantine to see what happened, then rescan the original location.";
   else if (status === "restored") advice = "This file is back in its original location. Scan it again before opening it.";
-  else if (status === "quarantined") advice = "You can review or restore this file in Quarantine.";
+  else if (status === "quarantined") advice = "This file is isolated. Leave it in Quarantine unless you’ve verified it’s safe.";
   else if (status) advice = "This is the original scan result. The action is recorded above.";
   if (/\beicar\b/i.test(item.reason)) advice = "This match is for the EICAR antivirus test signature. " + advice;
   row.append(node("p", advice, "finding-advice"));
@@ -645,15 +673,15 @@ function findingRow(item, index, report) {
     if (actions.children.length) row.append(actions);
   }
   const signature = node("details", "", "signature");
-  signature.append(node("summary", "What did ClamAV find?"), node("p", item.reason, "meta"));
+  signature.append(node("summary", "Detection details"), node("p", "ClamAV · " + item.reason, "meta"));
   row.append(signature);
   return row;
 }
 const coverageGroups = {
-  folder_access: ["Folders with restricted access", "macOS denied access to these folders. Their contents could not be counted. Retry after reviewing access in System Settings.", true],
+  folder_access: ["Folders with restricted access", "macOS blocked access. Files inside weren’t counted. Only grant access if you want to include these folders, then select them for a new scan.", true],
   access: ["Items with restricted access", "Check the item’s read permissions, then retry.", true],
   encrypted: ["Encrypted content", "ClamAV could not inspect the protected contents. If you already have a trusted decrypted copy, choose that copy for a new scan."],
-  cloud: ["Cloud-only content", "Download the item from its provider, then retry.", true],
+  cloud: ["Cloud-only content", "To include this file, download a local copy from its provider without opening it, then scan it again.", true],
   changed: ["Changed during the scan", "Retry when the item has finished changing. Choose its new location if it has moved.", true],
   missing: ["Missing items", "Choose the item’s current location in Files & folders."],
   oversized: ["Files over the size limit", "These items exceeded the file limit for this scan. The current limit is 1 GiB.", true],
@@ -664,19 +692,19 @@ const coverageGroups = {
   engine_error: ["Other inspection errors", "Review the engine message for each item. You can select the item for another scan.", true]
 };
 function coverageDetails(box, r) {
-  if (!r.coverage) {
-    if (!r.skipped) return;
-    box.append(node("h2", "Skipped or partly inspected"));
+  if (!r.skipped) return;
+  const heading = node("h2", "What couldn’t be checked");
+  heading.tabIndex = -1;
+  box.append(heading);
+  if (!Object.keys(r.coverage || {}).length) {
     for (const item of r.issues) {
       const row = node("div", "", "detail");
       row.append(node("strong", item.reason), node("div", item.path));
       box.append(row);
     }
     if (r.issues.length < r.skipped) box.append(node("p", "Showing " + r.issues.length + " of " + r.skipped + " items.", "meta"));
-    return;
+    return heading;
   }
-  if (!r.skipped) return;
-  box.append(node("h2", "What couldn’t be checked"));
   for (const [key, total] of Object.entries(r.coverage).sort((a, b) => b[1] - a[1])) {
     const [title, advice, retryable] = coverageGroups[key] || ["Other items", "Review the details below."];
     const group = node("details", "", "coverage-group");
@@ -699,6 +727,7 @@ function coverageDetails(box, r) {
     if (shown < total) group.append(node("p", "Showing " + shown + " of " + total.toLocaleString() + " items.", "meta"));
     box.append(group);
   }
+  return heading;
 }
 function addRetryControls(box, report) {
   const failure = report.definition_failure;
@@ -747,9 +776,12 @@ function resultAdvice(r) {
   const advice = [];
   if (needsReview(r)) {
     if (r.actionHistoryUnavailable) advice.push("We couldn’t verify earlier actions. Check Quarantine before scanning these files again.");
-    else advice.push("Keep flagged files closed. Review each match below before deciding what to do.");
+    else if (r.detections === 1 && /\beicar\b/i.test(r.findings?.[0]?.reason))
+      advice.push("This file matched the EICAR antivirus test signature. Keep it closed while you review it.");
+    else advice.push(r.detections === 1 ? "This file matched a known threat pattern. Keep it closed." :
+      "The flagged files matched known threat patterns. Keep them closed.");
   } else if (r.detections) {
-    advice.push("All flagged files were quarantined or removed. The counts show the original scan.");
+    if (!r.skipped) advice.push("No flagged files are left to review.");
   } else if (r.definition_failure) {
     advice.push("We couldn’t verify the latest threat definitions. No files were checked.");
   } else if (r.state === "finished" && !r.checked && !r.skipped) {
@@ -758,7 +790,7 @@ function resultAdvice(r) {
     advice.push(r.skipped || r.saved === false ? "ClamAV found no known threats in the files it checked."
       : "ClamAV found no matches in the files it checked. No action is needed.");
   }
-  if (r.skipped) advice.push("Review the skipped items below to see what the scan missed.");
+  if (r.skipped) advice.push("Review what the scan missed.");
   if (!r.definition_failure && r.state !== "finished") {
     advice.push((r.checked ? "Only part of the scan finished." : "The scan ended before any files were checked.") +
       (r.beforeOpening ? " Choose the file again to retry." : " Run the scan again to finish checking."));
@@ -771,7 +803,7 @@ function showResult(r) {
   visibleReport = r;
   showScreen("results");
   el("back-results").textContent = returnToHistory ? "Back to history" : "Back to scan";
-  el("result-title").textContent = r.definition_failure && !r.detections ? "Update unavailable" : headline(r);
+  el("result-title").textContent = headline(r);
   const state = outcome(r);
   el("outcome-mark").dataset.outcome = state;
   el("report-card").dataset.outcome = state;
@@ -780,9 +812,11 @@ function showResult(r) {
   el("result-context").textContent = source + " · " + stamp(r.finished);
   el("result-summary").textContent = resultAdvice(r);
   stats(el("result-counts"), r);
+  const actions = el("report-actions");
+  actions.replaceChildren();
   const box = el("details");
   box.replaceChildren();
-  if (r.message && r.message !== "Scan cancelled.") box.append(node("p", r.message, "report-warning"));
+  if (r.message && !r.definition_failure && r.message !== "Scan cancelled.") box.append(node("p", r.message, "report-warning"));
   if (r.notice) box.append(node("p", r.notice, "report-warning"));
   if (r.health_notice) box.append(node("p", r.health_notice, "report-warning"));
   const summary = [];
@@ -793,20 +827,31 @@ function showResult(r) {
   }
   if (summary.length) box.append(node("p", summary.join(" "), "meta"));
   el("repeat").hidden = Boolean(r.definition_failure || r.beforeOpening) || r.saved === false;
+  el("repeat").classList.toggle("quiet", Boolean(r.skipped || needsReview(r)));
   el("repeat").onclick = () => repeatScan(r);
   if (r.beforeOpening) {
     box.append(node("p","The selected file stayed closed. Check it again if it has changed.","meta"),
       control("Choose another file…",()=>{ openScanner(); if (!checkingOneFile) el("before-open").click(); },"secondary"));
     if (r.definition_failure) box.append(node("p",retryAdvice(r.definition_failure),"meta"));
   } else if (r.definition_failure) addRetryControls(box, r);
-  if (r.coverage?.folder_access || (r.skipped && r.detections && Object.keys(r.coverage || {}).length)) {
-    box.append(control(r.coverage.folder_access ? "Review skipped folders" : "Review skipped items", () => {
-      const group = box.querySelector('[data-category="folder_access"]') || box.querySelector(".coverage-group");
-      if (group) { group.open = true; group.querySelector("summary").focus(); group.scrollIntoView({block:"center"}); }
-    }, "secondary"));
+  // Keep actionable files ahead of gaps, and gaps ahead of completed actions.
+  const pending = needsReview(r);
+  const coverage = node("div", "", "coverage-list");
+  const heading = coverageDetails(coverage, r);
+  if (heading && !pending) box.append(coverage);
+  const focusFile = renderFindings(box, r);
+  if (focusFile) actions.append(control(pendingFindings(r) === 1 ? "Review flagged file" : "Review first flagged file", focusFile, "care-primary jump-file"));
+  if (heading) {
+    if (pending) box.append(coverage);
+    const label = "Review " + r.skipped.toLocaleString() + (r.skipped === 1 ? " skipped item" : " skipped items");
+    actions.append(control(label, () => {
+      const group = coverage.querySelector('[data-category="folder_access"]') || coverage.querySelector("details");
+      if (group) group.open = true;
+      const target = group?.querySelector("summary") || heading;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:"start"});
+    }, focusFile ? "text-button" : "care-primary"));
   }
-  renderFindings(box, r);
-  coverageDetails(box, r);
   if (r.links) box.append(node("p", r.links + (r.links === 1 ? " symbolic link excluded." : " symbolic links excluded."), "meta"));
   const technical = node("details", "", "scan-details");
   technical.append(node("summary", "Scan details"));
@@ -818,6 +863,11 @@ function showResult(r) {
   el("result-title").focus();
 }
 function addScanDetails(box, r) {
+  if (r.definition_failure) {
+    for (const message of new Set([r.definition_failure.message, r.message])) {
+      if (message) box.append(node("p", message, "report-warning"));
+    }
+  }
   if (r.timing) {
     const t = r.timing;
     box.append(node("p", sizeText(t.bytes) + " checked · " + duration(t.seconds) + " inspecting files · Up to " + t.workers + " at once", "meta"));
@@ -946,7 +996,8 @@ window.receiveScanner = function(event) {
     case "savedReport": showResult(event.report); break;
     case "result": {
       const viewing = !el("working").hidden || !active;
-      window.clearInterval(elapsedTimer);
+      scanClock = null;
+      syncClocks();
       active = false;
       if (event.report.saved === false) unsavedReports.set(event.report.id,event.report);
       if (scanFromReview) combinedReportID = event.report.id;
@@ -965,7 +1016,8 @@ window.receiveScanner = function(event) {
       break;
     }
     case "scanError":
-      window.clearInterval(elapsedTimer);
+      scanClock = null;
+      syncClocks();
       active = false;
       scanFromReview = false;
       scanSubmitting = false;

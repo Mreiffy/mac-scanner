@@ -56,6 +56,11 @@ def summary(event):
         if type(count) is not int or not 0 <= count <= 2**53 - 1:
             raise ValueError
         clean[field] = count
+    # Old activity entries predate the split between gaps and supporting files.
+    supporting = event.get("supporting",0)
+    if type(supporting) is not int or not 0 <= supporting <= clean["skipped"]:
+        raise ValueError
+    clean["supporting"] = supporting
     clean["finished"] = _date(event["finished"])
     clean["reference"] = None if event["reference"] is None else _date(event["reference"])
     clean["limited"] = event["limited"] is True
@@ -99,8 +104,10 @@ def attach(state, report, files, watching):
         marker = digest([files, rows, report["limited"], report["ruleVersion"], report["policy"],
                          report["reference"] if report["savedReference"] else None])
         if marker == latest:
+            report["unchangedReview"] = True
             return
         values = {key:report.get(key) or 0 for key in COUNTS}
+        values["supporting"] = report.get("supporting",0)
         for key in ("finished", "reference", "limited", "partialReference"):
             values[key] = report[key]
         values["signals"] = sorted({s for row in report["rows"] for s in row["reasons"] if s in SIGNALS})
