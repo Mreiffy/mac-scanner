@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 # Never use content, server names, arguments, URLs or config values as reasons.
 # Rules are review signals. A legitimate integration can need these capabilities.
-VERSION = 3
+VERSION = 4
 CONFIGS = {".mcp.json", "mcp.json", "claude_desktop_config.json", "settings.json",
            "settings.local.json", "config.toml", "hooks.json", "config.json", "permissions.json"}
 EXTRA = {
@@ -30,6 +30,40 @@ def unique(pairs):
     return result
 
 
+def typescript_json(text):
+    """Accept comments and trailing commas in tsconfig.json without joining tokens."""
+    result = []
+    pos = 0
+    quoted = False
+    last = ""
+    comma = None
+    while pos < len(text):
+        char = text[pos]
+        if quoted and char == "\\":
+            result.append(text[pos:pos+2])
+            pos += 2
+            continue
+        if char == '"':
+            quoted = not quoted
+        elif not quoted and text.startswith("//",pos):
+            while pos < len(text) and text[pos] not in "\r\n":
+                pos += 1
+            result.append(" ")
+            continue
+        elif not quoted and text.startswith("/*",pos):
+            pos = text.index("*/",pos+2)+2
+            result.append(" ")
+            continue
+        if not quoted and char not in " \r\n\t":
+            if char in "]}" and comma is not None:
+                result[comma] = " "
+            comma = len(result) if char == "," and last and last not in "[{,:" else None
+            last = char
+        result.append(char)
+        pos += 1
+    return "".join(result)
+
+
 def configuration(data, name, on_server=None, intel=None):
     """Parse structures without resolving variables, opening URLs or running hooks."""
     suffix = Path(name).suffix.lower()
@@ -44,7 +78,10 @@ def configuration(data, name, on_server=None, intel=None):
             return {"config-unreadable"}
     elif suffix == ".json":
         try:
-            root = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique)
+            text = data.decode("utf-8-sig")
+            if name.casefold() == "tsconfig.json":
+                text = typescript_json(text)
+            root = json.loads(text, object_pairs_hook=unique)
         except (ValueError, RecursionError, OverflowError):
             return {"config-unreadable"}
     else:

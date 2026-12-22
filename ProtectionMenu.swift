@@ -73,7 +73,7 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
             if kind == "careError" { notices[op] = "Check incomplete" }
             if let result = event["value"] as? [String:Any] {
                 if result["limited"] as? Bool == true || result["referenceInvalid"] as? Bool == true ||
-                    (result["skipped"] as? Int ?? 0) > 0 { notices[op] = "Check incomplete" }
+                    (result["skipped"] as? Int ?? 0) > (result["supporting"] as? Int ?? 0) { notices[op] = "Check incomplete" }
                 else if (result["changes"] as? Int ?? 0) > 0 || (result["removed"] as? Int ?? 0) > 0 {
                     notices[op] = "Changes to review"
                 } else { notices[op] = (result["flagged"] as? Int ?? 0) > 0 ? "Review suggested" : nil }

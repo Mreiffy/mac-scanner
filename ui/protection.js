@@ -28,16 +28,37 @@ const localReasons = {
   "mcp-insecure":"A remote server uses unencrypted HTTP. Use a trusted HTTPS endpoint instead.",
   "mcp-credentials":"This integration passes headers, environment variables or URL parameters. Limit credentials to this tool.",
   "mcp-wide-files":"A server argument covers a whole home folder or disk. Limit access to a single project.",
-  "config-unreadable":"The configuration could not be fully interpreted. Inspect it manually before enabling it.",
+  "config-unreadable":"Mac Scanner couldn’t read these settings. Check the file format in the original app before enabling this tool.",
   "config-parser-unavailable":"TOML review requires Python 3.11 or later. Use the standalone app.",
   "size-limit":"This file exceeds the 2 MiB review limit.",
   "depth-limit":"This folder exceeds the nesting limit. Choose a smaller folder.",
   "archive-incomplete":"The archive could not be reviewed completely. Keep it closed.",
-  linked:"Symbolic links are excluded. Check the original file directly.",
+  linked:"This link could not be verified within a supported skill folder. Check the original file directly.",
+  "missing-source":"The linked file is missing. Check the installation in your AI app.",
+  "linked-helper":"Only the location of this helper was checked. Scan the original file or folder before using it.",
+  "image-asset":"PNG image. The instructions check does not analyze image content.",
+  "empty-marker":"An empty setup marker contains no text to review.",
+  "compiled-cache":"Compiled Python can run code. Use a file scan to check this cache and verify the original script.",
+  "site-metadata":"This site generator cache is stored in a binary format. Use a file scan to check it.",
   unavailable:"This item is missing, offline or unsupported. Check its location.",
   access:"Access was denied. Review the folder permissions before retrying.",
   changed:"This item changed during review. Check it again."
 };
+function reviewGaps(value) {
+  return Math.max(0,(value.skipped || 0) - (value.supporting || 0));
+}
+function focusReview(row, gaps=false) {
+  const result=el("aiAudit-result");
+  const filter=result.querySelector(gaps ? '[data-filter="gaps"]' : '[data-filter="all"]');
+  if (filter?.getAttribute("aria-pressed")==="false") filter.click();
+  // The worker sorts reported matches and changes to the first page. Match by
+  // opaque identity so a previously selected filter cannot open a different item.
+  const item=row && [...result.querySelectorAll(".risk-entry")].find(entry=>entry.dataset.reference===row.id);
+  if (item) item.open=true;
+  const target=item?.querySelector("summary") || result;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"start"});
+}
 function reviewHeadline(value) {
   if (value.rows?.some(row=>row.reasons.some(s=>s.startsWith("reported-")))) return "Reported threats to review";
   if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
@@ -46,12 +67,13 @@ function reviewHeadline(value) {
   if (value.referenceInvalid) return "Comparison unavailable";
   if (value.removed && !value.flagged) return value.removed+" removed since comparison";
   if (value.flagged) return value.flagged + (value.flagged===1 ? " file needs review" : " files need review");
-  if (value.limited || value.skipped || (value.indicators && value.indicators.status!=="current")) return "Check incomplete";
+  if (value.limited || reviewGaps(value) || (value.indicators && value.indicators.status!=="current")) return "Check incomplete";
+  if (value.supporting) return value.checked ? "Text review finished" : "Only supporting items found";
   return value.checked ? "No risk rules matched" : "No matching files found";
 }
 function reviewWarning(state) {
   const value=state.value;
-  return Boolean(state.issue || value?.flagged || value?.skipped || value?.limited || value?.removed || value?.referenceInvalid ||
+  return Boolean(state.issue || value?.flagged || (value && reviewGaps(value)) || value?.limited || value?.removed || value?.referenceInvalid ||
     (value?.indicators && value.indicators.status!=="current"));
 }
 function localActivity(entries) {
@@ -106,9 +128,9 @@ function aiComparison(panel,value,state) {
   const amount=value.connectionCount;
   text.append(node("strong",amount+(amount===1?" connection":" connections")+" in settings"));
   const label=value.referenceInvalid ? "Your saved comparison couldn’t be read. Review these results before replacing it." :
-    value.partialReference ? "First check had gaps · "+stamp(value.reference) :
+    value.partialReference ? "Compared with the files reviewed at "+stamp(value.reference) :
     value.reference ? (value.savedReference ? "Saved comparison" : "First check this session")+" · "+stamp(value.reference) :
-    value.canSave ? "Later checks will compare with this one until you quit." : "Finish the check to compare all files.";
+    value.canSave ? "Later checks will compare with this one until you quit." : "Comparison covers only the files reviewed.";
   text.append(node("p",label,"meta"));
   const changes=[];
   if (value.reference) {
@@ -116,7 +138,7 @@ function aiComparison(panel,value,state) {
     else if (value.changes) changes.push(value.changes+(value.changes===1?" file added or changed":" files added or changed"));
     if (value.removed) changes.push(value.removed+(value.removed===1?" file removed":" files removed"));
     if (value.removedConnections) changes.push(value.removedConnections+(value.removedConnections===1?" connection removed or disabled":" connections removed or disabled"));
-    if (value.removed==null) changes.push("Removal check incomplete");
+    if (value.removed==null) changes.push("Some files were excluded, so removals can’t be confirmed.");
     text.append(node("p",changes.join(" · ") || "No changes since comparison.","meta"));
   }
   box.append(text);
@@ -141,7 +163,8 @@ function aiHistory(card,value) {
     const row=node("div","","ai-event");
     const summary=[item.checked+" checked", item.connectionCount+(item.connectionCount===1 ? " connection" : " connections")];
     if (item.flagged) summary.push(item.flagged+" to review");
-    if (item.limited || item.skipped) summary.push("Incomplete");
+    if (item.limited || reviewGaps(item)) summary.push("Incomplete");
+    if (item.supporting) summary.push(item.supporting+" outside text review");
     row.append(node("strong",stamp(item.finished)),node("span",summary.join(" · ")));
     const status=[];
     if (item.connectionChanges) status.push(item.connectionChanges+(item.connectionChanges===1 ? " new or changed connection" : " new or changed connections"));
@@ -193,12 +216,32 @@ function renderReviewResult(box,op,previousCount) {
   const panel=node("section","","protection-result");
   panel.dataset.warning=String(reviewWarning(state));
   panel.append(node("strong",(state.issue ? "Previous result · " : "")+state.label+" · "+reviewHeadline(value)));
-  const summary=[value.checked+" checked",value.skipped+" incomplete",stamp(value.finished)];
+  const gaps=reviewGaps(value);
+  const summary=[value.checked+" checked"];
+  if (gaps || !value.supporting) summary.push(gaps+" incomplete");
+  if (value.supporting) summary.push(value.supporting+" outside text review");
+  summary.push(stamp(value.finished));
   if (value.ruleVersion) summary.push("Rules v"+value.ruleVersion+" ("+value.source+")");
   panel.append(node("p",summary.join(" · "),"meta"));
   if (value.rulesChecked) panel.append(node("p","Rule feed last checked "+stamp(value.rulesChecked),"meta"));
   if (value.indicators) panel.append(node("p",advisorySummary(value.indicators),value.indicators.status==="current" ? "meta" : "report-warning"));
   if (op==="aiAudit" && value.connectionCount!=null) {
+    if (value.sharedDocuments || value.supporting || gaps) {
+      const note=node("div","","ai-coverage");
+      if (value.sharedDocuments) {
+        const unit=value.sharedSkills===value.sharedDocuments ? "shared skill" : "linked document";
+        note.append(node("strong",value.sharedDocuments+" "+unit+(value.sharedDocuments===1 ? "" : "s")+" checked"));
+        if (value.sharedSkills && value.sharedSkills!==value.sharedDocuments)
+          note.append(node("span","Includes "+value.sharedSkills+(value.sharedSkills===1 ? " shared skill" : " shared skills")));
+      }
+      if (value.supporting) note.append(node("p","Supporting items are outside this check. Use a file scan for images, compiled code or the original helper folders."));
+      if (gaps) {
+        const gap=value.rows.find(r=>r.partial && !r.supporting);
+        note.append(control(gaps+(gaps===1 ? " item still needs a check" : " items still need a check")+" · See why",
+          ()=>focusReview(gap,true),"text-button coverage-gaps"));
+      }
+      panel.append(note);
+    }
     aiComparison(panel,value,state);
     aiHistory(panel,value);
   }
@@ -213,20 +256,52 @@ function renderReviewResult(box,op,previousCount) {
   if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
   if (value.flagged && (op!=="aiAudit" || !value.changes))
     panel.append(node("p","A legitimate tool may need these permissions. Check its source before enabling it.","meta"));
-  let shown=0;
+  let shown=0, rows=value.rows;
   const more=control("Show more",()=>append(),"text-button");
   const list=node("div","");
+  if (op==="aiAudit" && (gaps || value.supporting || value.sharedDocuments)) {
+    const filters=node("div","","ai-filters");
+    filters.setAttribute("role","group");
+    filters.setAttribute("aria-label","Filter installed AI review");
+    const choices=[
+      ["all","All details",value.rows],
+      ["flags","To review",value.rows.filter(row=>row.flagged)],
+      ["gaps","Incomplete",value.rows.filter(row=>row.partial && !row.supporting)],
+      ["shared","Linked",value.rows.filter(row=>row.shared)],
+      ["support","Supporting",value.rows.filter(row=>row.supporting)]
+    ].filter(([, ,items])=>items.length);
+    if (!choices.some(([key])=>key===state.filter)) state.filter="all";
+    for (const [key,label,items] of choices) {
+      if (state.filter===key) rows=items;
+      const button=control(label+" ("+items.length+")",()=>{
+        state.filter=key;
+        for (const control of filters.children) control.setAttribute("aria-pressed",String(control===button));
+        rows=items;
+        list.replaceChildren();
+        shown=0;
+        append();
+      },"text-button");
+      button.dataset.filter=key;
+      button.setAttribute("aria-pressed",String(state.filter===key));
+      filters.append(button);
+    }
+    panel.append(filters);
+  }
   function append() {
-    for (const row of value.rows.slice(shown,shown+20)) {
+    for (const row of rows.slice(shown,shown+20)) {
       const entry=node("details","","risk-entry");
       entry.dataset.reference=row.id || "";
       const heading=node("summary","");
       if (row.change) heading.append(node("span",changeLabel(row.change),"review-badge"));
-      heading.append(node("strong",row.skill ? row.name+" · "+row.skill : row.name),node("span",row.group+(row.partial ? " · Incomplete" : ""),"meta"));
+      else if (row.supporting && row.flagged) heading.append(node("span","Review file","review-badge"));
+      const status=row.supporting ? "Outside text review" : row.partial ? "Incomplete" : row.shared ? "Linked" : "";
+      const name=row.skill && row.name!==row.skill ? row.name+" · "+row.skill : row.name;
+      heading.append(node("strong",name),node("span",[row.group,status].filter(Boolean).join(" · "),"meta"));
       entry.append(heading);
       if (op==="aiAudit") {
         aiConnections(entry,row,row.id && !state.issue);
-        if (row.skill) entry.append(node("p","Publisher unknown. Review the skill folder in Finder, including its helper files.","meta"));
+        if (row.shared) entry.append(node("p","Mac Scanner read the original Markdown file. Review its helpers and manage shared files in the original tool.","meta"));
+        else if (row.skill) entry.append(node("p","Publisher unknown. Review the skill folder in Finder, including its helper files.","meta"));
       }
       for (const code of row.reasons) {
         if (row.connections && code==="ai-changed" && row.connections.some(l=>l.change)) continue;
@@ -242,10 +317,10 @@ function renderReviewResult(box,op,previousCount) {
       list.append(entry);
       shown++;
     }
-    more.hidden=shown>=value.rows.length;
-    more.textContent="Show more · "+(value.rows.length-shown)+" remaining";
+    more.hidden=shown>=rows.length;
+    more.textContent="Show more · "+(rows.length-shown)+" remaining";
   }
-  do { append(); } while (shown<previousCount && shown<value.rows.length);
+  do { append(); } while (shown<previousCount && shown<rows.length);
   panel.append(list,more);
   box.append(panel);
 }
@@ -258,8 +333,9 @@ function reviewPriority(state) {
   if (!value || state.issue) return;
   const reported=value.rows.find(r=>r.reasons.some(s=>s.startsWith("reported-")));
   const row=reported || value.rows[0], link=!reported && row?.connections?.find(c=>c.change);
+  const gap=value.rows.find(r=>r.partial && !r.supporting);
   const many=value.connectionChanges>1;
-  let title,advice;
+  let title,advice,incomplete=false;
   if (reported) {
     title="Review before using";
     advice=checkReasons[row.reasons.find(s=>s.startsWith("reported-"))];
@@ -279,9 +355,14 @@ function reviewPriority(state) {
       row.removedConnections ? "Connection removed or disabled" : "AI file to review";
     const risk=row.reasons.find(key=>!key.startsWith("ai-") && checkReasons[key]);
     advice=risk ? checkReasons[risk] : "Make sure you expected this change before using the tool.";
-  } else if (value.skipped || value.limited) {
-    title="Some items couldn’t be checked";
-    advice="Review the incomplete items below. Check them in the original app before using them.";
+  } else if (value.limited || (reviewGaps(value) && !value.unchangedReview)) {
+    const count=reviewGaps(value);
+    incomplete=!!count;
+    title=value.limited ? "Review limit reached" : count+(count===1 ? " item needs another check" : " items need another check");
+    const reason=gap?.reasons.find(s=>localReasons[s]) || gap?.reasons.find(s=>checkReasons[s]);
+    advice=value.limited ? "Choose smaller folders to check the remaining files." :
+      count===1 && reason ? localReasons[reason] || checkReasons[reason] :
+      "Check the reason for each item before using it. The other results are available below.";
   } else if (value.removed || value.removedConnections) {
     title="AI items removed";
     advice="Check your AI app to confirm you expected the removal. A renamed file can look like a removal.";
@@ -289,8 +370,9 @@ function reviewPriority(state) {
   const code=node("div","","ai-identity");
   const icon=document.querySelector('[data-destination="skills"] svg')?.cloneNode(true);
   if (icon) code.append(icon);
-  const label=reported || (row?.change && !many) ?
-    [row.group,row.skill,row.name].filter(Boolean).join("  ·  ") : "Installed AI tools";
+  const subject=reported || (row?.change && !many ? row : null) ||
+    (incomplete && !value.limited && reviewGaps(value)===1 ? gap : null);
+  const label=subject ? [...new Set([subject.group,subject.skill,subject.name].filter(Boolean))].join("  ·  ") : "Installed AI tools";
   code.append(node("bdi",label));
   const summary=node("div","","ai-explanation");
   summary.append(code,node("h2",title),node("p",advice));
@@ -299,15 +381,8 @@ function reviewPriority(state) {
   if (link && !many && row.id) {
     actions.append(control("Show name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"care-primary"));
   }
-  const review=control("Review details",()=>{
-    const result=el("aiAudit-result");
-    const item=reported ? result.querySelectorAll(".risk-entry")[value.rows.indexOf(row)] :
-      row?.change ? result.querySelector(".risk-entry") : null;
-    if (item) item.open=true;
-    const target=item?.querySelector("summary") || result;
-    target.focus({preventScroll:true});
-    target.scrollIntoView({block:"start"});
-  },actions.childElementCount ? "text-button" : "care-primary");
+  const ref=incomplete ? gap : reported || (row?.change ? row : null);
+  const review=control("Review details",()=>focusReview(ref,incomplete),actions.childElementCount ? "text-button" : "care-primary");
   actions.append(review);
   box.append(actions);
   box.hidden=false;
@@ -337,13 +412,15 @@ function updateSecurity(op) {
   if (!state.busy) {
     const expanded=new Set([...result.querySelectorAll("details[open]")].map(item=>item.dataset.reference));
     const previousCount=result.querySelectorAll(".risk-entry").length;
-    const openFirst=op==="aiAudit" && !!state.value?.connectionChanges &&
+    const activeFilter=result.contains(document.activeElement) ? document.activeElement.dataset.filter : null;
+    const openFirst=op==="aiAudit" && (!state.filter || state.filter==="all") && !!state.value?.connectionChanges &&
         ![...result.querySelectorAll(".risk-entry")].some(item=>item.dataset.reference===state.value.rows[0]?.id);
     const focused=document.activeElement?.closest(".risk-entry");
     const focusIndex=focused ? [...focused.querySelectorAll("summary,button")].indexOf(document.activeElement) : -1;
     result.replaceChildren();
     renderReviewResult(result,op,previousCount);
     if (op==="aiAudit") reviewPriority(state);
+    if (activeFilter) result.querySelector('[data-filter][aria-pressed="true"]')?.focus({preventScroll:true});
     for (const entry of result.querySelectorAll("details")) {
       if (expanded.has(entry.dataset.reference) || (openFirst && entry===result.querySelector(".risk-entry"))) entry.open=true;
       if (focusIndex>=0 && result.contains(entry) && focused.dataset.reference===entry.dataset.reference) {
@@ -398,6 +475,7 @@ function receiveSecurity(event) {
     state.progress=state.busy ? event.message : "";
     state.issue=event.event==="careError" ? event.message : "";
     if (event.event==="careData") {
+      if (!event.value.unchangedReview) state.filter="all";
       state.value=event.value;
     }
   }

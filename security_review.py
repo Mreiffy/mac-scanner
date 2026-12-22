@@ -2,6 +2,7 @@
 import contextlib
 import os
 from pathlib import Path
+import re
 import stat
 import struct
 import unicodedata
@@ -13,6 +14,7 @@ import ai_indicators
 import ai_changes
 import ai_policy
 import scanner
+import shared_skills
 import skill_preflight as sp
 
 AI_LOCATIONS = {
@@ -31,7 +33,8 @@ MAX_BYTES = 32 * 1024 * 1024
 MAX_FILE = 2 * 1024 * 1024
 MAX_DEPTH = 10
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-INCOMPLETE = {"config-unreadable", "config-parser-unavailable", "opaque-content", "access", "unavailable",
+SUPPORT = {"linked-helper", "image-asset", "empty-marker", "compiled-cache", "site-metadata"}
+INCOMPLETE = SUPPORT | {"missing-source", "config-unreadable", "config-parser-unavailable", "opaque-content", "access", "unavailable",
               "size-limit", "linked", "archive-incomplete", "depth-limit", "changed", "unsupported"}
 
 
@@ -43,17 +46,26 @@ def label(text):
     return "".join("�" if unicodedata.category(c).startswith("C") else c for c in text)[:200]
 
 
-def stamp(info):
-    return (info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size, info.st_mode)
-
-
 class Review:
     def __init__(self, capture=False):
         self.rows = []
         self.visited = self.total = self.checked = self.skipped = self.flagged = 0
         self.limited = False
         # Sent only to the native controller, never persisted or used to grant access.
-        self.watch = [] if capture else None
+        self.watch = {} if capture else None
+        self.link_home = None
+
+    @staticmethod
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size, info.st_mode)
+
+    def reserve(self, size):
+        if size > MAX_FILE:
+            return False
+        self.total += size
+        if self.total > MAX_BYTES:
+            raise Limit
+        return True
 
     def observe(self, path, info):
         if self.watch is None:
@@ -63,7 +75,8 @@ class Review:
         key = "missing" if info is None else ":".join(map(str, (
             info.st_dev & 0xffffffff, info.st_ino, info.st_mode, info.st_size,
             info.st_ctime_ns, info.st_mtime_ns, getattr(info, "st_flags", 0))))
-        self.watch.append([str(path), key])
+        if self.watch.setdefault(str(path), key) != key:
+            self.watch = None
 
     def watch_settings(self, state, *names):
         if self.watch is None:
@@ -84,16 +97,19 @@ class Review:
         partial = bool(INCOMPLETE.intersection(reasons))
         self.skipped += int(partial)
         self.checked += int(not partial)
-        self.flagged += int(bool(set(reasons) - INCOMPLETE))
+        flagged = bool(set(reasons) - INCOMPLETE)
+        self.flagged += int(flagged)
         if reasons:
             self.rows.append({"group": group, "name": label(path.name), "path": str(path),
-                              "reasons": sorted(reasons), "partial": partial})
+                              "reasons": sorted(reasons), "partial": partial, "flagged": flagged})
+            if SUPPORT.intersection(reasons):
+                self.rows[-1]["supporting"] = True
 
     def result(self):
         result = {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
                   "limited": self.limited, "finished": scanner.now()}
         if self.watch and not self.limited:
-            result["_watch"] = self.watch
+            result["_watch"] = list(self.watch.items())
         return result
 
     def scan(self, roots, inspect, *, optional=True, include=lambda p: True, descend=lambda p: True):
@@ -129,7 +145,15 @@ class Review:
         info = os.stat(path.name, follow_symlinks=False, dir_fd=parent)
         self.observe(path, info)
         if stat.S_ISLNK(info.st_mode):
-            self.add(group, path, {"linked"})
+            reasons = {"linked"}
+            if self.link_home is not None:
+                try:
+                    reasons = shared_skills.read(self,self.link_home,path,parent,info,inspect)
+                except FileNotFoundError:
+                    reasons = {"missing-source"}
+                except OSError:
+                    reasons = {"access"}
+            self.add(group, path, reasons)
             return
         if getattr(info, "st_flags", 0) & scanner.SF_DATALESS or not (
                 stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
@@ -143,16 +167,12 @@ class Review:
         if folder and depth >= MAX_DEPTH:
             self.add(group, path, {"depth-limit"})
             return
-        if not folder:
-            if info.st_size > MAX_FILE:
-                self.add(group, path, {"size-limit"})
-                return
-            self.total += info.st_size
-            if self.total > MAX_BYTES:
-                raise Limit
+        if not folder and not self.reserve(info.st_size):
+            self.add(group, path, {"size-limit"})
+            return
         fd = os.open(path.name, FLAGS | (os.O_DIRECTORY if folder else 0), dir_fd=parent)
         try:
-            if stamp(info) != stamp(os.fstat(fd)):
+            if self.stamp(info) != self.stamp(os.fstat(fd)):
                 self.add(group, path, {"changed"})
                 return
             if folder:
@@ -166,8 +186,8 @@ class Review:
             else:
                 with os.fdopen(fd, "rb", closefd=False) as stream:
                     data = stream.read(info.st_size+1)
-            if (stamp(info) != stamp(os.fstat(fd)) or
-                    stamp(info) != stamp(os.stat(path.name, follow_symlinks=False, dir_fd=parent)) or
+            if (self.stamp(info) != self.stamp(os.fstat(fd)) or
+                    self.stamp(info) != self.stamp(os.stat(path.name, follow_symlinks=False, dir_fd=parent)) or
                     (not folder and len(data) != info.st_size)):
                 self.add(group, path, {"changed"})
                 return
@@ -191,6 +211,22 @@ def local_rules(state):
     return floor, "bundled"
 
 
+def supporting_file(path, data, info):
+    # These remain outside text coverage. An executable, a reported file or a
+    # look-alike extension must not become a routine exclusion.
+    if info.st_mode & 0o111:
+        return None
+    if not data and re.fullmatch(r"\.feature-prompted-[a-z0-9-]{1,80}",path.name):
+        return "empty-marker"
+    if path.suffix.lower() == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"):
+        return "image-asset"
+    if path.suffix == ".pyc" and path.parent.name == "__pycache__" and len(data) >= 16 and data[2:4] == b"\r\n":
+        return "compiled-cache"
+    if path.name == ".jekyll-metadata" and data.startswith(b"\x04\x08"):
+        return "site-metadata"
+    return None
+
+
 def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False):
     review = Review(capture and selection is None)
     review.watch_settings(state, "ai-reference.json", "skill-rules.json", "ai-rule-check.json", ai_indicators.FILE)
@@ -199,8 +235,9 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
 
-    def inspect(path, data, info):
-        ext = path.suffix.casefold()
+    def inspect(path, data, info, shared=None):
+        original = shared or path
+        ext = original.suffix.casefold()
         reasons = set()
         servers = []
 
@@ -223,15 +260,23 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                 reasons.add("additional-code-or-binary")
             if not data.strip():
                 reasons.add("opaque-content")
-            sp.check_text(data, rules, reasons, path.name, server if comparison else None, intel)
+            sp.check_text(data, rules, reasons, original.name, server if comparison else None, intel)
+            if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:
+                category = supporting_file(original,data,info)
+                if category:
+                    reasons.remove("opaque-content")
+                    reasons.add(category)
+                    if category in {"image-asset","empty-marker"}:
+                        reasons.discard("additional-code-or-binary")
         if comparison and not INCOMPLETE.intersection(reasons):
-            comparison.collect(path, data, info, reasons, servers, group)
+            comparison.collect(path, data, info, reasons, servers, group, shared=shared)
             details = comparison.extras[str(path)]
             if details.get("skill"):
-                details["skill"] = label(path.parent.name)
+                details["skill"] = label(path.parent.name if path.name == "SKILL.md" else path.name)
         return reasons
 
     if selection is None:
+        review.link_home = home
         roots = [(group, home/path) for group, paths in AI_LOCATIONS.items() for path in paths]
     else:
         roots = [("Selection", Path(path)) for path in selection]
@@ -246,5 +291,12 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         comparison.finish(result, save_token)
         if save_token is not None:
             return review_ai(state, home, watching=watching, capture=capture)
+        for row in result["rows"]:
+            # The comparison also adds rows for reviewed, unchanged skills.
+            row["name"] = label(row["name"])
+        shared = [row for row in result["rows"] if row.get("shared")]
+        result["sharedSkills"] = sum(1 for row in shared if row.get("skill"))
+        result["sharedDocuments"] = len(shared)
+        result["supporting"] = sum(1 for row in result["rows"] if row.get("supporting"))
         ai_activity.attach(state, result, comparison.files, watching)
     return result

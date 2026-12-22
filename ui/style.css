@@ -107,6 +107,14 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .risk-entry summary .meta { margin: 0; font-size: 13px; }
 .risk-entry summary .meta::before { content: " · "; white-space: pre; color: var(--muted); }
 .risk-entry p { margin: 8px 0; font-size: 14px; }
+.ai-coverage { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; background:#f1f6ef; border-radius:10px; margin:12px 0; padding:12px 14px; color:var(--green); font-size:14px; }
+.ai-coverage span { font-size:13px; }
+.ai-coverage p { width:100%; margin:0; color:var(--muted); line-height:1.45; }
+.ai-coverage .coverage-gaps { color:#884111; padding:5px 0; text-align:left; text-decoration:underline; text-underline-offset:3px; }
+.ai-filters { display:flex; flex-wrap:wrap; gap:5px; margin:12px 0; }
+.ai-filters .text-button { flex:0 0 auto; width:auto; padding:7px 10px; border:1px solid var(--line); border-radius:8px; font-size:13px; text-decoration:none; font-variant-numeric:tabular-nums; }
+.ai-filters .text-button:hover { border-color:var(--green); }
+.ai-filters .text-button[aria-pressed=true] { background:var(--green); border-color:var(--green); color:white; }
 .summary-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px; }
 .summary-card, #definition-health summary { display: flex; align-items: center; text-align: left; gap: 11px; padding: 15px; }
 .summary-card { min-width: 0; width: 100%; }

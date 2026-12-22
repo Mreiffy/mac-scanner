@@ -457,8 +457,12 @@ final class CareController {
                             }
                             files[id] = URL(fileURLWithPath:path)
                             entry["id"] = id
-                            for reason in row["reasons"] as? [String] ?? [] where reason != "reference-only" {
-                                signals.insert(id + "/" + reason)
+                            // A helper can carry a code warning even when it is
+                            // outside text review. Only silent exclusions are routine.
+                            if row["supporting"] as? Bool != true || row["flagged"] as? Bool == true {
+                                for reason in row["reasons"] as? [String] ?? [] where reason != "reference-only" {
+                                    signals.insert(id + "/" + reason)
+                                }
                             }
                         }
                         return entry
@@ -471,7 +475,10 @@ final class CareController {
                         if value["limited"] as? Bool == true || value["referenceInvalid"] as? Bool == true {
                             signals.insert("incomplete")
                         }
-                        if self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
+                        // A repeated inventory after relaunch still shows its
+                        // full report. Only a new watch signal needs a Dock bounce.
+                        let repeated = value["unchangedReview"] as? Bool == true && self.lastSignals[key] == nil
+                        if !repeated, self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
                            !signals.isSubset(of:self.lastSignals[key] ?? []) {
                             NSApp.requestUserAttention(.informationalRequest)
                         }
