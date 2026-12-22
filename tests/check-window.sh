@@ -1,8 +1,9 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
-tmp="$(mktemp -d)"
-tmp="$(cd "$tmp" && pwd -P)"
+# A disposable home with no symlink ancestors. Foundation rewrites /private/var
+# to /var, while Python retains HOME verbatim when validating download paths.
+tmp="$(mktemp -d "$PWD/build/window.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Mac Scanner.app"
 ditto "build/Mac Scanner.app" "$app"
