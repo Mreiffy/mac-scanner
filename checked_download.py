@@ -20,6 +20,7 @@ import zlib
 
 import ai_indicators
 import scanner
+import skill_guard
 import skill_preflight as sp
 
 LIMIT = 128 * 1024 * 1024
@@ -123,12 +124,19 @@ def await_decision(offer):
 
 
 def inspect(file, path, state, url, hosts, progress):
+    progress("Verifying signed AI package reports…")
+    fresh = ai_indicators.refresh(state,sp.fetch)
+    intel = fresh or ai_indicators.cached(state)
+    sp.check_source(url, intel)
     received = hashlib.sha256()
     def write(chunk):
         received.update(chunk)
         file.write(chunk)
     progress("Downloading privately…")
-    _, remote, media = sp.fetch(url,LIMIT,hosts=hosts,sink=write)
+    _, remote, media = sp.fetch(url,LIMIT,hosts=hosts,sink=write,intel=intel)
+    known = skill_guard.file_code(received.digest())
+    if known:
+        return sp.SourceWarning(known).result()
     name = filename(remote,media)
     size = file.tell()
     if not 0 < size <= LIMIT:
@@ -137,8 +145,6 @@ def inspect(file, path, state, url, hosts, progress):
     digest = received.hexdigest()
     original = os.fstat(file.fileno())
     ext = Path(name).suffix.lower()
-    progress("Verifying signed AI package reports…")
-    intel = ai_indicators.refresh(state,sp.fetch)
     signals = set()
     if intel:
         intel = intel.for_display()
@@ -173,8 +179,9 @@ def inspect(file, path, state, url, hosts, progress):
         else:
             sp.check_text(data,rules,signals,name,intel=intel)
     if signals:
-        return {"verdict":"review_required", "reasons":sorted(signals), **(intel.package_details() if intel else {})}
-    if not intel or not intel.delay(int(time.time())):
+        return {"verdict":"blocked" if signals & skill_guard.BLOCK else "review_required",
+                "reasons":sorted(signals), **(intel.package_details() if intel else {})}
+    if not fresh or not fresh.delay(int(time.time())):
         raise sp.Incomplete("indicators_unavailable")
     return {"verdict":"ready", "name":name, "source":hosts[-1], "size":size, "sha256":digest,
             "validUntil":min(intel.expires, intel.checked+ai_indicators.INTERVAL)}
@@ -183,7 +190,7 @@ def inspect(file, path, state, url, hosts, progress):
 def run(url, state, home, progress, decide=await_decision):
     stage = "fetch_or_inspection_failed"
     try:
-        sp.endpoint(url)
+        sp.check_source(url)
         with tempfile.TemporaryDirectory(prefix="mac-scanner-check-") as temp:
             path = Path(temp).resolve()/"candidate"
             with path.open("x+b") as file:
@@ -203,6 +210,8 @@ def run(url, state, home, progress, decide=await_decision):
                 stage = "save_unavailable"
                 publish(file,result["sha256"],home,result["name"])
                 return dict(result,verdict="saved")
+    except sp.SourceWarning as exc:
+        return exc.result()
     except sp.Incomplete as exc:
         return {"verdict":"incomplete", "reasons":[str(exc)]}
     except (OSError,ValueError,RuntimeError,http.client.HTTPException,EOFError,struct.error,

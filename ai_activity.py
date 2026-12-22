@@ -8,7 +8,10 @@ from ai_changes import digest, HEX, RISK_KEYS
 import scanner
 
 FILE = "ai-activity.json"
-SIGNALS = (*RISK_KEYS, "reported-package", "reported-package-name", "reported-artifact")
+SIGNALS = (*RISK_KEYS, "reported-package", "reported-package-name", "reported-artifact", "reported-repository",
+           "reported-skill-source", "reported-skill-file", "reported-skill-archive", "reported-skill-trace",
+           "reported-skill-related", "reported-skill-pattern", "reported-skill-reference", "reported-skill-record",
+           "install-script", "packed-script")
 LIMIT = 30
 COUNTS = ("checked", "flagged", "skipped", "changes", "removed", "connectionCount",
           "connectionChanges", "removedConnections", "ruleVersion")

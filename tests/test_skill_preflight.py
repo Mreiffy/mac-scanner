@@ -145,7 +145,7 @@ class PreflightTests(unittest.TestCase):
                     "sha":hashlib.sha1(b"blob " + str(len(body)).encode() + b"\0" + body).hexdigest()}
                    for p,body in contents.items()]
         tree = {"truncated":False,"tree":entries + [{"type":"commit","path":"outside/module"}]}
-        def fetch(url,limit,hosts=None):
+        def fetch(url,limit,hosts=None,*,intel=None,fixed=False):
             if hosts is not None:
                 hosts.append(sp.endpoint(url).hostname)
             if url.startswith("https://api.github.com/"):

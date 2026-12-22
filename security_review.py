@@ -15,9 +15,11 @@ import ai_changes
 import ai_policy
 import scanner
 import shared_skills
+import skill_guard
 import skill_preflight as sp
 
 AI_LOCATIONS = {
+    "Skill installs": (".agents/.skill-lock.json", ".local/state/skills/.skill-lock.json"),
     "Claude Code": (".claude/skills", ".claude/commands", ".claude/agents", ".claude/settings.json",
                     ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude.json"),
     "Claude Desktop": ("Library/Application Support/Claude/claude_desktop_config.json",),
@@ -252,6 +254,9 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
             servers.append((location, spec, risks, only))
 
         if ext == ".zip":
+            # A catalog digest remains useful even if the ZIP parser rejects
+            # the container or an unsupported member prevents a full check.
+            skill_guard.check_bytes(data, reasons)
             try:
                 _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False, intel=reports)
                 reasons.update(hits)
@@ -262,7 +267,10 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                 reasons.add("additional-code-or-binary")
             if not data.strip():
                 reasons.add("opaque-content")
-            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports)
+            names = [] if details and original.name.casefold() in skill_guard.LOCK_FILES else None
+            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports, names)
+            if names:
+                package_evidence[str(path)] = {"installNames":names[:4], "moreInstalls":len(names)>4}
             if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:
                 category = supporting_file(original,data,info)
                 if category:
@@ -271,7 +279,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                     if category in {"image-asset","empty-marker"}:
                         reasons.discard("additional-code-or-binary")
         if details and reports and reasons.intersection({"reported-package", "reported-package-name"}):
-            package_evidence[str(path)] = reports.package_details()
+            package_evidence.setdefault(str(path), {}).update(reports.package_details())
         if comparison and not INCOMPLETE.intersection(reasons):
             comparison.collect(path, data, info, reasons, servers, group, shared=shared)
             extra = comparison.extras[str(path)]

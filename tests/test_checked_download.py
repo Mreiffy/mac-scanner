@@ -43,7 +43,7 @@ class CheckedDownloadTests(unittest.TestCase):
         self.addCleanup(mock.stop)
         return mock.start()
 
-    def send(self,url,limit,*,hosts,sink):
+    def send(self,url,limit,*,hosts,sink,intel):
         self.assertEqual(url,self.url)
         self.assertEqual(limit,download.LIMIT)
         hosts.extend(["source.example","cdn.example"])
