@@ -25,11 +25,15 @@ Look for the latest stable release and choose the matching download in its descr
 
 Choose **Set up checks** on Home. If some checks are on, choose **Review setup**. Review the settings. Leave notifications and the first scan selected if you want them, then choose **Turn on checks**.
 
+![The setup window with notification and first scan choices](review-23/setup-610.png)
+
 - Allow **Downloads** so the app can check new files there.
 - Allow **Login Items** so the app can start when you sign in and run the 9 AM scan.
 - Allow **Notifications** if you want warnings while the window is closed. Mac Scanner keeps file names out of notifications.
 
 Return to Home to see whether each check is running. Follow the next step if an amber message appears. The first scan downloads virus definitions and may take a few minutes. You can change individual settings in **Manage checks**. **Advanced** opens the full scanner and its technical controls.
+
+If you see **Allow Downloads access**, choose **Open Files & Folders**, allow the Downloads folder for Mac Scanner and return to Home. Run **Quick scan** to include files that arrived while access was off.
 
 ## Day to day
 

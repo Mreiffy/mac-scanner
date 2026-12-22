@@ -2,6 +2,8 @@
 
 [Installer readiness #40](https://github.com/Mreiffy/mac-scanner/issues/40) · [Qualification](release-qualification.md) · [Download guide](download.md)
 
+[Verification code and tests](https://github.com/Mreiffy/mac-scanner/commit/6f2f98286513870b5870768738c20a6bf00a9f89) · [Setup and Advanced mode #41](https://github.com/Mreiffy/mac-scanner/pull/41)
+
 Only the owner approves the production merge, signing, tag and publication. This checklist covers the direct Mac app. The Store build has a [separate process](app-store.md). None of the commands below creates a tag or a GitHub release.
 
 ## Prepare the two images
