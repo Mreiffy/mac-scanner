@@ -37,7 +37,7 @@ el("advanced-mode").onclick=()=>changeMode(true,true);
 function manageChecks(id="settings-title") {
   showScreen("home");
   if (id==="refresh-protection") el("definition-health").open=true;
-  const control=el(id);
+  const control=id==="refresh-protection" && el(id).disabled ? el("refresh-status") : el(id);
   (control.closest(".automatic-option") || control.closest("details") ||
     (id==="settings-title" ? el("settings-heading") : control)).scrollIntoView({block:"start"});
   control.focus({preventScroll:true});

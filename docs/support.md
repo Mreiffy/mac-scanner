@@ -11,6 +11,7 @@ Choose **Set up checks** on Home, review both checkboxes and choose **Turn on ch
 | Check login settings | Make sure the app is installed in Applications. Review Login Items, return to **Manage checks** and try the switch again. |
 | Allow notifications | Choose **Open Notifications**, select Mac Scanner and allow banners or alerts. Focus or lock screen settings can delay or hide messages. You can also leave notifications off and check Home yourself. |
 | Review flagged files | Keep them closed. Open the report and use **Quarantine** if you want to isolate a file while you investigate. A confirmation is required. |
+| An update didn’t finish | Choose **Review updates**. Follow the advice beside **Refresh protection**. If you see a retry time, wait until then. After a successful update, scan the file again. |
 | Check missed downloads | Check your connection and the threat updates first. Keep missed files closed and run **Quick scan** to check Downloads again. |
 
 To stop automatic checks, turn off the watches, **Open at login**, **Daily Quick Scan** and notifications in **Manage checks**. For daily app checks, use **Scanner → Mac Scanner updates**. You can still scan files manually. Switching between Simple and Advanced changes the view only.

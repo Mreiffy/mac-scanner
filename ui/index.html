@@ -153,14 +153,15 @@
       <button class="summary-card" id="recent-scan"><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-history"></use></svg></span><span><strong>Last scan</strong><small id="last">No scans yet</small></span><span class="chevron" aria-hidden="true">›</span></button>
       <details id="definition-health" class="summary-card">
         <summary><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span><span>Threat definitions<small id="health-status">Checked before every scan</small><small id="feed-alert" hidden></small></span></summary>
+        <div class="health-controls refresh-row">
+          <button type="button" id="refresh-protection" class="secondary" aria-describedby="refresh-status refresh-advice">Refresh protection</button>
+          <span class="meta" id="refresh-status" role="status" tabindex="-1">Every six hours while running</span>
+          <p id="refresh-advice" hidden></p>
+        </div>
         <div id="health-detail"><p>Reading local definition information…</p></div>
         <div class="health-controls">
           <div class="feed-note"><strong>AI instructions</strong><p id="rules-note">Checking the rule feed…</p></div>
           <div class="feed-note"><strong>AI package reports</strong><p id="indicators-note">Verifying the signature…</p></div>
-          <div class="refresh-row">
-            <button type="button" id="refresh-protection" class="secondary">Refresh protection</button>
-            <span class="meta" id="refresh-status" role="status">Every six hours while running</span>
-          </div>
         </div>
       </details>
     </div>

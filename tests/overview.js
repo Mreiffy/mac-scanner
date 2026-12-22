@@ -100,10 +100,46 @@
   expect(title()==="Get threat updates","Missing databases reported ready");
   respond("definitionHealth",{value:{...definitions,failure:{message:"network unavailable"}}});
   expect(title()==="An update didn’t finish","Failed update hidden");
+  const refresh=q("refresh-protection"), updateStatus=q("refresh-status");
+  const visibleWithinWorkspace=control=>{
+    const bounds=control.getBoundingClientRect(), view=q("workspace-content").getBoundingClientRect();
+    return bounds.height>0 && bounds.top>=view.top && bounds.bottom<=view.bottom &&
+      bounds.left>=view.left && bounds.right<=view.right;
+  };
+  take();
+  click("overview-action");
+  expect(q("definition-health").open && document.activeElement===refresh && visibleWithinWorkspace(refresh) &&
+    visibleWithinWorkspace(updateStatus),"Home sent focus to an offscreen refresh button");
+  expect(visibleWithinWorkspace(q("refresh-advice")) && q("refresh-advice").textContent.includes("internet connection"),
+    "Missing connection advice beside the update action");
+  const longMessage="Network unavailable. ".repeat(65);
+  respond("definitionHealth",{value:{...definitions,failure:{message:longMessage}}});
+  expect(visibleWithinWorkspace(refresh) && visibleWithinWorkspace(updateStatus) &&
+    q("health-detail").textContent.includes(longMessage),"Long update details displaced the action or disappeared");
+  const retryAfter=new Date(Date.now()+3600000).toISOString();
+  respond("definitionHealth",{value:{...definitions,failure:{message:"Service busy",retry_after:retryAfter}}});
+  expect(visibleWithinWorkspace(q("refresh-advice")) && q("refresh-advice").textContent.includes("Retry after"),
+    "A service cooldown must show when to retry");
+  click("advanced-mode");
+  click("inspect-definitions");
+  expect(document.activeElement===refresh && visibleWithinWorkspace(refresh),"Advanced refresh shortcut lost focus");
+  respond("careProgress",{op:"definitionRefresh",message:"Checking"});
+  respond("monitorPage",{page:"definitions"});
+  expect(refresh.disabled && document.activeElement===updateStatus && visibleWithinWorkspace(updateStatus),
+    "Menu bar shortcut did not focus progress during an update");
+  respond("careData",{op:"definitionRefresh",value:{status:"current"}});
+  respond("monitorPage",{page:"definitions"});
+  expect(!refresh.disabled && document.activeElement===refresh && visibleWithinWorkspace(refresh),
+    "Menu bar shortcut did not return to the refresh action");
+  expect(take().every(r=>["interfaceMode","definitionHealth","scheduleStatus"].includes(r.action)),
+    "Navigating to update details triggered work");
+  click("simple-mode");
+  document.querySelector('[data-destination="overview"]').click();
   respond("definitionHealth",{value:{success:{checked:"2020-01-01T00:00:00Z"},missing:[]}});
   expect(title()==="Check for updates","Old databases reported verified");
   respond("definitionHealth",{value:definitions});
   expect(title()==="Checks are on","Verified settings did not recover");
+  expect(q("refresh-advice").hidden && !q("refresh-advice").textContent,"Outdated retry advice after recovery");
   respond("history",{items:[report,{...report,id:"older",detections:1,older:true}]});
   expect(title()==="Review flagged files","Last clean result hid an outstanding detection");
   respond("history",{items:[report]});

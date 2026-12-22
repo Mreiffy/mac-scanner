@@ -365,6 +365,9 @@ function retryAdvice(failure) {
 function renderHealth(health,build) {
   const detail = el("health-detail");
   detail.replaceChildren();
+  const advice = el("refresh-advice");
+  advice.textContent = health?.failure ? retryAdvice(health.failure) : "";
+  advice.hidden = !health?.failure;
   if (build?.number) {
     const arch=build.arch==="arm64" ? "Apple silicon" : build.arch==="x86_64" ? "Intel" : "";
     detail.append(node("p",["Build "+build.number,arch,build.developerID ?
@@ -394,7 +397,7 @@ function renderHealth(health,build) {
   if (health.missing?.length) detail.append(node("p", "Missing local databases: " + health.missing.join(", ") + "."));
   if (health.failure) {
     const title = health.failure.at ? "Update failed " + stamp(health.failure.at) : "Update failed";
-    detail.append(node("strong", title), node("p", health.failure.message), node("p", retryAdvice(health.failure)));
+    detail.append(node("strong", title), node("p", health.failure.message));
   }
 }
 const completedDispositions = new Set(["quarantined","trashed","uninstalled","deleted"]);
@@ -915,12 +918,7 @@ function applyScannerEvent(event) {
       if (event.approval) el("open-at-login").textContent="Pending";
       break;
     case "monitorPage":
-      if (event.page==="definitions") {
-        showScreen("home");
-        el("definition-health").open=true;
-        el("definition-health").scrollIntoView({block:"start"});
-        el("refresh-protection").focus({preventScroll:true});
-      }
+      if (event.page==="definitions") manageChecks("refresh-protection");
       if (event.page==="history") showHistory();
       if (event.page==="skills" || event.page==="startup") goCare(event.page);
       if (event.page==="downloads") {

@@ -139,6 +139,8 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .feed-note p { font-size: 13px; margin: 3px 0 13px; line-height: 1.48; color: var(--muted); }
 .refresh-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .refresh-row .meta { margin:0; font-size:13px; }
+#refresh-advice { margin:0; flex-basis:100%; font-size:14px; line-height:1.45; color:#8c4316; }
+#refresh-status:focus-visible { outline:3px solid #3680c8; outline-offset:3px; border-radius:2px; }
 .health-controls [data-warning=true], #feed-alert { color: #8c4316; }
 #definition-health:has(#feed-alert:not([hidden])) .card-icon { background: #fcf1de; color: #8c4316; }
 #health-detail { margin: 0 15px 15px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
