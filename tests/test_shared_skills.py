@@ -169,6 +169,8 @@ class SharedSkillTests(unittest.TestCase):
 
     def test_limits_write_permissions_hardlinks_and_disappearance(self):
         self.alias.symlink_to(self.skill)
+        with patch.object(shared_skills.os,"getuid",return_value=os.getuid()+1):
+            self.assertEqual(self.scan()["rows"][0]["reasons"],["linked"])
         with patch.object(audit,"MAX_FILE",3):
             self.assertIn("size-limit",self.scan()["rows"][0]["reasons"])
         with patch.object(audit,"MAX_BYTES",3):
