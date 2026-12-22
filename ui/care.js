@@ -723,15 +723,19 @@ function protectionProgress(event) {
   }
   displayRefreshStatus();
 }
+function aiUpdateDelayed() {
+  return ["ruleRefresh","indicatorRefresh"].some(op=>feedStatus.get(op)==="retry");
+}
 function displayRefreshStatus() {
   const button=el("refresh-protection"), status=el("refresh-status");
   const states=[...feedStatus.values()];
-  const aiFailed=["ruleRefresh","indicatorRefresh"].some(op=>feedStatus.get(op)==="retry");
+  const aiFailed=aiUpdateDelayed();
   el("feed-alert").hidden=!aiFailed;
   el("feed-alert").textContent=aiFailed ? "AI update incomplete · Will retry" : "";
   button.disabled=activeFeeds.size>0;
   status.dataset.warning=String(!button.disabled && states.includes("retry"));
   status.textContent=button.disabled ? "Checking for protection updates…" :
+    aiFailed && feedStatus.get("definitionRefresh")==="current" ? "AI update delayed. Mac Scanner will retry." :
     states.includes("retry") ? "Update incomplete. Mac Scanner will retry." :
     states.includes("busy") ? "Another check is running. Retrying shortly." :
     states.includes("first") ? "Download definitions here or start a scan." :
