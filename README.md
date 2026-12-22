@@ -22,7 +22,7 @@ This repository contains two editions. **Mac Scanner** is the direct Mac app des
 
 See [release qualification](docs/release-qualification.md) for reproducible checks, scan timings, limitations and the gates before paid distribution. [Compare builds 21 and 22](docs/review-22/) for scan results, AI warnings and cleanup. [Build 21](docs/review-21/) covers background power use and installed AI reviews. [Build 20](docs/review-20/) added checked downloads, signed AI reports and visible update status. [Build 19](docs/review-19/) covers AI permissions, skill packages and monitoring.
 
-Both apps include **Links & extensions**. Paste a web address to review its destination and common warning signs without visiting it. Choose an unpacked browser extension’s `manifest.json` to review sensitive permissions and broad site access. These checks do not determine the reputation of a website or certify an extension. In Mac Scanner, open **Local Checks & Privacy** from the app menu to review data practices offline.
+Both apps include **Links & extensions**. Paste a web address to review its destination and common warning signs without visiting it. Choose an unpacked browser extension’s `manifest.json` to review sensitive permissions and broad site access. These checks do not determine the reputation of a website or certify an extension. In Mac Scanner, open **Local Checks & Privacy** from the app menu to check an address against the bundled skill-source list or to review data practices offline. The address stays in that window. Use **AI security** for a complete package check.
 
 ## Install on your Mac
 
