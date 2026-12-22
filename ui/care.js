@@ -9,7 +9,7 @@ let integrations = {};
 let manualPackage = false;
 let careTab = "review", careReview = null, careVault = [], careUpdates = null, careMetrics = null;
 let careLoaded = false;
-let schedule = {}, careTimer;
+let schedule = {};
 const careJobs = new Map();
 const jobIssues = new Map();
 let focusedJob = null;
@@ -172,13 +172,13 @@ function paintFeedback() {
   el("stop-review").disabled = Boolean(job?.cancelling);
   el("stop-review").textContent = job?.cancelling ? "Cancelling…" : job?.op === "skillCheck" ? "Cancel check" : "Cancel review";
   el("care-elapsed").hidden = !busy;
-  window.clearInterval(careTimer);
-  if (busy) {
+  careClock = null;
+  if (busy && !feedback.hidden) {
     const start = job.started;
     const tick = () => el("care-elapsed").textContent = elapsedText(Math.floor((performance.now() - start) / 1000));
-    tick();
-    careTimer = window.setInterval(tick, 1000);
+    careClock = tick;
   }
+  syncClocks();
 }
 function requestCare(op, extra={}, message="Working…", label=message) {
   if (conflict(op)) return;
@@ -286,7 +286,7 @@ function renderCare() {
   if (careTab === "skills") renderSkillChecks(box);
   else if (careTab==="startup") protectionPanel(box,["startupAudit"],"What can run automatically?",
     "Review launch agents, daemons and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
-    "Recheck each minute, even with this window closed. Quit to stop.");
+    "Look for changes each minute and review changed files, even with this window closed. Quit to stop.");
   else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
     copy.append(node("p","Review cleanup, storage, performance, and Homebrew updates, then run a quick malware scan.","intro"),
@@ -423,7 +423,7 @@ const checkReasons = {
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
     "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
-    "Check installed tools each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
+    "Look for changes each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
   box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
   const form = node("form","","review-card skill-form");
   const url = document.createElement("input");

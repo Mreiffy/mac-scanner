@@ -15,6 +15,7 @@
 }
 * { box-sizing: border-box; }
 [hidden], .symbols { display: none !important; }
+.window-hidden *, .window-hidden *::before, .window-hidden *::after { animation-play-state: paused !important; }
 body { margin: 0; height: 100vh; display: grid; grid-template-columns: clamp(174px, 20vw, 216px) minmax(0, 1fr); }
 button, input { font: inherit; color: inherit; }
 button, summary { cursor: pointer; }

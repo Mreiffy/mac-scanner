@@ -14,7 +14,7 @@ Mac Scanner, the direct edition, also supports broader disk scans, scheduled che
 
 Review quarantine before removing either app. Restore only items you trust. Deleting the associated app data can permanently remove quarantined files. Local data may be included in backups you configure.
 
-The direct app can optionally review startup property lists and installed extension manifests once a minute while running. Saving a comparison keeps the date and hashes of local paths, file contents and modes. The comparison stays on this Mac until replaced or removed with the application support data.
+The direct app can optionally review startup property lists and installed extension manifests. While an AI or startup watch is enabled, the native app keeps paths and file metadata in memory to check for changes each minute. This temporary list stays out of the web view and saved history. The app discards it when you stop the watch or quit. Saving a comparison separately keeps the date and hashes of local paths, file contents and modes. The comparison stays on this Mac until replaced or removed with the application support data.
 
 While you opt into watching installed AI tools, Mac Scanner keeps the last 30 distinct summaries on this Mac. Each includes times, counts, coverage, rule version and warning categories. One combined fingerprint lets the app skip repeated results. This history omits file and connection names, paths, addresses, instructions and credentials. Turn off the watch to stop recording. In AI security, check this Mac, expand **Change history on this Mac** and choose **Clear history** to remove the summaries. A separate receipt stores when the AI rule feed was last checked successfully and a fingerprint of those rules.
 

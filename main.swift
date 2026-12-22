@@ -6,6 +6,9 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var window: NSWindow!
     private var web: WKWebView!
     private lazy var care = CareController(window: window, send: { [weak self] event in self?.send(event) })
+    #if SCANNER_UI_TEST
+    var testCare: CareController { care }
+    #endif
     private struct ScanRequest {
         let id = UUID().uuidString
         let scope: String
@@ -40,6 +43,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var cancelRequested = false
     private var pauseRequested = false
     private var readingHealth = false
+    private var hiddenProgress: [String:Any]?
     private var refreshHealthAgain = false
     private let assets = Bundle.main.resourceURL!
     private let history = ScanHistory(directory:FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -92,6 +96,8 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         protection.open = { [weak self] page in self?.showWindow(page) }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(didWake),
             name:NSWorkspace.didWakeNotification, object:nil)
+        NotificationCenter.default.addObserver(self, selector:#selector(didWake),
+            name:.NSSystemClockDidChange, object:nil)
         downloads.onChange = { [weak self] snapshot in self?.receiveDownloads(snapshot) }
         window.title = "Mac Scanner"
         window.minSize = NSSize(width: 610, height: 450)
@@ -174,12 +180,31 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     private func send(_ event: [String: Any]) {
+        // Keep the newest counters while monitoring from the menu bar. Never
+        // throttle worker commands, progress-dependent scheduling or results.
+        switch event["event"] as? String {
+        case "progress":
+            if !window.isVisible || window.isMiniaturized {
+                hiddenProgress = event
+                return
+            }
+            hiddenProgress = nil
+        case "result", "scanError", "phase": hiddenProgress = nil
+        default: break
+        }
         protection.receive(event)
         if event["op"] as? String == "definitionRefresh", event["event"] as? String != "careProgress" {
             sendDefinitionHealth()
         }
         // WebKit serializes native values as arguments; filenames never become script source.
         web.callAsyncJavaScript("window.receiveScanner(event)", arguments: ["event": event], in: nil, in: .page) { _ in }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { showPendingProgress() }
+    func windowDidDeminiaturize(_ notification: Notification) { showPendingProgress() }
+
+    private func showPendingProgress() {
+        if let event = hiddenProgress { send(event) }
     }
 
     private func scanError(_ message: String) { send(["event":"scanError", "message":message]) }

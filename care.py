@@ -783,7 +783,7 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
     if op == "startupAudit":
         from system_review import review_startup
         progress("Reading startup items and browser permissions…")
-        return review_startup(state, HOME, save_token=req.get("baseline"))
+        return review_startup(state, HOME, save_token=req.get("baseline"), capture=req.get("capture") is True)
     if op == "clearAIHistory":
         from ai_activity import clear
         clear(state)
@@ -792,7 +792,8 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         from security_review import review_ai
         progress("Reviewing local instructions and tool permissions…")
         return review_ai(state, HOME, req["paths"] if op == "aiSelection" else None,
-                         session=req.get("session"), save_token=req.get("baseline"), watching=req.get("watching") is True)
+                         session=req.get("session"), save_token=req.get("baseline"), watching=req.get("watching") is True,
+                         capture=req.get("capture") is True)
     if op in ("aiName", "aiQuarantine"):
         from ai_changes import verified_target
         path = Path(req["path"])
