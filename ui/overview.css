@@ -91,7 +91,8 @@ body[data-mode="simple"] :is(.expert-links,.expert-stats) { display: none; }
 }
 #check-notice:hover { text-decoration: underline; }
 main:has(#overview:not([hidden]), #home:not([hidden]), #care:not([hidden])) #check-notice { display: none; }
-#settings-heading, #automatic-scans .automatic-option, #definition-health { scroll-margin-block-start: 16px; }
+#settings-heading, #automatic-scans .automatic-option { scroll-margin-block-start: 16px; }
+#definition-health { scroll-margin-block-start: 8px; }
 #automatic-scans .text-button { padding: 5px 0 0; display: block; }
 #automatic-scans .text-button::before { content: none; }
 #automatic-scans [role=switch] { flex: none; }
