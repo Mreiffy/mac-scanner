@@ -430,14 +430,21 @@ func verifyScannerWindow() {
             if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary'))
               throw Error("Incomplete item did not get focus");
             demo({...missing,unchangedReview:true});
-            if (!banner.hidden || !panel.querySelector(".coverage-gaps") || !reviewWarning(securityChecks.aiAudit))
+            const followup=document.querySelector("#ai-followup .coverage-gaps");
+            if (!banner.hidden || !followup || !reviewWarning(securityChecks.aiAudit))
               throw Error("Identical gap repeated the alert or erased the warning");
+            followup.click();
+            if (document.activeElement!==panel.querySelector('[data-reference="gap"] summary') ||
+                !panel.textContent.includes("Recheck installed tools")) throw Error("Repeated gap lost the recovery action");
             panel.querySelector('[data-filter="support"]').click();
-            const match={...shared,id:"reported",flagged:true,reasons:["reported-package"]};
+            const match={...shared,id:"reported",flagged:true,reasons:["reported-package"],
+                         packageMatches:[{name:"sample-package",version:"1.2.3",registry:"npm"}]};
             demo({...missing,flagged:1,unchangedReview:true,rows:[asset,match,gap]});
-            if (banner.hidden || !banner.textContent.includes("Review before using")) throw Error("Reported match hidden");
+            if (banner.hidden || !banner.textContent.includes("sample-package 1.2.3") || followup.isConnected)
+              throw Error("Reported package hidden behind a previous check");
             banner.querySelector("button").click();
-            if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary'))
+            if (document.activeElement!==panel.querySelector('[data-reference="reported"] summary') ||
+                !panel.querySelector('.package-matches')?.textContent.includes('sample-package 1.2.3'))
               throw Error("Previous filter hid a reported match");
             demo(ai);
             if (securityChecks.aiAudit.enabled) document.querySelector("#aiAudit-watch").click();

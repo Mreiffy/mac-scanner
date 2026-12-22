@@ -227,16 +227,18 @@ def supporting_file(path, data, info):
     return None
 
 
-def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False):
+def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False, details=False):
     review = Review(capture and selection is None)
     review.watch_settings(state, "ai-reference.json", "skill-rules.json", "ai-rule-check.json", ai_indicators.FILE)
     rules, source = local_rules(state)
     intel = ai_indicators.cached(state)
+    package_evidence = {}
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
 
     def inspect(path, data, info, shared=None):
         original = shared or path
+        reports = intel.for_display() if details and intel else intel
         ext = original.suffix.casefold()
         reasons = set()
         servers = []
@@ -251,7 +253,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
 
         if ext == ".zip":
             try:
-                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False, intel=intel)
+                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False, intel=reports)
                 reasons.update(hits)
             except (ValueError, OSError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error, OverflowError):
                 reasons.add("archive-incomplete")
@@ -260,7 +262,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                 reasons.add("additional-code-or-binary")
             if not data.strip():
                 reasons.add("opaque-content")
-            sp.check_text(data, rules, reasons, original.name, server if comparison else None, intel)
+            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports)
             if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:
                 category = supporting_file(original,data,info)
                 if category:
@@ -268,11 +270,13 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                     reasons.add(category)
                     if category in {"image-asset","empty-marker"}:
                         reasons.discard("additional-code-or-binary")
+        if details and reports and reasons.intersection({"reported-package", "reported-package-name"}):
+            package_evidence[str(path)] = reports.package_details()
         if comparison and not INCOMPLETE.intersection(reasons):
             comparison.collect(path, data, info, reasons, servers, group, shared=shared)
-            details = comparison.extras[str(path)]
-            if details.get("skill"):
-                details["skill"] = label(path.parent.name if path.name == "SKILL.md" else path.name)
+            extra = comparison.extras[str(path)]
+            if extra.get("skill"):
+                extra["skill"] = label(path.parent.name if path.name == "SKILL.md" else path.name)
         return reasons
 
     if selection is None:
@@ -290,7 +294,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
     if comparison:
         comparison.finish(result, save_token)
         if save_token is not None:
-            return review_ai(state, home, watching=watching, capture=capture)
+            return review_ai(state, home, watching=watching, capture=capture, details=details)
         for row in result["rows"]:
             # The comparison also adds rows for reviewed, unchanged skills.
             row["name"] = label(row["name"])
@@ -299,4 +303,8 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         result["sharedDocuments"] = len(shared)
         result["supporting"] = sum(1 for row in result["rows"] if row.get("supporting"))
         ai_activity.attach(state, result, comparison.files, watching)
+    # Keep display data out of comparison tokens, on-disk history and assistant responses.
+    if package_evidence:
+        for row in result["rows"]:
+            row.update(package_evidence.get(row["path"], {}))
     return result

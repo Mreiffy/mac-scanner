@@ -202,6 +202,51 @@ class SignedReports(unittest.TestCase):
             self.assertEqual(len(offline["activity"]), 2)
         self.assertNotIn("example-tool", (self.state/"ai-activity.json").read_text())
 
+    def test_package_identifiers_are_local_per_file_and_never_persisted(self):
+        self.serve(wildcard=True)
+        self.load()
+        folder = self.home/".codex/skills/demo"
+        folder.mkdir(parents=True)
+        guide = folder/"SKILL.md"
+        guide.write_text("Private text @testing/notes@1.2.3 and @testing/notes@1.2.3")
+        (folder/"notes.md").write_text("example_journal==1.2.3")
+        (folder/"settings.json").write_text(json.dumps({"mcpServers":{"Secret link":{
+            "command":"npx", "args":["example-tool", "private-value"]}}}))
+        with patch.object(care, "HOME", self.home):
+            result = care.dispatch({"op":"aiAudit", "watching":True}, self.state)
+            selected = care.dispatch({"op":"aiSelection","paths":[str(guide)]}, self.state)
+        evidence = {row["name"]:row["packageMatches"] for row in result["rows"]}
+        self.assertEqual(evidence["SKILL.md"], [{"registry":"npm", "name":"@testing/notes", "version":"1.2.3"}])
+        self.assertEqual(evidence["notes.md"], [{"registry":"pypi", "name":"example-journal", "version":"1.2.3"}])
+        self.assertEqual(evidence["settings.json"], [{"registry":"npm", "name":"example-tool", "version":None}])
+        self.assertEqual(selected["rows"][0]["packageMatches"], evidence["SKILL.md"])
+        for secret in ("Private text", "Secret link", "private-value"):
+            self.assertNotIn(secret, json.dumps(result))
+        for item in (result["activity"], result["sessionReference"], (self.state/"ai-activity.json").read_text(),
+                     security_review.review_ai(self.state, self.home)):
+            for name in ("@testing/notes", "example-tool", "example-journal"):
+                self.assertNotIn(name, json.dumps(item))
+
+    def test_package_display_is_bounded_and_malformed_labels_never_weaken_warnings(self):
+        intel = self.load()
+        report = intel.for_display()
+        findings = set()
+        for name,version in (("name\ninvalid", "1"), ("valid", "2\u202e"), ("valid", "1"+"a"*96)):
+            intel.packages.add(("npm", name, version))
+            report.check_package("npm", name, version, findings)
+        self.assertIn("reported-package", findings)
+        self.assertEqual(report.package_details(), {})
+        for i in range(12):
+            name = "demo-%d" % i
+            intel.packages.add(("npm", name, "*"))
+            report.check_package("npm", name, "9.9", findings)
+        details = report.package_details()
+        self.assertEqual(len(details["packageMatches"]), ai.DISPLAY_LIMIT)
+        self.assertTrue(details["morePackages"])
+        self.assertNotIn("9.9", json.dumps(details))
+        self.assertEqual(intel.package_details(), {})
+        self.assertEqual(intel.for_display().package_details(), {})
+
     def test_new_matches_on_unchanged_files_and_warning_retention(self):
         path = self.home/".codex/AGENTS.md"
         path.parent.mkdir()

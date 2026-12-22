@@ -404,7 +404,7 @@ function renderCare() {
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
   "reported-artifact":"This file exactly matches a file reported as harmful by threat.cafe. Don’t use it.",
-  "reported-package":"This names a package version reported as harmful by threat.cafe. Check the version before using it.",
+  "reported-package":"This file mentions a version reported as harmful by threat.cafe. Don’t install that version. Verify a replacement with the publisher.",
   "reported-package-name":"The package name matches a threat.cafe report that lists no specific version. Check the publisher and release before using it.",
   "reported-repository":"The requested repository has a harmful release reported by threat.cafe. Verify this specific revision before use.",
   indicators_unavailable:"Signed AI package reports are unavailable or out of date. Retry before using this file.",
@@ -526,6 +526,21 @@ function renderIntegrations() {
     }
   }
 }
+function packageLabel(item) {
+  return item.name+(item.version ? " "+item.version : "")+" ("+(item.registry==="pypi" ? "PyPI" : "npm")+")";
+}
+function appendPackages(container,value) {
+  if (!value.packageMatches?.length) return;
+  const list=node("ul","","package-matches");
+  for (const item of value.packageMatches) {
+    const row=node("li","");
+    row.append(node("bdi",packageLabel(item)));
+    if (!item.version) row.append(document.createTextNode(" · No version specified in the report"));
+    list.append(row);
+  }
+  if (value.morePackages) list.append(node("li","More packages matched. Check the entire file before using it."));
+  container.append(list);
+}
 function skillReasons(reasons) {
   const list=node("ul","");
   for (const reason of reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
@@ -574,15 +589,8 @@ function renderPreflightResults() {
     card.append(heading);
     if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
-    if (value.indicators) card.append(node("p",advisorySummary(value.indicators),"meta"));
-    if (value.source) {
-      const source=value.source;
-      const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
-      card.append(node("p",origin+" · Publisher unknown","meta"));
-      if (source.hosts?.some(host=>host!==source.requested)) {
-        card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
-      }
-    }
+    appendPackages(card,value);
+    if (value.indicators && value.indicators.status!=="current") card.append(node("p",advisorySummary(value.indicators),"report-warning"));
     const files=value.scope==="archive" ? value.members : null;
     const explained=new Set(files?.flatMap(entry=>entry.reasons));
     const other=value.reasons.filter(reason=>!explained.has(reason));
@@ -599,13 +607,22 @@ function renderPreflightResults() {
         card.append(node("p",scope,"meta"));
       }
     }
+    if (value.source) {
+      const source=value.source;
+      const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
+      card.append(node("p",origin+" · Publisher unknown","meta"));
+      if (source.hosts?.some(host=>host!==source.requested)) {
+        card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
+      }
+    }
     if (value.sha256) {
       const details = node("details","");
       details.append(node("summary","Verification details"),node("p","AI rules v"+value.rule_version+" · ClamAV daily "+(value.definitions?.daily || "unavailable"),"meta"),
         node("p","SHA-256 · "+value.sha256,"path-detail"));
+      if (value.indicators?.status==="current") details.append(node("p",advisorySummary(value.indicators),"meta"));
       if (value.source?.tree) details.append(node("p","GitHub tree · "+value.source.tree,"path-detail"));
       card.append(details);
-    }
+    } else if (value.indicators?.status==="current") card.append(node("p",advisorySummary(value.indicators),"meta"));
     results.append(card);
   }
 }
@@ -807,6 +824,14 @@ function receiveCare(e) {
   if ((e.event === "careApplied" || e.event === "careBatch") && !el("care").hidden && (job.tab === careTab || careTab === "vault")) renderCare();
   paintFeedback();
   refreshControls();
+  if (preflight && !preflight.unread && focusedJob===job.requestID) {
+    // A background check must not pull someone away from a different task or URL.
+    const input=document.querySelector(".skill-entry input");
+    const position=input?.getBoundingClientRect();
+    if (input?.value===job.url && position?.top>0 && position.bottom<=innerHeight &&
+        document.querySelector(".skill-form input[type=checkbox]").checked===job.package)
+      el("skill-"+job.requestID)?.scrollIntoView({block:"nearest"});
+  }
 }
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;
