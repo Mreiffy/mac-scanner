@@ -35,6 +35,11 @@ APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 MIB = 1024 * 1024
 FILE_LIMIT = 1024 * MIB
 EXPANSION_MIB = 1536
+SCAN_SECONDS = 120     # the engine's limit for one file
+ENGINE_WAIT = 240      # how long a worker waits for an answer
+# clamd counts from when it receives a file, not from its last answer. Keep the
+# connection open for longer than any file and the idle time that follows it.
+SESSION_SECONDS = 900
 MAX_WORKERS = 8
 RECENT_SECONDS = 24 * 60 * 60
 MAX_CLEAN = 20000
@@ -296,7 +301,7 @@ def private_engine(database, temp, check_cancel=None):
     config.write_text(bundled_cert_config() + f'LocalSocket {endpoint}\nLocalSocketMode 600\nDatabaseDirectory "{database}"\n'
                       f'TemporaryDirectory {temp}\nForeground yes\nOfficialDatabaseOnly yes\n'
                       f'AlertExceedsMax yes\nAlertEncrypted yes\nMaxFileSize {FILE_LIMIT // MIB}M\nMaxScanSize {EXPANSION_MIB}M\n'
-                      f'MaxScanTime 120000\nMaxThreads {MAX_WORKERS}\nSelfCheck 0\n')
+                      f'MaxScanTime {SCAN_SECONDS * 1000}\nReadTimeout {SESSION_SECONDS}\nMaxThreads {MAX_WORKERS}\nSelfCheck 0\n')
     with (temp / "engine.log").open("wb") as log:
         proc = subprocess.Popen([executable("clamd"), "--config-file=" + str(config)],
                                 stdout=log, stderr=log, start_new_session=True, env=engine_environment())
@@ -398,6 +403,10 @@ class WindowEngine:
         return self.endpoint, False
 
 
+class IncompleteReply(RuntimeError):
+    """The connection closed before a complete answer. Nothing was learned about the file."""
+
+
 def reply(client):
     data = bytearray()
     while len(data) < 16384:
@@ -407,7 +416,7 @@ def reply(client):
         data.extend(chunk)
         if data.endswith(b"\0"):
             return data[:-1].decode("utf-8", "replace")
-    raise RuntimeError("ClamAV returned an incomplete response.")
+    raise IncompleteReply("ClamAV returned an incomplete response.")
 
 
 def send_descriptor(client, fd):
@@ -421,7 +430,7 @@ class ClamSession:
     def __init__(self, endpoint):
         self.socket = socket.socket(socket.AF_UNIX)
         try:
-            self.socket.settimeout(155)
+            self.socket.settimeout(ENGINE_WAIT)
             self.socket.connect(endpoint)
             self.socket.sendall(b"zIDSESSION\0")
         except BaseException:
@@ -454,6 +463,24 @@ class ClamSession:
         self.socket.close()
 
 
+def engine_problem(endpoint):
+    """None while the engine still answers. Otherwise, why it stopped, if known."""
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(5)
+            client.connect(endpoint)
+            client.sendall(b"zPING\0")
+            if reply(client) == "PONG":
+                return None
+    except (OSError, RuntimeError):
+        pass
+    try:
+        lines = Path(endpoint).with_name("engine.log").read_text(errors="replace").strip().splitlines()
+    except OSError:
+        lines = []
+    return "The scan engine stopped. Start the scan again." + (" Last message: " + lines[-1][:300] if lines else "")
+
+
 class WorkerConnections(threading.local):
     """The executor tears down each worker's connection when its thread exits."""
     def __init__(self, endpoint):
@@ -464,9 +491,27 @@ class WorkerConnections(threading.local):
         if self.session and time.monotonic() - self.session.last > 3:
             self.session.close()
             self.session = None
-        if not self.session:
-            self.session = ClamSession(self.endpoint)
-        return self.session.check(fd)
+        # A lost connection says nothing about the file. Ask once more on a new
+        # one. A wrong or misnumbered answer still fails the scan.
+        for _ in range(2):
+            try:
+                if not self.session:
+                    self.session = ClamSession(self.endpoint)
+                return self.session.check(fd)
+            except socket.timeout:
+                self.drop()
+                break
+            except (ConnectionError, IncompleteReply):
+                self.drop()
+        problem = engine_problem(self.endpoint)
+        if problem:
+            raise RuntimeError(problem)
+        return "fd[0]: The engine couldn’t finish checking this file."
+
+    def drop(self):
+        if self.session:
+            self.session.socket.close()
+            self.session = None
 
 
 def connection_pool(endpoint):
@@ -478,7 +523,7 @@ def inspect_file(endpoint, fd):
         result = endpoint.inspect(fd)
     else:
         with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(155)
+            client.settimeout(ENGINE_WAIT)
             client.connect(endpoint)
             send_descriptor(client, fd)
             result = reply(client)
