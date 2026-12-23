@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import select
+import shutil
 from pathlib import Path
 import socket
 import subprocess
@@ -901,6 +902,93 @@ class ScannerTests(unittest.TestCase):
             self.assertEqual(inspect.call_count, 4)
             self.assertEqual(releases, loads)
             self.assertIsNone(pool.endpoint)
+
+    def engine(self, *behaviours):
+        """A local engine whose connections each follow one behaviour, in order."""
+        folder = Path(tempfile.mkdtemp(prefix="ms-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, folder)
+        (folder/"engine.log").write_text("loaded\nout of memory\n")
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(str(folder/"engine.sock"))
+        server.listen()
+        def requested(client, data=b""):
+            # A request is its name, then one byte carrying the file.
+            while not data.partition(b"zFILDES\0")[2]:
+                more = client.recv(64)
+                if not more:
+                    return False
+                data += more
+            return True
+
+        def serve():
+            for behaviour in behaviours:
+                try:
+                    client, _ = server.accept()
+                except OSError:
+                    return
+                with client:
+                    client.settimeout(5)
+                    first, number = client.recv(64), 0
+                    if first.startswith(b"zPING"):
+                        client.sendall(b"PONG\0")
+                        continue
+                    while requested(client, first):
+                        first, number = b"", number + 1
+                        if behaviour == "late":
+                            client.sendall(b"COMMAND READ TIMED OUT\n")
+                            break
+                        client.sendall(f"{number}: fd[9]: OK\0".encode())
+                        if behaviour == "once":
+                            break
+            server.close()
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        def finished():
+            thread.join(6)
+            self.assertFalse(thread.is_alive(), "The test engine is still running")
+        self.addCleanup(finished)
+        return str(folder/"engine.sock")
+
+    def test_lost_connection_is_retried_and_never_ends_the_scan(self):
+        sample = self.files/"sample"
+        sample.write_text("fixture")
+        with sample.open("rb") as file:
+            fd = file.fileno()
+            # The engine hangs up during a file, then between two files.
+            pool = scanner.connection_pool(self.engine("late", "once", "once"))
+            self.assertEqual(scanner.inspect_file(pool, fd), ("clear", ""))
+            time.sleep(.05)
+            self.assertEqual(scanner.inspect_file(pool, fd), ("clear", ""))
+            # It answers other requests but never this file.
+            pool = scanner.connection_pool(self.engine("late", "late", "ping"))
+            result, reason = scanner.inspect_file(pool, fd)
+            self.assertEqual((result, scanner.engine_category(reason)), ("skipped", "engine_error"))
+            # It is gone.
+            pool = scanner.connection_pool(self.engine("late"))
+            with self.assertRaisesRegex(RuntimeError, "engine stopped.*out of memory"):
+                scanner.inspect_file(pool, fd)
+
+    def test_one_unfinished_file_does_not_stop_the_others(self):
+        for name in ("a", "b", "c"):
+            (self.files/name).write_text(name)
+        report = scanner.new_report("custom", [self.files])
+        endpoint = self.engine("late", "late", "ping", "answer")
+        with patch.object(scanner, "worker_budget", return_value=1), patch.object(scanner, "MAX_WORKERS", 1):
+            scanner.scan_paths(endpoint, [self.files], report, lambda event: None, set())
+        self.assertEqual((report["checked"], report["skipped"], report["coverage"]), (2, 1, {"engine_error":1}))
+
+    def test_engine_keeps_connections_open_longer_than_any_file(self):
+        self.assertGreater(scanner.ENGINE_WAIT, scanner.SCAN_SECONDS)
+        self.assertGreater(scanner.SESSION_SECONDS, scanner.ENGINE_WAIT)
+        folder = Path(tempfile.mkdtemp(prefix="ms-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, folder)
+        with patch.object(scanner, "executable", return_value="/usr/bin/false"), self.assertRaises(RuntimeError):
+            with scanner.private_engine(folder, folder):
+                pass
+        settings = dict(line.split(None, 1) for line in (folder/"clamd.conf").read_text().splitlines())
+        self.assertEqual(settings["ReadTimeout"], str(scanner.SESSION_SECONDS))
+        self.assertEqual(settings["MaxScanTime"], str(scanner.SCAN_SECONDS * 1000))
 
     def test_truncated_engine_reply_is_an_error(self):
         one, two = socket.socketpair()
