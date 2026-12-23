@@ -25,7 +25,9 @@ import struct
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanner
 import ai_policy
+import ai_text
 import ai_indicators
+import skill_guard
 
 ROOT = Path(__file__).resolve().parent
 FEED = "https://raw.githubusercontent.com/Mreiffy/mac-scanner/main/definitions/skill-rules.json"
@@ -38,6 +40,33 @@ EXIT = {"no_known_matches":0, "review_required":1, "blocked":1, "incomplete":2}
 
 class Incomplete(ValueError):
     """Reasons are local fixed strings, never remote text or filenames."""
+
+
+class SourceWarning(Incomplete):
+    def result(self):
+        code = str(self)
+        return {"verdict":"blocked" if code in skill_guard.BLOCK else "review_required", "reasons":[code]}
+
+
+def check_source(url, intel=None, *, listing=False):
+    parts = endpoint(url)
+    code = skill_guard.source_code(parts)
+    if code:
+        raise SourceWarning(code)
+    if intel:
+        hits = set()
+        intel.check_origin(url, hits)
+        if hits:
+            raise SourceWarning("reported-repository")
+    if skill_guard.host(parts) in skill_guard.DIRECTORIES:
+        if not listing:
+            raise Incomplete("use_skill_check")
+        match = skill_guard.LISTING.fullmatch(parts.path)
+        if (not match or parts.query or parts.fragment or match[2].startswith(".")
+                or match[2].lower().endswith(".git") or match[1].casefold() == "site"):
+            raise Incomplete("skill_directory_unverified")
+        return match.groups()
+    return None
 
 
 def endpoint(url):
@@ -76,10 +105,14 @@ class PublicConnection(http.client.HTTPSConnection):
         raise Incomplete("connection_failed")
 
 
-def fetch(url, limit, *, feed=False, hosts=None, origin=None, sink=None):
+def fetch(url, limit, *, feed=False, hosts=None, origin=None, sink=None, intel=None, fixed=False):
     deadline = time.monotonic() + (180 if sink else 45)
     for _ in range(5):
         parts = endpoint(url)
+        if not feed and not origin:
+            # Compare every hop before DNS or a socket, even in the CLI where
+            # there is no displayed host list. Never follow a directory page.
+            check_source(url, intel)
         if hosts is not None and parts.hostname not in hosts:
             # The app can explain where the staged bytes came from. Never
             # include paths, user info, query parameters or redirect URLs.
@@ -97,6 +130,9 @@ def fetch(url, limit, *, feed=False, hosts=None, origin=None, sink=None):
                 location = response.getheader("Location")
                 if not location: raise Incomplete("invalid_redirect")
                 url = urljoin(url,location)
+                if fixed:
+                    check_source(url, intel)
+                    raise Incomplete("github_source_changed")
                 continue
             if response.status == 429 or (response.status == 403 and
                     (response.getheader("X-RateLimit-Remaining") == "0" or response.getheader("Retry-After"))):
@@ -182,7 +218,16 @@ def bundled_minimum():
     return validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
 
 
-def check_text(data, rules, findings, name="", on_server=None, intel=None):
+def literal_match(marker, normalized, piped):
+    # "| sh" is also how a Markdown table names a shell. Require a pipeline.
+    if marker.replace(" ", "") in ("|sh", "|bash"):
+        return piped
+    return marker.casefold() in normalized
+
+
+def check_text(data, rules, findings, name="", on_server=None, intel=None, install_names=None, lines=None):
+    """Add reason codes. With lines, also record where each text signal occurs."""
+    skill_guard.check_bytes(data, findings)
     if intel:
         intel.check_bytes(data, findings)
     try:
@@ -193,10 +238,13 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None):
     if "\x00" in text:
         findings.add("opaque-content")
         return
-    if any(unicodedata.category(c) == "Cf" for c in text):
-        findings.add("hidden-formatting")
-        text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    signals = ai_text.review(text, name)
+    findings.update(signals)
+    original = text
+    text = ai_text.visible(text)
     if name.lower().endswith((".toml", ".json")):
+        if name.casefold() in skill_guard.LOCK_FILES:
+            skill_guard.check_install_record(data, findings, intel, install_names)
         def inspect_server(location, spec, risks, only):
             if intel and isinstance(spec.get("args"), list):
                 intel.check_launcher(spec.get("command"), spec["args"], findings)
@@ -209,37 +257,66 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None):
     if intel:
         intel.check_text(text, findings)
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
+    skill_guard.text_signals(normalized, findings, intel)
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
-    if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
+    if ai_text.executable_markup(text, name): findings.add("executable-content")
+    piped = ai_text.pipes_to_shell(text.casefold()) is not None
     floor = bundled_minimum()
     for policy in ((floor,) if rules == floor else (floor, rules)):
         for rule in policy["rules"]:
-            if any(t.casefold() in normalized for t in rule["any"]):
+            marker = next((t for t in rule["any"] if literal_match(t, normalized, piped)), None)
+            if marker:
                 findings.add(rule["id"])
+                if lines is not None and rule["id"] not in signals:
+                    line = ai_text.literal_line(original, name, marker)
+                    if line: signals[rule["id"]] = [line]
     for reason, markers in ai_policy.EXTRA.items():
-        if any(marker in normalized for marker in markers):
+        marker = next((marker for marker in markers if marker in normalized), None)
+        if marker:
             findings.add(reason)
+            if lines is not None and reason not in signals:
+                line = ai_text.literal_line(original, name, marker)
+                if line: signals[reason] = [line]
+    if lines is not None:
+        lines.update(signals)
 
 
-def inspect(data, path, media, rules, require_package, members=None, intel=None):
+def member_result(name, reasons, lines):
+    """Local display only. The assistant report never includes member details."""
+    entry = {"name":name, "reasons":sorted(reasons)}
+    if lines: entry["lines"] = lines
+    if ai_text.SERIOUS.intersection(reasons): entry["serious"] = True
+    return entry
+
+
+def inspect(data, path, media, rules, require_package, members=None, intel=None, *, skill_archives_only=False):
     hits = set()
     if not zipfile.is_zipfile(io.BytesIO(data)):
         if require_package: raise Incomplete("complete_skill_zip_required")
         if not path.lower().endswith((".md",".markdown")) or media in ("text/html","application/zip") or not data.strip():
             raise Incomplete("expected_markdown_or_zip")
-        check_text(data,rules,hits,Path(path).name,intel=intel)
+        lines = {}
+        check_text(data,rules,hits,Path(path).name,intel=intel,lines=lines)
         if members is not None:
             name = Path(unquote(path)).name
             if len(name) > 255 or any(unicodedata.category(c).startswith("C") for c in name):
                 name = "Markdown document"
-            members.append({"name":name, "reasons":sorted(hits)})
+            members.append(member_result(name,hits,lines))
         return "document", 1, hits
     count = size = 0
+    skill_guard.check_bytes(data, hits)
     if intel:
         intel.check_bytes(data, hits)
     seen, directories, files = set(), set(), set()
     manifest = False
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        # A generic ZIP in Downloads isn't necessarily an AI package. Look only
+        # at the directory before deciding whether to read any member. Exact
+        # reported files still take precedence, even with a missing manifest.
+        if skill_archives_only and not hits and not any(
+                entry.filename.casefold().replace("\\", "/").split("/")[-1] == "skill.md"
+                for entry in bundle.infolist()):
+            return "other", 0, hits
         if len(bundle.infolist()) > 256: raise Incomplete("archive_member_limit")
         for entry in bundle.infolist():
             name = entry.orig_filename
@@ -285,23 +362,61 @@ def inspect(data, path, media, rules, require_package, members=None, intel=None)
             if parts[-1] == "SKILL.md" and content.strip(): manifest = True
             if mode & 0o111 or Path(parts[-1]).suffix.lower() not in TEXT_FILES:
                 reasons.add("additional-code-or-binary")
-            check_text(content,rules,reasons,parts[-1],intel=intel)
+            lines = {}
+            check_text(content,rules,reasons,parts[-1],intel=intel,lines=lines)
             hits.update(reasons)
             if members is not None:
-                members.append({"name":name, "reasons":sorted(reasons)})
+                members.append(member_result(name,reasons,lines))
     if not count or (require_package and not manifest): raise Incomplete("skill_manifest_missing")
     return "archive", count, hits
 
 
-def fetch_candidate(url, require_package, source=None):
+def listing_folder(entries, slug):
+    # A directory ID is only a hint. Never accept a first match, a branch
+    # chosen by an HTML page, or a partial repository tree.
+    found = []
+    for entry in entries:
+        if not isinstance(entry,dict) or not isinstance(entry.get("path"),str):
+            raise Incomplete("invalid_github_tree")
+        path = entry["path"]
+        if path.casefold().endswith("/" + slug + "/skill.md"):
+            found.append(path)
+    if len(found) != 1 or not found[0].endswith("/" + slug + "/SKILL.md"):
+        raise Incomplete("skill_directory_unverified")
+    folder = found[0].rsplit("/", 1)[0]
+    if not all(re.fullmatch("[a-zA-Z0-9_-]{1,100}", p) for p in folder.split("/")):
+        raise Incomplete("skill_directory_unverified")
+    return folder
+
+
+def check_manifest(data, slug):
+    # Accept only a simple, literal name in the leading front matter. No YAML
+    # evaluation. Even a matching document cannot authorize a directory install.
+    front = data[:16384].decode("utf-8-sig", errors="replace").replace("\r\n","\n")
+    lines = front.split("\n")
+    if lines[0] != "---" or "---" not in lines[1:]:
+        raise Incomplete("skill_directory_unverified")
+    names = [line for line in lines[1:lines.index("---", 1)] if re.match(r"^name\s*:",line)]
+    if len(names) != 1 or not re.fullmatch(r"""name:\s*(['"]?)""" + re.escape(slug) + r"\1\s*", names[0]):
+        raise Incomplete("skill_directory_unverified")
+
+
+def fetch_candidate(url, require_package, source=None, *, intel=None, fixed_source=False):
+    listing = check_source(url, intel, listing=True)
     def download(target, limit):
-        if source is None:
-            return fetch(target,limit)
-        return fetch(target,limit,hosts=source["hosts"])
+        return fetch(target,limit,hosts=source["hosts"] if source is not None else None,
+                     intel=intel, fixed=fixed_source or listing is not None)
     parts = endpoint(url)
     segments = parts.path.strip("/").split("/")
     if source is not None:
         source.update(requested=parts.hostname,hosts=[])
+    if listing:
+        owner, repo, slug = listing
+        parts = endpoint("https://github.com/" + owner + "/" + repo)
+        segments = [owner,repo]
+        if source is not None:
+            source["directory"] = "skills.sh"
+    if source is not None:
         if (parts.hostname in ("github.com","raw.githubusercontent.com") and len(segments) >= 2
                 and all(re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}",x) and x not in (".","..") for x in segments[:2])):
             source["repository"] = "/".join(segments[:2])
@@ -332,11 +447,16 @@ def fetch_candidate(url, require_package, source=None):
         return download(url, LIMIT)
     # The tree fixes the membership, modes and blob IDs before downloading any member.
     tree_data, _, _ = download(f"https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1", LIMIT)
-    tree = json.loads(tree_data)
+    tree = json.loads(tree_data, object_pairs_hook=ai_policy.unique)
     if not isinstance(tree,dict) or tree.get("truncated") is not False or not isinstance(tree.get("tree"),list):
         raise Incomplete("github_tree_incomplete")
-    if source is not None and re.fullmatch("[0-9a-f]{40}",str(tree.get("sha"))):
+    has_id = isinstance(tree.get("sha"),str) and re.fullmatch("[0-9a-f]{40}",tree["sha"])
+    if source is not None and has_id:
         source["tree"] = tree["sha"]
+    if listing:
+        if not has_id:
+            raise Incomplete("github_tree_incomplete")
+        folder = listing_folder(tree["tree"], slug)
     prefix = folder + "/" if folder else ""
     members = []
     size = 0
@@ -346,10 +466,15 @@ def fetch_candidate(url, require_package, source=None):
         path = entry["path"]
         if not path.startswith(prefix) or entry.get("type") == "tree":
             continue
+        if (len(path.encode()) > 1024 or path.count("/") > 64 or "\\" in path
+                or any(piece in ("",".","..") for piece in path.split("/"))
+                or any(unicodedata.category(c).startswith("C") for c in path)):
+            raise Incomplete("unsafe_archive_path")
         if entry.get("type") != "blob" or entry.get("mode") not in ("100644","100755"):
             raise Incomplete("unsupported_github_member")
         length = entry.get("size")
-        if type(length) is not int or not 0 <= length <= LIMIT or not re.fullmatch(r"[0-9a-f]{40}",str(entry.get("sha"))):
+        if (type(length) is not int or not 0 <= length <= LIMIT or not isinstance(entry.get("sha"),str)
+                or not re.fullmatch(r"[0-9a-f]{40}",entry["sha"])):
             raise Incomplete("invalid_github_member")
         size += length
         members.append(entry)
@@ -367,6 +492,8 @@ def fetch_candidate(url, require_package, source=None):
             blob_id = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
             if len(data) != entry["size"] or blob_id != entry["sha"]:
                 raise Incomplete("github_content_changed")
+            if listing and path == prefix + "SKILL.md":
+                check_manifest(data, slug)
             member = zipfile.ZipInfo("skill/" + path[len(prefix):])
             member.create_system = 3
             member.external_attr = int(entry["mode"],8) << 16
@@ -375,11 +502,14 @@ def fetch_candidate(url, require_package, source=None):
     return output.getvalue(), "skill.zip", "application/zip"
 
 
-def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False):
+def preflight(url, *, keep=False, require_package=False, state=None, progress=lambda message:None, details=False,
+              fixed_source=False):
     state = state or scanner.APP_DATA
     work = None
     try:
-        endpoint(url)
+        listing = check_source(url, listing=True)
+        if listing:
+            require_package = True
         state.mkdir(mode=0o700,parents=True,exist_ok=True)
         progress("Refreshing AI risk rules…")
         rules = current_rules(state)
@@ -390,8 +520,11 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         # Untrusted names are only for direct, local display. Keep them out
         # of the assistant's JSON, even for a successful check.
         source = {} if details else None
-        data, path, media = fetch_candidate(url,require_package,source)
+        data, path, media = fetch_candidate(url,require_package,source,intel=intel,fixed_source=fixed_source)
         digest = hashlib.sha256(data).hexdigest()
+        known = skill_guard.file_code(bytes.fromhex(digest))
+        if known:
+            return SourceWarning(known).result()
         work = Path(tempfile.mkdtemp(prefix="mac-scanner-preflight-"))
         candidate = work/"candidate"
         with candidate.open("xb") as output:
@@ -415,13 +548,17 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         if details and intel:
             intel = intel.for_display()
         scope, count, hits = inspect(data,path,media,rules,require_package,members,intel)
+        if listing:
+            # Similar names and review badges cannot verify a publisher. A
+            # listing check is read-only, even for a request with --keep.
+            hits.add("confirm-skill-publisher")
         if intel:
             intel.check_origin(url,hits)
         if details:
-            result["members"] = sorted(members,key=lambda item: (not item["reasons"],item["name"]))
+            result["members"] = sorted(members,key=lambda item: (not item.get("serious"),not item["reasons"],item["name"]))
             if intel:
                 result.update(intel.package_details())
-        verdict = "review_required" if hits else "no_known_matches"
+        verdict = "blocked" if hits & skill_guard.BLOCK else "review_required" if hits else "no_known_matches"
         if not fresh or not fresh.delay(int(time.time())):
             if not hits:
                 verdict = "incomplete"
@@ -435,6 +572,8 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
             result["retained_path"] = str(retained)
             work = None
         return result
+    except SourceWarning as exc:
+        return exc.result()
     except Incomplete as exc:
         return {"verdict":"incomplete","reasons":[str(exc)]}
     except (OSError,ValueError,RuntimeError,http.client.HTTPException,zipfile.BadZipFile,zlib.error,struct.error,EOFError,OverflowError):
@@ -445,6 +584,7 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
 
 HOSTS = {"claude":".claude","codex":".agents"}
 SKILL_SOURCE = ROOT/"skills/mac-scanner-preflight/SKILL.md"
+PREVIOUS_INTEGRATION = "eec202ced084e33fcfc6cd4d034cab103d496d2324033e0ddb4b1c35e68b60d0"
 
 
 def integration_path(host, create=False):
@@ -466,8 +606,12 @@ def integration_status(host):
         if not destination.exists():
             return "available"
         source = SKILL_SOURCE.read_bytes()
-        if destination.is_file() and destination.stat().st_size == len(source) and destination.read_bytes() == source:
-            return "installed"
+        if destination.is_file() and destination.stat().st_size <= 16384:
+            contents = destination.read_bytes()
+            if contents == source:
+                return "installed"
+            if hashlib.sha256(contents).hexdigest() == PREVIOUS_INTEGRATION:
+                return "previous"
         return "different"
     except (ValueError, OSError):
         return "unavailable"

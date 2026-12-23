@@ -73,6 +73,7 @@ for (const [id,action] of [["open-at-login","openAtLogin"],["daily-quick","sched
 function updateDownloads(value) {
   setAutomaticControl("watch-downloads", value.enabled);
   if (value.enabled && value.state === "denied") el("watch-downloads").textContent = "Paused";
+  if (value.enabled && value.state === "starting") el("watch-downloads").textContent = "Starting…";
   const description = "Check new files in Downloads once they settle. Files can open before checks finish.";
   const notices = [];
   if (value.priority) notices.push("Checking new downloads between files in the current scan.");
@@ -102,7 +103,7 @@ function scheduleControls(box) {
   }, "text-button"));
   box.append(section);
 }
-window.addEventListener("focus", () => { if (!el("home").hidden || (!el("care").hidden && careTab === "review")) send("scheduleStatus"); });
+window.addEventListener("focus", () => { if (!el("home").hidden || !el("overview").hidden || (!el("care").hidden && careTab === "review")) send("scheduleStatus"); });
 const completedActions = new Map();
 const selectedItems = new Set();
 const expandedGroups = new Set();
@@ -218,7 +219,7 @@ function goCare(tab="review", jobID=null) {
   renderCare();
   el("care-title").focus();
   if (tab === "performance") requestCare("performance", {}, "Measuring current activity…");
-  else if (tab === "skills") requestCare("integrations");
+  else if (tab === "skills") refreshConnections();
   else if (tab !== "startup" && (entering || !careLoaded || tab === "vault")) requestCare("overview", {}, "Reading your saved review…");
 }
 function listRows(box, title, rows, countLabel=true) {
@@ -285,7 +286,7 @@ function renderCare() {
   el("care-title").textContent = careTabs[careTab];
   if (careTab === "skills") renderSkillChecks(box);
   else if (careTab==="startup") protectionPanel(box,["startupAudit"],"What can run automatically?",
-    "Review launch agents, daemons and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
+    "Review launch agents, daemons, shell profiles and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
     "Look for changes each minute and review changed files, even with this window closed. Quit to stop.");
   else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
@@ -403,6 +404,22 @@ function renderCare() {
 }
 const verdicts = {no_known_matches:"No known matches",review_required:"Review required",blocked:"Blocked",incomplete:"Check incomplete"};
 const checkReasons = {
+  "reported-skill-source":"This source was reported in the skills.sh attack. Don’t use the skill. If it’s installed, stop any tasks using it and remove it from your AI app.",
+  "reported-skill-related":"Researchers listed this repository for review. Don’t install from it until you can confirm the publisher.",
+  "reported-skill-file":"This matches a file JFrog analyzed in the skills.sh attack. Stop using the skill and remove it from your AI app.",
+  "reported-skill-archive":"This ZIP matches a listing in the reported campaign. Keep it closed. If you used it, check your installed tools.",
+  "reported-skill-pattern":"This file contains a pattern seen in malicious skills. Don’t run the setup script. Verify the original with its publisher.",
+  "reported-skill-trace":"This matches a replacement file seen after a malicious skill ran. Stop using the skill and review it on every device where you used it.",
+  "reported-skill-record":"An install record matches a reported download. Check the skill in your AI app. This record alone can’t tell you if it ran.",
+  "reported-skill-reference":"This file mentions a source linked to the skills.sh incident. Don’t follow that link. A mention alone doesn’t mean anything ran.",
+  "reported-repository-reference":"This file mentions a repository with a release flagged by threat.cafe. Verify the exact version before using it.",
+  "confirm-skill-publisher":"Find the skill on the publisher’s own website. Compare the GitHub owner and repository below, then check the original folder link.",
+  "install-script":"The skill asks you to run a setup script. Leave it off until you understand what the script does.",
+  "packed-script":"A helper includes signs of unpacking and running hidden code. Don’t run it until it has been reviewed.",
+  use_skill_check:"Use AI security to check the skill link. A directory page doesn’t contain the whole skill.",
+  skill_directory_unverified:"We couldn’t identify one complete skill from this listing. Get the exact GitHub folder or ZIP from the original publisher.",
+  github_source_changed:"GitHub redirected the request. Verify the current repository with the publisher and check its exact folder.",
+  github_tree_incomplete:"GitHub didn’t return a complete file list. Ask the publisher for a complete ZIP.",
   "reported-artifact":"This file exactly matches a file reported as harmful by threat.cafe. Don’t use it.",
   "reported-package":"This file mentions a version reported as harmful by threat.cafe. Don’t install that version. Verify a replacement with the publisher.",
   "reported-package-name":"The package name matches a threat.cafe report that lists no specific version. Check the publisher and release before using it.",
@@ -414,8 +431,20 @@ const checkReasons = {
   "override-instructions":"The text asks an assistant to ignore earlier instructions.",
   "hidden-instructions":"The text asks an assistant to hide actions from the user.",
   "credential-access":"The text refers to reading credentials or private keys.",
-  "remote-shell":"The text contains a command that could run downloaded code.",
-  "disable-protection":"The text suggests turning off a system protection.",
+  "remote-shell":"The text contains a command that runs downloaded code without showing it first. Many official installers do this too. Check the address.",
+  "disable-protection":"The text turns off or bypasses a macOS protection, such as the check on downloaded apps.",
+  "reverse-shell":"This opens a remote control connection to this Mac. There’s no reason for a skill or guide to do this.",
+  "password-request":"This tries to collect your Mac password through a script or pasted command. Don’t enter it.",
+  "concealed-instructions":"Instructions are placed where a reader wouldn’t see them, such as in a comment or behind look-alike letters. An assistant would still read them.",
+  "hidden-text":"The file contains invisible characters that can carry a message to an assistant.",
+  "encoded-instructions":"An encoded value decodes to commands or instructions. Encoding like this hides what will run.",
+  "secret-transfer":"The text reads credentials and sends data out in nearby lines.",
+  "suspicious-download":"This downloads from a numeric address or paste site, or uses a password-protected archive. Real malware campaigns use these to avoid checks.",
+  "persistence":"This adds something that keeps running after you sign in, such as a launch agent or shell profile entry.",
+  "destructive-command":"This includes a command that could erase your home folder or a disk.",
+  "package-source":"This installs a package from outside the usual registry, or changes where packages come from.",
+  "remote-instructions":"This tells an assistant to follow instructions from a web page. Its owner can change them later.",
+  "lookalike-text":"Some words mix letters from different alphabets that look the same.",
   "external-transfer":"The text includes instructions for uploading local data.",
   "automatic-hooks":"The package references actions that run automatically.",
   "broad-agent-permissions":"The instructions request broad permission to run tools.",
@@ -441,18 +470,164 @@ const checkReasons = {
   download_limit:"The download exceeds the 4 MiB limit.",
   download_unavailable:"The download failed. Check the source link and try again."
 };
+function skillSignal(reasons) {
+  return ["reported-skill-file","reported-skill-source","reported-skill-record","reported-skill-archive",
+    "reported-skill-trace","reported-skill-pattern","reported-skill-related","reported-skill-reference",
+    "packed-script","install-script"].find(code=>reasons.includes(code));
+}
+function focusSkillForm() {
+  el("skill-link").focus({preventScroll:true});
+  el("skill-heading").scrollIntoView({block:"start"});
+}
+function skillLinkLabel(source) {
+  // Copied listings can have the exact same name. Include the owner on each
+  // card, even if a source was blocked before downloading metadata.
+  const host=source.hostname.replace(/\.+$/,"");
+  const parts=source.pathname.split("/").filter(Boolean);
+  if (["skills.sh","www.skills.sh"].includes(host) && parts.length===3 &&
+      parts.every(p=>/^[A-Za-z0-9_.-]{1,100}$/.test(p))) {
+    const [owner,repo,skill]=parts;
+    return host+" / "+(owner==="site" ? repo : owner+"/"+repo)+" / "+skill;
+  }
+  return host+" / "+(parts.pop() || "skill");
+}
+function updateIncomingStatus() {
+  const label=el("incoming-status");
+  if (!label) return;
+  const watch=overview.downloads;
+  const note=!securityChecks.aiAudit.enabled ? "Turn on watching to check Markdown and skill downloads." :
+    !watch.enabled ? "Turn on Downloads monitoring to check new Markdown and skill packages too." :
+    watch.state==="denied" ? "Allow Downloads access to check new files." :
+    watch.state==="ready" ? "Also checking new Markdown and skill packages after they arrive in Downloads." :
+      "Waiting for access to Downloads…";
+  textIfChanged(label,note);
+}
+function openConnections() {
+  goCare("skills");
+  const panel=el("assistant-checks");
+  panel.focus({preventScroll:true});
+  panel.scrollIntoView({block:"start"});
+}
+function refreshConnections() {
+  if (careJobs.has("integrations") || [...careJobs.values()].some(job=>job.op==="connectAssistant")) return;
+  requestCare("integrations");
+  renderAssistantConnections();
+}
+function assistantPanel() {
+  const panel=node("section","","assistant-checks");
+  panel.id="assistant-checks";
+  panel.tabIndex=-1;
+  panel.setAttribute("aria-labelledby","assistant-title");
+  const top=node("div","","assistant-header");
+  const title=node("h2","Automatic skill checks");
+  title.id="assistant-title";
+  const refresh=control("Refresh",refreshConnections,"text-button");
+  refresh.id="assistant-refresh";
+  refresh.setAttribute("aria-label","Refresh assistant connections");
+  top.append(title,refresh);
+  const hosts=node("div","","assistant-hosts");
+  hosts.id="assistant-hosts";
+  hosts.setAttribute("aria-live","polite");
+  const details=node("details","","assistant-help");
+  details.append(node("summary","What gets checked?"),
+    node("p","These checks run when a connected assistant sends a supported request, even after you quit Mac Scanner. Each request pauses before installation. Mac Scanner never installs a skill."),
+    node("p","The assistant shares proposed shell commands locally. Claude Code can also share web requests. Public skill checks may contact GitHub and refresh protection sources. Only the latest outcome and time are saved."),
+    node("p","Browsers, Terminal, cloud sessions and unsupported actions can bypass this check. A disabled or untrusted hook cannot protect you. Use Check a skill link if you’re unsure."));
+  panel.append(top,node("p","Pause supported install requests in your assistant and check the source before it runs.","assistant-intro"),hosts,details);
+  return panel;
+}
+const assistantOutcomes={
+  blocked:"Source or file blocked",reported:"Reported source paused",review:"Review needed",
+  publisher:"Confirm the publisher",unverified:"Source couldn’t be verified",checked:"Checked copy only · install paused",
+  incomplete:"Check incomplete",busy:"Update in progress · request paused",test:"Test received"
+};
+function renderAssistantConnections() {
+  const box=el("assistant-hosts");
+  if (!box) return;
+  const active=box.contains(document.activeElement) ? document.activeElement.id :
+    document.activeElement===document.body ? box.dataset.returnTo : "";
+  const expanded=box.querySelector(".assistant-test")?.open;
+  const changing=[...careJobs.values()].find(job=>job.op==="connectAssistant");
+  const reading=careJobs.has("integrations");
+  const refresh=el("assistant-refresh");
+  refresh.setAttribute("aria-disabled",String(reading || !!changing));
+  refresh.textContent=reading ? "Refreshing…" : "Refresh";
+  box.setAttribute("aria-busy",String(reading || !!changing));
+  box.replaceChildren();
+  for (const [host,name] of [["claude","Claude Code"],["codex","Codex"]]) {
+    const connection=integrations.connections?.[host];
+    const state=connection?.state;
+    const configured=state==="configured" || state==="paused";
+    const hasSkill=["previous","installed"].includes(integrations[host]);
+    const row=node("div","","assistant-row");
+    const copy=node("div","");
+    const subtitle=state==="paused" ? "Paused in Claude Code" :
+      state==="disabled" ? "Hooks are disabled in Claude Code" :
+      state==="unavailable" ? "Check the original assistant settings" :
+      configured ? "Configured" : state==="off" ? (hasSkill ? "Instructions only" : "Off") :
+        reading || !integrations[host] ? "Checking settings…" : "Settings unavailable";
+    const outcome=configured && assistantOutcomes[connection.result];
+    const title=node("div","","assistant-name");
+    title.append(node("strong",name),node("span",subtitle));
+    copy.append(title);
+    if (state==="configured") {
+      if (outcome) {
+        const status=node("p",outcome+" · "+stamp(connection.date));
+        status.dataset.warning=String(!["checked","test"].includes(connection.result));
+        copy.append(status);
+      } else copy.append(node("p","Restart "+name+". Open /hooks and approve Mac Scanner if prompted."));
+    }
+    const action=changing?.host===host ? "Waiting…" : configured ? "Turn off…" : "Set up…";
+    const button=control(action,()=>{
+      requestCare("connectAssistant",{host,enabled:!configured},"Checking the assistant settings…",name+" automatic checks");
+      renderAssistantConnections();
+    },configured ? "secondary" : "care-primary");
+    button.id="assistant-"+host;
+    button.setAttribute("aria-label",action+" "+name+" automatic skill checks");
+    button.disabled=reading || !!changing || !(configured || state==="off");
+    row.dataset.configured=String(state==="configured");
+    row.append(copy,button);
+    box.append(row);
+  }
+  if (Object.values(integrations.connections || {}).some(v=>v.state==="configured")) {
+    const check=node("details","","assistant-test");
+    check.open=!!expanded;
+    const prompt=node("p","Ask the assistant to run ");
+    prompt.append(node("code","echo mac-scanner-check"),document.createTextNode(" in its shell. Mac Scanner should stop this harmless command. Click Refresh to see “Test received”. If it runs normally, check /hooks in that assistant."));
+    const summary=node("summary","Test the connection");
+    summary.id="assistant-test";
+    check.append(summary,prompt);
+    box.append(check);
+  }
+  box.dataset.returnTo=active && el(active)?.disabled ? active : "";
+  if (active) el(active)?.focus({preventScroll:true});
+}
+window.addEventListener("focus",()=>{
+  if (!el("care").hidden && careTab==="skills") refreshConnections();
+});
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
-    "Check Claude, Codex, Cursor and other AI tools for new skills, connections and permission changes. Files stay on your Mac.",
-    "Look for changes each minute, even with the window closed. Keep 30 summaries on this Mac. Quit to stop. Selected folders are checked once.");
-  box.append(node("h2","Check before installing"),node("p","Check a public Markdown link, GitHub skill folder or ZIP before giving it to an AI.","meta"));
+    "Review Claude, Codex, Cursor, Copilot, Gemini, Windsurf and other AI tools on this Mac, or check a file, folder or link once.",
+    "Check installed AI tools each minute. Close the window to keep watching. Quit to stop.");
+  const jump=control("Check a skill link",focusSkillForm,"secondary");
+  jump.id="skill-jump";
+  el("aiSelection-action").after(jump);
+  const downloads=node("p","");
+  downloads.id="incoming-status";
+  el("aiAudit-watch").previousElementSibling.append(downloads);
+  updateIncomingStatus();
+  el("aiAudit-result").before(assistantPanel());
+  const heading=node("h2","Check before installing");
+  heading.id="skill-heading";
+  box.append(heading,node("p","Paste a public skills.sh link, GitHub skill folder, Markdown file or ZIP. Rankings can be faked.","meta"));
   const form = node("form","","review-card skill-form");
   const url = document.createElement("input");
   url.type = "url";
   url.autocomplete = "off";
   url.required = true;
   url.spellcheck = false;
-  url.placeholder = "https://github.com/…";
+  url.id = "skill-link";
+  url.placeholder = "https://skills.sh/…";
   url.value = skillURL;
   url.setAttribute("aria-label","Public HTTPS URL");
   const submit = node("button","Check URL","care-primary");
@@ -460,16 +635,31 @@ function renderSkillChecks(box) {
   pkg.type = "checkbox";
   pkg.checked = skillPackage;
   pkg.onchange = () => { manualPackage = skillPackage = pkg.checked; updateSkillSubmit(); };
-  pkgLabel.append(pkg,document.createTextNode("Check the entire skill package (requires SKILL.md)"));
-  url.oninput = () => {
+  const pkgText=document.createTextNode("");
+  pkgLabel.append(pkg,pkgText);
+  const hint=node("p","Directory links are for review only. Nothing will be installed or saved.","skill-notice");
+  hint.id="skill-notice";
+  function syncPackage() {
+    const changed=skillURL!==url.value;
     skillURL = url.value;
-    let whole = false;
+    let whole = false, directory = false;
     try {
       const parsed = new URL(url.value);
-      whole = ["github.com","raw.githubusercontent.com"].includes(parsed.hostname) &&
+      const host=parsed.hostname.replace(/\.+$/,"");
+      directory = ["skills.sh","www.skills.sh"].includes(host);
+      whole = ["github.com","raw.githubusercontent.com"].includes(host) &&
         (decodeURIComponent(parsed.pathname).endsWith("/SKILL.md") || parsed.pathname.includes("/tree/"));
     } catch { /* Wait for a complete URL. */ }
-    pkg.checked = skillPackage = whole || manualPackage;
+    pkg.disabled=directory;
+    pkgText.data=directory ? "Check the entire skill and its helpers" : "Check the entire skill package (requires SKILL.md)";
+    hint.hidden=!directory;
+    if (directory) url.setAttribute("aria-describedby",hint.id);
+    else url.removeAttribute("aria-describedby");
+    pkg.checked = skillPackage = directory || (changed ? whole || manualPackage : skillPackage);
+  }
+  syncPackage();
+  url.oninput = () => {
+    syncPackage();
     updateSkillSubmit();
   };
   form.onsubmit = event => {
@@ -477,13 +667,14 @@ function renderSkillChecks(box) {
     let source;
     try { source = new URL(url.value); } catch { error("Enter a public HTTPS URL."); return; }
     if (source.protocol !== "https:" || source.username || source.password) { error("Enter a public HTTPS URL without credentials."); return; }
-    const label = source.hostname + " / " + (source.pathname.split("/").filter(Boolean).pop() || "skill");
-    requestCare("skillCheck",{url:url.value,package:pkg.checked},"Refreshing rules for " + label + "…",label);
+    const label = skillLinkLabel(source);
+    syncPackage();
+    requestCare("skillCheck",{url:url.value,package:pkg.checked},"Checking the source for " + label + "…",label);
     updateSkillSubmit();
   };
   const entry = node("div","","skill-entry");
   entry.append(url,submit);
-  form.append(entry,pkgLabel);
+  form.append(entry,pkgLabel,hint);
   const source = node("p",ruleStatus,"meta");
   source.id = "skill-rule-status";
   const advisory = node("p",indicatorStatus,"meta");
@@ -493,7 +684,9 @@ function renderSkillChecks(box) {
   results.id = "preflight-results";
   const actions = node("div","","row-actions");
   actions.id = "integrations";
-  box.append(form,results,node("h2","Connect your AI"),node("p","Start a new agent session after installing. The skill checks a private copy on this Mac and discards it unless you request a checked copy.","meta"),actions);
+  box.append(form,results,node("h2","Assistant instructions"),
+    node("p","These optional instructions teach your assistant how to request a checked copy. Start a new session after installing them. Use Automatic skill checks above for supported requests to pause on their own.","meta"),
+    actions,node("p","Mac Scanner discards the private copy unless you request a checked copy. A directory listing never authorizes an install.","meta"));
   renderIntegrations();
   updateSkillSubmit();
   renderPreflightResults();
@@ -508,12 +701,14 @@ function updateSkillSubmit() {
   button.textContent = duplicate ? "Checking…" : "Check URL";
 }
 function renderIntegrations() {
+  renderAssistantConnections();
   const actions = el("integrations");
   if (!actions) return;
   actions.replaceChildren();
   for (const [host,name] of [["claude","Claude Code"],["codex","Codex"]]) {
     const status = integrations[host];
     if (status === "installed") actions.append(node("span",name + " · Installed","integration-ready"));
+    else if (status === "previous") actions.append(node("span",name + " · Earlier instructions. Link checks use the latest installed scanner. Check bulk updates one at a time.","meta"));
     else if (status === "different") actions.append(node("span",name + " · Existing custom skill","meta"));
     else if (status !== "available") actions.append(node("span",name + (status ? " · Folder unavailable" : " · Checking installation…"),"meta"));
     else {
@@ -541,9 +736,10 @@ function appendPackages(container,value) {
   if (value.morePackages) list.append(node("li","More packages matched. Check the entire file before using it."));
   container.append(list);
 }
-function skillReasons(reasons) {
+function skillReasons(reasons, lines) {
   const list=node("ul","");
-  for (const reason of reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
+  for (const reason of seriousFirst(reasons))
+    list.append(adviceNode("li",checkReasons[reason] || reason.replace(/[-_]/g," "),lines?.[reason]));
   return list;
 }
 function skillMembers(card, members) {
@@ -559,7 +755,8 @@ function skillMembers(card, members) {
       // The labels come from an untrusted package. Never interpret them as
       // HTML, commands or URLs, even in a finding with no matching rules.
       item.append(node("bdi",entry.name,"package-path"));
-      if (entry.reasons.length) item.append(skillReasons(entry.reasons));
+      if (entry.serious) item.append(" ",node("span","High concern","review-badge serious"));
+      if (entry.reasons.length) item.append(skillReasons(entry.reasons,entry.lines));
       else item.append(node("span","No matching rule","meta"));
       list.append(item);
       shown++;
@@ -585,16 +782,28 @@ function renderPreflightResults() {
     const mark = node("span",verdict === "no_known_matches" ? "" : "!","mark");
     mark.dataset.outcome = verdict === "no_known_matches" ? "clear" : verdict === "blocked" ? "detected" : "partial";
     mark.setAttribute("aria-hidden","true");
-    heading.append(mark,node("strong",verdicts[verdict]),node("span",label,"meta"));
+    const originBlocked=value.reasons.includes("reported-skill-source");
+    const directory=value.reasons.includes("confirm-skill-publisher");
+    const onlyPublisher=directory && value.reasons.length===1;
+    const warning=skillSignal(value.reasons);
+    const title=originBlocked ? "Source blocked" : onlyPublisher ? "Confirm the publisher" :
+      warning && verdict==="review_required" ? "Wait before installing" : verdicts[verdict];
+    heading.append(mark,node("strong",title),node("span",label,"meta"));
     card.append(heading);
-    if (verdict === "review_required") card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
+    const serious = value.reasons.some(reason => seriousReasons.has(reason));
+    if (serious) card.dataset.serious = "true";
+    if (warning) card.append(node("p",checkReasons[warning],"skill-next"));
+    else if (verdict === "review_required" && !onlyPublisher) card.append(node("p",serious ?
+      "We found signs of high concern. Don’t install this unless you can explain every flagged line." :
+      "Hold off on installing until you’ve reviewed these findings."));
+    if (onlyPublisher) card.append(node("p",checkReasons["confirm-skill-publisher"],"skill-next"));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
     appendPackages(card,value);
     if (value.indicators && value.indicators.status!=="current") card.append(node("p",advisorySummary(value.indicators),"report-warning"));
     const files=value.scope==="archive" ? value.members : null;
     const explained=new Set(files?.flatMap(entry=>entry.reasons));
-    const other=value.reasons.filter(reason=>!explained.has(reason));
-    if (other.length) card.append(skillReasons(other));
+    const other=value.reasons.filter(reason=>!explained.has(reason) && reason!==warning && !onlyPublisher);
+    if (other.length) card.append(skillReasons(other,value.scope==="document" ? value.members?.[0]?.lines : null));
     if (value.scope) {
       if (files?.length) skillMembers(card,files);
       else if (value.scope==="document" && value.members?.length===1) {
@@ -611,6 +820,7 @@ function renderPreflightResults() {
       const source=value.source;
       const origin=source.repository ? "GitHub repository · "+source.repository : "Requested from "+source.requested;
       card.append(node("p",origin+" · Publisher unknown","meta"));
+      if (source.directory) card.append(node("p","Directory review only. Nothing installed or saved.","meta"));
       if (source.hosts?.some(host=>host!==source.requested)) {
         card.append(node("p","Download also used "+source.hosts.filter(host=>host!==source.requested).join(", "),"meta"));
       }
@@ -623,6 +833,19 @@ function renderPreflightResults() {
       if (value.source?.tree) details.append(node("p","GitHub tree · "+value.source.tree,"path-detail"));
       card.append(details);
     } else if (value.indicators?.status==="current") card.append(node("p",advisorySummary(value.indicators),"meta"));
+    if (onlyPublisher) {
+      card.append(control("Enter publisher link",()=>{
+        focusSkillForm();
+        el("skill-link").select();
+      },"text-button"));
+    } else if (warning?.startsWith("reported-skill-")) {
+      card.append(control("Check installed skills",()=>{
+        const action=el("aiAudit-action");
+        action.focus({preventScroll:true});
+        action.scrollIntoView({block:"center"});
+        runLocalCheck("aiAudit");
+      },"secondary"));
+    }
     results.append(card);
   }
 }
@@ -722,15 +945,19 @@ function protectionProgress(event) {
   }
   displayRefreshStatus();
 }
+function aiUpdateDelayed() {
+  return ["ruleRefresh","indicatorRefresh"].some(op=>feedStatus.get(op)==="retry");
+}
 function displayRefreshStatus() {
   const button=el("refresh-protection"), status=el("refresh-status");
   const states=[...feedStatus.values()];
-  const aiFailed=["ruleRefresh","indicatorRefresh"].some(op=>feedStatus.get(op)==="retry");
+  const aiFailed=aiUpdateDelayed();
   el("feed-alert").hidden=!aiFailed;
   el("feed-alert").textContent=aiFailed ? "AI update incomplete · Will retry" : "";
   button.disabled=activeFeeds.size>0;
   status.dataset.warning=String(!button.disabled && states.includes("retry"));
   status.textContent=button.disabled ? "Checking for protection updates…" :
+    aiFailed && feedStatus.get("definitionRefresh")==="current" ? "AI update delayed. Mac Scanner will retry." :
     states.includes("retry") ? "Update incomplete. Mac Scanner will retry." :
     states.includes("busy") ? "Another check is running. Retrying shortly." :
     states.includes("first") ? "Download definitions here or start a scan." :
@@ -763,6 +990,13 @@ function receiveCare(e) {
   let message = e.message || "";
   let preflight;
   if (job.op === "skillCheck") updateSkillSubmit();
+  if (job.op==="connectAssistant") {
+    if (e.connection) {
+      integrations.connections={...integrations.connections,[job.host]:e.connection};
+      renderAssistantConnections();
+    } else if (e.event==="careError") refreshConnections();
+    else renderAssistantConnections();
+  }
   if (job.op==="aiQuarantine" && e.aiMoved) {
     ++revisions.vault;
     requestCare("overview",{},"Refreshing Quarantine…");
@@ -785,7 +1019,7 @@ function receiveCare(e) {
     if (e.value.rule_version) {
       feedStatus.set("ruleRefresh","current");
       displayRefreshStatus();
-      ruleStatus = "AI rules v" + e.value.rule_version + " · Verified for this check";
+      ruleStatus = "AI rules v" + e.value.rule_version + " · Checked " + stamp(new Date().toISOString());
       el("rules-note").textContent = ruleStatus;
       el("rules-note").dataset.warning = "false";
       if (el("skill-rule-status")) el("skill-rule-status").textContent = ruleStatus;
@@ -836,7 +1070,8 @@ function receiveCare(e) {
 for (const button of document.querySelectorAll("[data-destination]")) {
   const route = button.dataset.destination;
   button.onclick = () => {
-    if (route === "scan") openScanner();
+    if (route === "overview") openOverview();
+    else if (route === "scan") openScanner();
     else if (route === "history") showHistory();
     else goCare(route);
   };
@@ -853,7 +1088,3 @@ el("stop-review").onclick = () => {
     refreshActivity();
   }
 };
-showScreen("home");
-if (window.webkit?.messageHandlers?.scanner) {
-  send("ready");
-}

@@ -13,11 +13,15 @@ import ai_activity
 import ai_indicators
 import ai_changes
 import ai_policy
+import ai_text
+import assistant_config
 import scanner
 import shared_skills
+import skill_guard
 import skill_preflight as sp
 
 AI_LOCATIONS = {
+    "Skill installs": (".agents/.skill-lock.json", ".local/state/skills/.skill-lock.json"),
     "Claude Code": (".claude/skills", ".claude/commands", ".claude/agents", ".claude/settings.json",
                     ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude.json"),
     "Claude Desktop": ("Library/Application Support/Claude/claude_desktop_config.json",),
@@ -26,7 +30,12 @@ AI_LOCATIONS = {
     "ChatGPT": ("Library/Application Support/com.openai.chat/skills",),
     "Cursor": (".cursor/mcp.json", ".cursor/rules", ".cursor/skills"),
     "VS Code": ("Library/Application Support/Code/User/mcp.json",),
-    "MCP": (".mcp.json", ".config/claude/claude_desktop_config.json")
+    "MCP": (".mcp.json", ".config/claude/claude_desktop_config.json"),
+    "Windsurf": (".codeium/windsurf/mcp_config.json", ".codeium/mcp_config.json",
+                 ".codeium/windsurf/memories/global_rules.md"),
+    "Gemini CLI": (".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/skills"),
+    "GitHub Copilot": (".copilot/mcp-config.json", ".copilot/copilot-instructions.md", ".copilot/instructions",
+                       ".copilot/agents", ".copilot/skills")
 }
 MAX_ENTRIES = 3000
 MAX_BYTES = 32 * 1024 * 1024
@@ -47,7 +56,8 @@ def label(text):
 
 
 class Review:
-    def __init__(self, capture=False):
+    def __init__(self, capture=False, *, files_only=False):
+        self.files_only = files_only
         self.rows = []
         self.visited = self.total = self.checked = self.skipped = self.flagged = 0
         self.limited = False
@@ -104,6 +114,8 @@ class Review:
                               "reasons": sorted(reasons), "partial": partial, "flagged": flagged})
             if SUPPORT.intersection(reasons):
                 self.rows[-1]["supporting"] = True
+            if ai_text.SERIOUS.intersection(reasons):
+                self.rows[-1]["serious"] = True
 
     def result(self):
         result = {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
@@ -160,6 +172,11 @@ class Review:
             self.add(group, path, {"unavailable"})
             return
         folder = stat.S_ISDIR(info.st_mode)
+        if self.files_only and folder:
+            # A settled file may have been replaced by a directory. An
+            # automatic request never authorizes a recursive folder read.
+            self.add(group, path, {"changed"})
+            return
         if folder and depth and not descend(path):
             return
         if not folder and not include(path):
@@ -192,7 +209,9 @@ class Review:
                 self.add(group, path, {"changed"})
                 return
             if not folder:
-                self.add(group, path, inspect(path, data, info))
+                reasons = inspect(path, data, info)
+                if reasons is not None:
+                    self.add(group, path, reasons)
         finally:
             os.close(fd)
 
@@ -227,14 +246,32 @@ def supporting_file(path, data, info):
     return None
 
 
-def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False, details=False):
-    review = Review(capture and selection is None)
+def incoming_skills(state, home, paths):
+    """Only settled, direct children supplied by the native Downloads monitor."""
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 16:
+        raise ValueError("Invalid download batch")
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.startswith("/") or "\0" in raw:
+            raise ValueError("Invalid download file")
+        path = Path(raw)
+        if (path.parent != home/"Downloads" or path.name.startswith(".") or
+                (path.suffix.casefold() not in {".md", ".markdown", ".skill", ".zip"} and
+                 path.name.casefold() != "skills-lock.json")):
+            raise ValueError("Invalid download location or type")
+    return review_ai(state, home, paths, incoming=True)
+
+
+def review_ai(state, home, selection=None, *, session=None, save_token=None, watching=False, capture=False,
+              details=False, incoming=False):
+    review = Review(capture and selection is None, files_only=incoming)
     review.watch_settings(state, "ai-reference.json", "skill-rules.json", "ai-rule-check.json", ai_indicators.FILE)
     rules, source = local_rules(state)
     intel = ai_indicators.cached(state)
-    package_evidence = {}
+    evidence = {}
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
+    connections = {home.joinpath(*parts):host
+                   for host, parts in assistant_config.HOSTS.items()} if comparison else {}
 
     def inspect(path, data, info, shared=None):
         original = shared or path
@@ -242,6 +279,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         ext = original.suffix.casefold()
         reasons = set()
         servers = []
+        lines = {} if details else None
 
         def server(location, spec, risks, only):
             if comparison.links >= ai_changes.MAX_CONNECTIONS:
@@ -251,18 +289,38 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
             comparison.links += 1
             servers.append((location, spec, risks, only))
 
-        if ext == ".zip":
+        if ext == ".zip" or (incoming and ext == ".skill") or data.startswith(skill_guard.ZIP_HEADER):
+            # A catalog digest remains useful even if the ZIP parser rejects
+            # the container or an unsupported member prevents a full check.
+            skill_guard.check_bytes(data, reasons)
             try:
-                _, _, hits = sp.inspect(data, path.name, "application/zip", rules, False, intel=reports)
+                scope, _, hits = sp.inspect(data, path.name, "application/zip", rules, incoming,
+                                            intel=reports, skill_archives_only=incoming and ext == ".zip")
+                if scope == "other" and not reasons:
+                    return None
                 reasons.update(hits)
             except (ValueError, OSError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error, OverflowError):
+                if reports:
+                    reports.check_bytes(data, reasons)
                 reasons.add("archive-incomplete")
         else:
             if ext not in sp.TEXT_FILES | {".mdc", ".rules", ".instructions"} or info.st_mode & 0o111:
                 reasons.add("additional-code-or-binary")
             if not data.strip():
                 reasons.add("opaque-content")
-            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports)
+            names = [] if details and original.name.casefold() in skill_guard.LOCK_FILES else None
+            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports, names, lines)
+            if "automatic-hooks" in reasons and path in connections:
+                # Both the structured and text rules see PreToolUse. Keep all
+                # other findings, including changes, and recheck the remainder.
+                other = assistant_config.without_own_hook(data,connections[path])
+                if other is not None:
+                    other_reasons = set()
+                    sp.check_text(other, rules, other_reasons, original.name)
+                    if "automatic-hooks" not in other_reasons:
+                        reasons.discard("automatic-hooks")
+            if names:
+                evidence[str(path)] = {"installNames":names[:4], "moreInstalls":len(names)>4}
             if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:
                 category = supporting_file(original,data,info)
                 if category:
@@ -271,7 +329,9 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                     if category in {"image-asset","empty-marker"}:
                         reasons.discard("additional-code-or-binary")
         if details and reports and reasons.intersection({"reported-package", "reported-package-name"}):
-            package_evidence[str(path)] = reports.package_details()
+            evidence.setdefault(str(path), {}).update(reports.package_details())
+        if lines:
+            evidence.setdefault(str(path), {})["lines"] = lines
         if comparison and not INCOMPLETE.intersection(reasons):
             comparison.collect(path, data, info, reasons, servers, group, shared=shared)
             extra = comparison.extras[str(path)]
@@ -283,7 +343,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         review.link_home = home
         roots = [(group, home/path) for group, paths in AI_LOCATIONS.items() for path in paths]
     else:
-        roots = [("Selection", Path(path)) for path in selection]
+        roots = [("Downloads" if incoming else "Selection", Path(path)) for path in selection]
     for group, root in roots:
         review.scan([(group, root)], inspect, optional=selection is None)
         if review.limited:
@@ -303,8 +363,11 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         result["sharedDocuments"] = len(shared)
         result["supporting"] = sum(1 for row in result["rows"] if row.get("supporting"))
         ai_activity.attach(state, result, comparison.files, watching)
+    elif not incoming:
+        result["rows"].sort(key=lambda row: not row.get("serious"))
+    result["serious"] = sum(1 for row in result["rows"] if row.get("serious"))
     # Keep display data out of comparison tokens, on-disk history and assistant responses.
-    if package_evidence:
+    if evidence:
         for row in result["rows"]:
-            row.update(package_evidence.get(row["path"], {}))
+            row.update(evidence.get(row["path"], {}))
     return result

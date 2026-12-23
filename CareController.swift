@@ -1,6 +1,74 @@
 import AppKit
 import Darwin
 
+// Session-only results. A later clean download must not hide a warning for a
+// different file. File paths never leave native code for WebKit or history.
+struct IncomingSkills {
+    private var waiting = [String]()
+    private var rows = [[String:Any]]()
+    private var checked = 0
+    private var limited = false
+    private var overflow = false
+    private var lastCheck: String?
+    private(set) var files = [String:URL]()
+    private(set) var newWarning = false
+
+    mutating func enqueue(_ paths: [String]) {
+        var queued = Set(waiting)
+        for path in paths where queued.insert(path).inserted {
+            guard waiting.count < 256 else { overflow = true; break }
+            waiting.append(path)
+        }
+    }
+
+    mutating func take() -> [String]? {
+        guard !waiting.isEmpty else { return nil }
+        // At most 16 x 2 MiB in one review. Let other tasks run between batches.
+        let next = Array(waiting.prefix(16))
+        waiting.removeFirst(next.count)
+        return next
+    }
+
+    mutating func clearQueue() { waiting.removeAll(); overflow = false }
+    mutating func failed() { limited = true }
+
+    mutating func accept(_ report: [String:Any], for paths: [String]) -> [String:Any] {
+        let batch = Set(paths)
+        let before = limited
+        if overflow { limited = true; overflow = false }
+        if report["limited"] as? Bool == true { limited = true }
+        else {
+            files = files.filter { !batch.contains($0.value.path) }
+            let remaining = files
+            rows.removeAll { remaining[$0["id"] as? String ?? ""] == nil }
+        }
+        let count = report["checked"] as? Int ?? 0
+        checked += count
+        var added = [[String:Any]]()
+        for var row in report["rows"] as? [[String:Any]] ?? [] {
+            guard let path = row.removeValue(forKey:"path") as? String, batch.contains(path)
+                else { limited = true; continue }
+            let id = UUID().uuidString
+            files[id] = URL(fileURLWithPath:path)
+            row["id"] = id
+            added.append(row)
+        }
+        if count > 0 || !added.isEmpty {
+            lastCheck = report["finished"] as? String
+            if (report["indicators"] as? [String:Any])?["status"] as? String != "current" { limited = true }
+        }
+        rows.insert(contentsOf:added, at:0)
+        while rows.count > 64 {
+            if let id = rows.removeLast()["id"] as? String { files[id] = nil }
+            limited = true
+        }
+        newWarning = !added.isEmpty || (limited && !before)
+        return ["rows":rows, "checked":checked, "limited":limited, "finished":lastCheck ?? "",
+                "flagged":rows.filter { $0["flagged"] as? Bool == true }.count,
+                "skipped":rows.filter { $0["partial"] as? Bool == true }.count]
+    }
+}
+
 final class CareController {
     private static func bundleIdentity() -> [UInt64]? {
         let bundle = Bundle.main
@@ -18,7 +86,8 @@ final class CareController {
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
     private static let feeds: Set<String> = ["definitionRefresh", "ruleRefresh", "indicatorRefresh"]
-    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations", "secureDownload"]).union(localChecks).union(feeds)
+    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations", "secureDownload", "aiDownloads"]).union(localChecks).union(feeds)
+    private var incoming = IncomingSkills()
     private struct DownloadOffer {
         let id = UUID().uuidString
         let name: String
@@ -46,6 +115,7 @@ final class CareController {
     private var jobs: [String: Process] = [:]
     private var pending: Set<String> = []
     var didFinish: (() -> Void)?
+    var watchAlert: ((ProtectionNotice) -> Void)?
     private var skillChecks: Set<String> = []
     private var cancelledJobs: Set<String> = []
     private var running: [String:NSRunningApplication] = [:]
@@ -67,6 +137,41 @@ final class CareController {
         UserDefaults.standard.bool(forKey:"watch-" + key)
     }
 
+    var hasEnabledWatches: Bool { monitors.contains(where:watching) }
+
+    private var watchesSkillsInDownloads: Bool {
+        !closing && !removingSelf && watching("aiAudit") && UserDefaults.standard.bool(forKey:"watchDownloads")
+    }
+
+    func checkIncomingSkills(_ snapshot: DownloadSnapshot) {
+        guard watchesSkillsInDownloads else { return }
+        incoming.enqueue(snapshot.instructionFiles)
+        nextIncomingBatch()
+    }
+
+    func stopIncomingSkills() {
+        incoming.clearQueue()
+        if let proc = jobs["aiDownloads"] {
+            cancelledJobs.insert("aiDownloads")
+            if proc.isRunning { proc.terminate() }
+        }
+    }
+
+    private func nextIncomingBatch() {
+        let key = "aiDownloads"
+        guard watchesSkillsInDownloads, !pending.contains(key), let batch = incoming.take() else { return }
+        automatic.insert(key)
+        pending.insert(key)
+        emit(["event":"careProgress","message":"Checking new downloads for AI instructions…"], for:key)
+        query(["op":key, "paths":batch], key:key) { result in
+            guard self.watchesSkillsInDownloads else { self.emit(["event":"careIdle"], for:key); return }
+            let value = self.incoming.accept(result, for:batch)
+            self.reviewFiles[key] = self.incoming.files
+            self.emit(["event":"careData", "value":value], for:key)
+            if self.incoming.newWarning && (!NSApp.isActive || !self.window.isVisible) { self.watchAlert?(.ai) }
+        }
+    }
+
     // One deadline for all watches and feeds. With the watches disabled there
     // is no minute timer. An in-flight refresh schedules its next check on exit.
     private func scheduleProtection() {
@@ -74,7 +179,7 @@ final class CareController {
         protectionTimer = nil
         guard !closing else { return }
         var dates = Self.feeds.compactMap { pending.contains($0) ? nil : nextRefresh[$0] }
-        if monitors.contains(where:watching) { dates.append(nextReview) }
+        if hasEnabledWatches { dates.append(nextReview) }
         guard let first = dates.min() else { return }
         let delay = max(1,first.timeIntervalSinceNow)
         protectionTimer = Timer.scheduledTimer(withTimeInterval:delay, repeats:false) { [weak self] _ in
@@ -123,6 +228,8 @@ final class CareController {
     }
 
     #if SCANNER_UI_TEST
+    var testCheckingDownloads: Bool { pending.contains("aiDownloads") }
+
     func testMinute(_ after: (() -> Void)? = nil) {
         let original = snapshots["aiAudit"]
         precondition(original != nil)
@@ -181,6 +288,7 @@ final class CareController {
         }
         send(tagged)
         if finished {
+            if key == "aiDownloads" { nextIncomingBatch() }
             if Self.feeds.contains(key) { scheduleProtection() }
             if recheck.remove(key) != nil && watching(key) { runMonitor(key) }
             didFinish?()
@@ -188,6 +296,12 @@ final class CareController {
     }
 
     private func failure(_ message: String, for key: String) {
+        if key == "aiDownloads" {
+            incoming.failed()
+            if watchesSkillsInDownloads && (!NSApp.isActive || !window.isVisible) { watchAlert?(.ai) }
+            emit(["event":"careError", "message":"A download couldn’t be checked for AI instructions. Keep it closed and choose it in AI security."], for:key)
+            return
+        }
         emit(["event":"careError", "message":message], for:key)
     }
 
@@ -259,7 +373,7 @@ final class CareController {
                 self.jobs.removeValue(forKey:key)
                 if interactive { try? writer.close() }
                 if self.cancelledJobs.remove(key) != nil {
-                    if interactive {
+                    if interactive || key == "aiDownloads" {
                         self.emit(["event":"careIdle"],for:key)
                     } else if self.skillChecks.contains(key) {
                         self.emit(["event":"careIdle", "message":"Skill check cancelled."], for:key)
@@ -318,6 +432,15 @@ final class CareController {
 
     func handle(_ body: [String: Any], scanning: Bool, reviewCompleted: @escaping () -> Void) {
         guard let op = body["op"] as? String else { return }
+        // The page cannot supply paths to the automatic read-only worker.
+        if op == "aiDownloads" { return }
+        if op == "clearIncoming" {
+            guard !pending.contains("aiDownloads") else { return }
+            incoming = IncomingSkills()
+            reviewFiles["aiDownloads"] = nil
+            send(["op":"aiDownloads","event":"careIdle","cleared":true])
+            return
+        }
         if op == "discardDownload" {
             guard !publishingDownload, let proc = jobs["secureDownload"], proc.isRunning,
                   cancelledJobs.insert("secureDownload").inserted else { return }
@@ -356,6 +479,7 @@ final class CareController {
             guard let key = body["review"] as? String, monitors.contains(key),
                   let enabled = body["enabled"] as? Bool else { return }
             UserDefaults.standard.set(enabled, forKey:"watch-" + key)
+            if key == "aiAudit" && !enabled { stopIncomingSkills() }
             snapshots[key] = nil
             recheck.remove(key)
             send(["event":"careProtection", "op":key, "enabled":enabled])
@@ -478,9 +602,9 @@ final class CareController {
                         // A repeated inventory after relaunch still shows its
                         // full report. Only a new watch signal needs a Dock bounce.
                         let repeated = value["unchangedReview"] as? Bool == true && self.lastSignals[key] == nil
-                        if !repeated, self.automatic.contains(op), !NSApp.isActive || !self.window.isVisible,
+                        if !repeated, self.automatic.contains(op), self.watching(op), !NSApp.isActive || !self.window.isVisible,
                            !signals.isSubset(of:self.lastSignals[key] ?? []) {
-                            NSApp.requestUserAttention(.informationalRequest)
+                            self.watchAlert?(op == "aiAudit" ? .ai : .startup)
                         }
                         self.lastSignals[key] = signals
                     }
@@ -593,6 +717,37 @@ final class CareController {
             query(["op":op,"host":host], key:key) { _ in
                 reply(["event":"careIdle","message":host == "codex" ? "Skill installed for Codex." : "Skill installed for Claude Code."])
             }
+        case "connectAssistant":
+            guard let host = body["host"] as? String, ["codex","claude"].contains(host),
+                  let enable = body["enabled"] as? Bool else { fail("Choose an assistant."); return }
+            let name = host == "codex" ? "Codex" : "Claude Code"
+            let settings = host == "codex" ? "~/.codex/hooks.json" : "~/.claude/settings.json"
+            let application = Bundle.main.bundleURL
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let valid = [home.appendingPathComponent("Applications/Mac Scanner.app").path,
+                         "/Applications/Mac Scanner.app"]
+            guard let identity = launchedBundle, identity == Self.bundleIdentity(),
+                  !enable || (valid.contains(application.path) && application.resolvingSymlinksInPath().path == application.path &&
+                      FileManager.default.isExecutableFile(atPath:application.appendingPathComponent("Contents/MacOS/SkillCheck").path))
+            else { fail("Launch the installed Mac Scanner in Applications to set this up."); return }
+            let request: [String:Any] = ["op":"planConnection","host":host,"enabled":enable]
+            query(request, key:key) { plan in
+                guard let token = plan["token"] as? String, self.window.attachedSheet == nil else {
+                    fail("Close the other dialog and try again."); return
+                }
+                let actions = host == "codex" ? "shell commands" : "shell commands and web fetches"
+                let explanation = enable ?
+                    "Add a PreToolUse hook to \(settings). It checks proposed \(actions) locally, even when Mac Scanner is closed. Recognized skill requests pause before they run.\n\nPublic skill checks can request files from GitHub and update protection sources. Mac Scanner saves only the latest outcome and time. It never installs a skill. Approve the hook in \(name) if asked." :
+                    "Remove only Mac Scanner’s PreToolUse hook from \(settings). Restart \(name) afterward. Other settings and installed skills will stay in place."
+                let verb = enable ? "Set up" : "Turn off"
+                self.confirm(key:key,title:verb+" automatic checks for "+name+"?",body:explanation,button:verb) {
+                    guard identity == Self.bundleIdentity() else { fail("The app changed. Reopen it and try again."); return }
+                    self.query(["op":"changeConnection","host":host,"enabled":enable,"token":token],key:key) { result in
+                        let note = enable ? "Connection added. Finish setup in "+name+"." : "Automatic checks removed. Restart "+name+"."
+                        reply(["event":"careIdle","message":note,"connection":result])
+                    }
+                }
+            }
         case "locate":
             guard let ref = body["ref"] as? [String: Any] else { fail("This action is no longer available. Refresh the view and try again."); return }
             query(["op":"locate","ref":ref], key:key) { value in
@@ -632,6 +787,8 @@ final class CareController {
         case "open":
             let destinations = ["activity":"file:///System/Applications/Utilities/Activity%20Monitor.app",
                 "login":"x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+                "downloads":"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+                "notifications":"x-apple.systempreferences:com.apple.Notifications-Settings.extension",
                 "system":"x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
                 "privacy":"x-apple.systempreferences:com.apple.preference.security?Privacy",
                 "store":"macappstore://showUpdatesPage"]
@@ -644,24 +801,33 @@ final class CareController {
             guard let identity = launchedBundle, identity == Self.bundleIdentity() else {
                 fail("The installed scanner changed. Reopen the current copy before uninstalling."); return
             }
-            confirm(key:key, title:"Uninstall Mac Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place.\n\n" + displayPath(app.path), button:"Move app to Trash") {
-                var coordination: NSError?
-                var moved = false
-                NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in
-                    guard url.standardizedFileURL == app.standardizedFileURL, identity == Self.bundleIdentity() else {
-                        fail("The scanner was moved or replaced. Uninstall was cancelled."); return
-                    }
-                    do {
-                        try OpenAtLogin.set(false)
-                        let service = DailyScan.service
-                        if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
-                        try FileManager.default.trashItem(at:url,resultingItemURL:nil)
-                        moved = true
-                    }
-                    catch { fail(error.localizedDescription) }
+            query(["op":"integrations"],key:key) { connections in
+                let states = connections["connections"] as? [String:[String:Any]] ?? [:]
+                if states.values.contains(where:{ ["configured","paused"].contains($0["state"] as? String ?? "") }) {
+                    fail("Before uninstalling, open AI security and turn off Mac Scanner’s assistant checks. This removes the command that points to this app.")
+                    return
                 }
-                if let err = coordination { fail(err.localizedDescription) }
-                if moved { reply(["event":"careIdle"]); NSApp.terminate(nil) }
+                let note = states.values.contains(where:{ $0["state"] as? String == "unavailable" }) ?
+                    " Some assistant settings could not be checked. Remove any Mac Scanner hooks in the assistant." : ""
+                self.confirm(key:key, title:"Uninstall Mac Scanner?", body:"The app will move to Trash and quit. Your quarantine, reports, definitions, and Homebrew installation will stay in place." + note + "\n\n" + self.displayPath(app.path), button:"Move app to Trash") {
+                    var coordination: NSError?
+                    var moved = false
+                    NSFileCoordinator().coordinate(writingItemAt:app, options:.forDeleting, error:&coordination) { url in
+                        guard url.standardizedFileURL == app.standardizedFileURL, identity == Self.bundleIdentity() else {
+                            fail("The scanner was moved or replaced. Uninstall was cancelled."); return
+                        }
+                        do {
+                            try OpenAtLogin.set(false)
+                            let service = DailyScan.service
+                            if service.status == .enabled || service.status == .requiresApproval { try service.unregister() }
+                            try FileManager.default.trashItem(at:url,resultingItemURL:nil)
+                            moved = true
+                        }
+                        catch { fail(error.localizedDescription) }
+                    }
+                    if let err = coordination { fail(err.localizedDescription) }
+                    if moved { reply(["event":"careIdle"]); NSApp.terminate(nil) }
+                }
             }
         default: fail("Unknown Mac care action.")
         }

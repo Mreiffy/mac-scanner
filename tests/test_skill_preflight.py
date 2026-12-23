@@ -67,8 +67,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(value["reasons"],default["reasons"])
         self.assertEqual(value["source"]["requested"],"example.org")
         self.assertEqual(value["members"],[
-            {"name":"docs/helper.md","reasons":["override-instructions"]},
-            {"name":"docs/second.md","reasons":["override-instructions"]},
+            {"name":"docs/helper.md","reasons":["override-instructions"],"lines":{"override-instructions":[1]}},
+            {"name":"docs/second.md","reasons":["override-instructions"],"lines":{"override-instructions":[1]}},
             {"name":"SKILL.md","reasons":[]},
         ])
         self.assertNotIn("Format project notes", json.dumps(value))
@@ -99,6 +99,26 @@ class PreflightTests(unittest.TestCase):
         for hidden in ("private-text","hidden","Ordinary notes"):
             self.assertNotIn(hidden,json.dumps(value))
 
+    def test_limited_or_denied_sources_never_retain_a_candidate(self):
+        cases = [(429, {}, "source_rate_limited"),
+                 (403, {"Retry-After":"600"}, "source_rate_limited"),
+                 (403, {"X-RateLimit-Remaining":"0"}, "source_rate_limited"),
+                 (403, {}, "public_access_denied"), (404, {}, "source_not_found")]
+        for url, package in [("https://example.org/sample.md",False),
+                             ("https://github.com/example/repo/tree/main/skill",True)]:
+            for status, headers, reason in cases:
+                with self.subTest(package=package,status=status,headers=headers), \
+                        patch.object(sp, "current_rules", return_value=self.rules), \
+                        patch.object(sp, "PublicConnection") as connection, patch.object(sp.scanner, "run_scan") as scan:
+                    response = connection.return_value.getresponse.return_value
+                    response.status = status
+                    response.getheader.side_effect = headers.get
+                    result = sp.preflight(url, state=self.state, keep=True, require_package=package)
+                    self.assertEqual(result, {"verdict":"incomplete","reasons":[reason]})
+                    connection.return_value.request.assert_called_once()
+                    scan.assert_not_called()
+                    self.assertFalse(list(self.state.iterdir()))
+
     def test_package_members_and_boundaries(self):
         good = self.archive([("recipe/SKILL.md","A benign recipe"),("recipe/data.txt","kg")])
         self.assertEqual(self.check(good,require_package=True)["files"],2)
@@ -125,7 +145,7 @@ class PreflightTests(unittest.TestCase):
                     "sha":hashlib.sha1(b"blob " + str(len(body)).encode() + b"\0" + body).hexdigest()}
                    for p,body in contents.items()]
         tree = {"truncated":False,"tree":entries + [{"type":"commit","path":"outside/module"}]}
-        def fetch(url,limit,hosts=None):
+        def fetch(url,limit,hosts=None,*,intel=None,fixed=False):
             if hosts is not None:
                 hosts.append(sp.endpoint(url).hostname)
             if url.startswith("https://api.github.com/"):
@@ -177,6 +197,12 @@ class PreflightTests(unittest.TestCase):
             dest = Path(sp.install_integration("codex")["path"])
             self.assertEqual(sp.integration_status("codex"), "installed")
             self.assertEqual(sp.install_integration("codex")["path"],str(dest))
+            previous = b"Earlier stock instructions"
+            dest.write_bytes(previous)
+            with patch.object(sp,"PREVIOUS_INTEGRATION",hashlib.sha256(previous).hexdigest()):
+                self.assertEqual(sp.integration_status("codex"),"previous")
+                with self.assertRaises(ValueError): sp.install_integration("codex")
+                self.assertEqual(dest.read_bytes(),previous)
             dest.write_text("existing customized content")
             self.assertEqual(sp.integration_status("codex"), "different")
             with self.assertRaises(ValueError): sp.install_integration("codex")

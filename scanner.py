@@ -27,6 +27,10 @@ import threading
 import time
 import uuid
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import skill_guard
+
 APP_DATA = Path.home() / "Library/Application Support/Mac File Scanner"
 MIB = 1024 * 1024
 FILE_LIMIT = 1024 * MIB
@@ -620,11 +624,32 @@ def inspect_candidate(endpoint, path, meta, directory_fd, clean, check_cancel=No
                 key = fingerprint(fd, before, check_cancel)
             except OSError:
                 pass  # Hashing is an optimization. Fall back to the full inspection.
-        reused = key is not None and key in clean
+        # Window scans already compute this digest. For uncached scans (e.g.
+        # scheduled checks), limit extra reads to small package/helper formats.
+        # Only exact reports enter file findings, never generic instructions.
+        digest = key
+        skill_issue = None
+        if digest is None and before.st_size <= 4 * MIB:
+            try:
+                # A ZIP can be renamed. Look at four bytes on the same verified
+                # descriptor, without changing ClamAV's read position.
+                if (path.suffix.lower() in {".zip", ".js", ".cjs", ".mjs", ".exe", ".bin"} or
+                        (before.st_size >= 22 and os.pread(fd,4,0) == skill_guard.ZIP_HEADER)):
+                    digest = fingerprint(fd, before, check_cancel)
+                    if digest is None:
+                        skill_issue = ("changed", "File changed while checking AI skill reports")
+            except OSError:
+                skill_issue = ("access", "Could not verify this file against AI skill reports")
+        match = skill_guard.SCAN_LABELS.get(skill_guard.file_code(digest[-1])) if digest else None
+        reused = key is not None and key in clean and not match
         if not reused and endpoint is None:
             raise NeedsEngine
         verdict, name = ("clear", "") if reused else inspect_file(endpoint, fd)
         coverage = [(engine_category(name), name)] if verdict == "skipped" else []
+        if skill_issue:
+            coverage.append(skill_issue)
+        if match and verdict != "detected":
+            verdict, name = "detected", match
         fork = inspect_resource_fork(endpoint, target, directory_fd)
         if fork and fork[0] == "detected":
             match = fork[1] + " (resource fork)"
@@ -710,7 +735,8 @@ def directory_names(fd, on_error):
         on_error(exc)
 
 
-def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None, load_engine=None):
+def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=None, load_engine=None,
+               unchecked_downloads=None):
     selected = set(roots)
     visited = set()
     full = report["scope"] == "full"
@@ -767,6 +793,10 @@ def scan_paths(endpoint, roots, report, emit, excluded, clean=None, checkpoint=N
         if result.checked:
             report["checked"] += 1
             timing["bytes"] += size
+            # A detection may also have a coverage issue (e.g. a skipped fork).
+            # Only a complete inspection resolves a missed download.
+            if unchecked_downloads and not result.issue:
+                unchecked_downloads.discard(path)
         if result.finding:
             report["detections"] += 1
             # The position is the durable reference used for file actions.
@@ -1066,8 +1096,12 @@ class DeferDownloads(Exception):
 
 
 def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait=False, preflight=False,
-             checkpoint=None, automatic=False, scheduled=False, before_opening=False, borrowed=None):
+             checkpoint=None, automatic=False, scheduled=False, before_opening=False, borrowed=None,
+             recheck_downloads=()):
     report = new_report(scope, roots)
+    # These paths never extend the selection. Return only indices to the
+    # native watch for this running session, outside the saved history.
+    remaining = set(recheck_downloads) if recheck_downloads else None
     requested = time.monotonic()
     clean = None
     can_reverify = False
@@ -1161,14 +1195,13 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
                         emit({"event":"phase", "phase":"scanning"})
                         return endpoint
 
+                    scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint,
+                               start_on_miss if deferred else None, remaining)
                     if deferred:
-                        scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint, start_on_miss)
                         if window_engine.endpoint is None:
                             if engine_key(database, report["definitions"]) != window_engine.clean_key:
                                 raise RuntimeError("Definitions changed during the scan. Start the scan again.")
                             report["no_reload"] = True
-                    else:
-                        scan_paths(endpoint, roots, report, emit, excluded, clean, checkpoint)
                     report.setdefault("timing", {}).update(wait=round(updating-requested,3), update=round(loading-updating,3),
                                             load=round(scanning-loading,3))
                     report["state"] = "finished"
@@ -1198,6 +1231,8 @@ def run_scan(scope, roots, emit, state_dir=APP_DATA, window_engine=None, *, wait
         report["saved"] = False
         report["notice"] = "Scan history could not be saved. File actions require a new scan. " + str(exc)
     result = {"event": "result", "report": report}
+    if remaining is not None and report["state"] == "finished" and report.get("saved") is not False:
+        result["recheckedDownloads"] = [i for i, path in enumerate(recheck_downloads) if path not in remaining]
     if can_reverify:
         # This is session state, never a promise in a saved report.
         result["canReverify"] = True
@@ -1325,6 +1360,10 @@ def window_session(stream, emit):
             automatic = request.get("automatic") is True
             if automatic and (scope != "custom" or any(p.parent != Path.home()/"Downloads" for p in roots)):
                 raise ValueError("Invalid automatic download request")
+            recheck = request.get("recheckDownloads", [])
+            if not isinstance(recheck, list) or (automatic and recheck) or any(
+                    not isinstance(p, str) or Path(p).parent != Path.home() / "Downloads" for p in recheck):
+                raise ValueError("Invalid download recheck")
             # Only an acknowledged cancellation with completed clean checks
             # can retain this session. A late interrupt still ends the worker.
             def checkpoint(settle, check_cancel):
@@ -1333,6 +1372,7 @@ def window_session(stream, emit):
 
             engine.set_retention(request.get("keepReady"))
             result = run_scan(scope, roots, emit, window_engine=engine, wait=True, automatic=automatic,
+                              recheck_downloads=[Path(p) for p in recheck],
                               checkpoint=checkpoint if request.get("id") else None)
             if result["state"] == "cancelled" and not engine.clean:
                 return 2

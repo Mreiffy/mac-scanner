@@ -7,7 +7,7 @@ import stat
 from ai_changes import SKILL_FOLDERS
 from scanner import SF_DATALESS
 
-ROOTS = (*SKILL_FOLDERS, ".cursor/skills")
+ROOTS = (*SKILL_FOLDERS, ".cursor/skills", ".gemini/skills", ".copilot/skills")
 GSTACK = ".gstack/repos/gstack"
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 

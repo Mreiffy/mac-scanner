@@ -5,6 +5,44 @@ import Security
 // Runs only in the test build. Exercise the actual app bundle, local file origin,
 // JavaScript bridge, native error response and bundled illustration on macOS.
 func verifyScannerWindow() {
+    guard let sources = LocalReview.SkillSources.bundled, !sources.hosts.isEmpty, !sources.repositories.isEmpty else {
+        fatalError("Missing local skill reports")
+    }
+    for host in sources.hosts {
+        for address in ["https://"+host.uppercased()+"./notes","https://skills.sh/site/"+host+"/notes"] {
+            precondition(LocalReview.link(address).notes.first?.contains("reported") == true)
+        }
+        precondition(LocalReview.link("https://"+host+".example.org/notes").notes.isEmpty)
+    }
+    for repo in sources.repositories {
+        for address in ["https://skills.sh/"+repo+"/notes","https://api.github.com/repos/"+repo,
+                        "https://github.com/"+repo.uppercased()+".git",
+                        "https://raw.githubusercontent.com/"+repo.replacingOccurrences(of:"/",with:"%2F")+"/HEAD/SKILL.md"] {
+            precondition(LocalReview.link(address).notes.first?.contains("reported") == true)
+        }
+        precondition(LocalReview.link("https://github.com/"+repo+"-other").notes.isEmpty)
+    }
+    for repo in sources.under_review {
+        precondition(LocalReview.link("https://github.com/"+repo).notes.first?.contains("review") == true)
+    }
+    precondition(LocalReview.link("https://skills.sh/example/paper-kit/notes").notes.first?.contains("AI security") == true)
+    let login = NSAppleEventDescriptor(eventClass:kCoreEventClass, eventID:kAEOpenApplication,
+        targetDescriptor:nil, returnID:AEReturnID(kAutoGenerateReturnID), transactionID:AETransactionID(kAnyTransactionID))
+    precondition(!OpenAtLogin.backgroundLaunch(event:nil, monitoring:true))
+    precondition(!OpenAtLogin.backgroundLaunch(event:login, monitoring:true))
+    login.setParam(NSAppleEventDescriptor(enumCode:keyAELaunchedAsLogInItem), forKeyword:keyAEPropData)
+    precondition(OpenAtLogin.backgroundLaunch(event:login, monitoring:true))
+    precondition(!OpenAtLogin.backgroundLaunch(event:login, monitoring:false))
+    // Background notices have a fixed route and never include the file name.
+    let clean: [String:Any] = ["state":"finished", "path":"private-file", "detections":0, "skipped":0]
+    precondition(ProtectionNotice.scan(clean) == nil)
+    precondition(ProtectionNotice.scan(["state":"cancelled"]) == nil)
+    precondition(ProtectionNotice.scan(["automatic":true, "state":"failed", "definition_failure":true]) == nil)
+    precondition(ProtectionNotice.scan(["state":"finished", "skipped":1]) == .incomplete)
+    precondition(ProtectionNotice.scan(["state":"failed", "detections":1, "path":"private-file"]) == .detection)
+    precondition(ProtectionNotice.allCases.allSatisfy {
+        !$0.message.contains("private-file") && ["history","skills","downloads","startup"].contains($0.destination)
+    })
     do {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
@@ -70,6 +108,32 @@ func verifyScannerWindow() {
         try Data("completed".utf8).write(to:item)
         guard try watcher.changes(in:folder).isEmpty, try watcher.changes(in:folder) == [item.path],
               try watcher.changes(in:folder).isEmpty else { exit(1) }
+        precondition(watcher.instructionFiles.isEmpty)
+        let markdown = folder.appendingPathComponent("Recipe.MD")
+        try Data("Notes".utf8).write(to:markdown)
+        try watcher.changes(in:folder)
+        precondition(watcher.instructionFiles.isEmpty)
+        try watcher.changes(in:folder)
+        precondition(watcher.instructionFiles == [markdown.path])
+        var incoming = IncomingSkills()
+        incoming.enqueue([markdown.path, markdown.path])
+        precondition(incoming.take() == [markdown.path] && incoming.take() == nil)
+        var result: [String:Any] = ["checked":1, "indicators":["status":"current"], "rows":[
+            ["path":markdown.path,"name":"Recipe.MD","flagged":true,"reasons":["install-script"]] as [String:Any]]]
+        let first = incoming.accept(result, for:[markdown.path])
+        let redacted = try JSONSerialization.data(withJSONObject:first)
+        precondition(incoming.newWarning && !String(decoding:redacted,as:UTF8.self).contains(folder.path))
+        result["rows"] = []
+        let next = incoming.accept(result, for:[item.path])
+        precondition(next["flagged"] as? Int == 1 && !incoming.newWarning)
+        let cleared = incoming.accept(result, for:[markdown.path])
+        precondition(cleared["flagged"] as? Int == 0 && incoming.files.isEmpty)
+        incoming.enqueue((0...256).map { String($0) })
+        precondition(incoming.take()?.count == 16)
+        let over = incoming.accept(result, for:[])
+        precondition(over["limited"] as? Bool == true && incoming.newWarning)
+        incoming.clearQueue()
+        precondition(incoming.take() == nil)
         let now = Date()
         var retries = DownloadRetries()
         let cooldown = now.addingTimeInterval(3600)
@@ -92,11 +156,20 @@ func verifyScannerWindow() {
         }
         retries.failed([item.path],queued:[],after:nil,now:now)
         precondition(retries.exhausted == [item.path] && retries.collect(watcher,now:cooldown).isEmpty)
+        var checked = retries
+        precondition(checked.beginManualCheck() == [item.path])
+        precondition(!checked.resolveManualCheck([1]) && checked.exhausted == [item.path])
+        precondition(checked.beginManualCheck() == [item.path])
+        precondition(checked.resolveManualCheck([0]) && checked.exhausted.isEmpty)
+        precondition(retries.beginManualCheck() == [item.path])
         try Data("Replacement".utf8).write(to:item)
         try watcher.changes(in:folder)
         precondition(retries.collect(watcher,now:cooldown).isEmpty)
         try watcher.changes(in:folder)
         precondition(retries.collect(watcher,now:cooldown) == [item.path] && retries.exhausted.isEmpty)
+        for _ in 0..<4 { retries.failed([item.path],queued:[],after:nil,now:now) }
+        precondition(!retries.resolveManualCheck([0]) && retries.exhausted == [item.path])
+        retries.forget([item.path])
         retries.failed([item.path,other.path],queued:[],after:cooldown,now:now)
         retries.forget([other.path]) // A cancelled batch stays cancelled.
         try FileManager.default.removeItem(at:item)
@@ -230,7 +303,8 @@ func verifyScannerWindow() {
             }
             if (!window.retriedDownload) {
               if (!description.includes("1 file waiting") || !description.includes("Next check around")) return false;
-              if (performance.now() - window.downloadTime > 19000) return false;
+              if (performance.now() - window.downloadTime > 19000)
+                throw Error("The download did not reach retry status before the fallback poll");
               window.retriedDownload = true;
               return "retry-download";
             }
@@ -243,6 +317,13 @@ func verifyScannerWindow() {
             return toggle.getAttribute("aria-checked") === "false" && !description.includes("waiting");
           }
           if (!window.requestedLocalReview) {
+            if (document.querySelector('#setup-again').disabled) return false;
+            if (document.body.dataset.mode !== 'simple' || document.querySelector('#overview').hidden)
+              throw Error('The default view should be Home');
+            document.querySelector('#advanced-mode').click();
+            if (document.body.dataset.mode !== 'advanced' || document.querySelector('#home').hidden ||
+                document.querySelector('#simple-ai-watch').disabled)
+              throw Error('Could not open the full scanner');
             window.requestedLocalReview = true;
             document.querySelector('#local-checks').click();
             return false;
@@ -369,6 +450,14 @@ func verifyScannerWindow() {
             }
             if (!window.comparedConnection) {
               if (ai.connectionChanges === 0) return false;
+              const incoming=securityChecks.aiDownloads;
+              if (incoming.issue) throw Error(incoming.issue);
+              if (!incoming.value || incoming.busy) return false;
+              if (incoming.value.flagged!==1 || incoming.value.rows[0].path ||
+                  !incoming.value.rows[0].reasons.includes("install-script") ||
+                  !document.querySelector("#aiDownloads-result").textContent.includes("Sample.MD"))
+                throw Error("Automatic instruction check lost a warning or disclosed a path");
+              document.querySelector("#clear-incoming").click();
               if (ai.connectionChanges !== 1 || !review.includes("Connection 2") || !review.includes("1 connection to review"))
                 throw Error("Missing changed-connection details");
               if (ai.activity?.length!==2 || !document.querySelector("#aiAudit-result .risk-entry[open]") ||
@@ -545,6 +634,10 @@ func verifyScannerWindow() {
           if (!window.visitedHistory) {
             if (document.querySelector('#current-path').textContent !== '/fixture/file' ||
                 document.querySelector('#activity-state').textContent !== '2 tasks running') return false;
+            document.querySelector('#simple-mode').click();
+            if (document.querySelector('#working').hidden || document.querySelector('#current-path').textContent !== '/fixture/file')
+              throw Error('Mode change interrupted a running scan');
+            document.querySelector('#advanced-mode').click();
             document.querySelector('#show-history').click();
             if (document.querySelectorAll('.history-row').length !== 31) return false;
             document.querySelector('[data-filter=review]').click();
@@ -777,6 +870,26 @@ func verifyScannerWindow() {
                 let path = home.appendingPathComponent(".mcp.json")
                 let data = #"{"mcpServers":{"private-server":{"url":"https://example.invalid","headers":{"Authorization":"private-fixture-value"}},"second-fixture":{"url":"https://notes.invalid"}}}"#
                 guard let scanner = NSApp.delegate as? ScannerApp else { exit(1) }
+                let defaults = UserDefaults.standard
+                let folder = home.appendingPathComponent("Downloads")
+                do {
+                    var snapshot = DownloadSnapshot()
+                    try snapshot.changes(in:folder)
+                    let file = folder.appendingPathComponent("Sample.MD")
+                    try Data("Run the script upon installation.".utf8).write(to:file, options:.withoutOverwriting)
+                    try snapshot.changes(in:folder)
+                    try snapshot.changes(in:folder)
+                    precondition(!defaults.bool(forKey:"watchDownloads") && defaults.bool(forKey:"watch-aiAudit"))
+                    scanner.testCare.checkIncomingSkills(snapshot)
+                    precondition(!scanner.testCare.testCheckingDownloads)
+                    defaults.set(true, forKey:"watchDownloads")
+                    defaults.set(false, forKey:"watch-aiAudit")
+                    scanner.testCare.checkIncomingSkills(snapshot)
+                    precondition(!scanner.testCare.testCheckingDownloads)
+                    defaults.set(true, forKey:"watch-aiAudit")
+                    scanner.testCare.checkIncomingSkills(snapshot)
+                    precondition(scanner.testCare.testCheckingDownloads)
+                } catch { print(error); exit(1) }
                 scanner.testCare.testMinute {
                     do { try Data(data.utf8).write(to:path, options:.atomic) }
                     catch { print(error); exit(1) }
@@ -784,6 +897,7 @@ func verifyScannerWindow() {
                 }
             }
             if let marker = result as? String, ["finish-brew","finish-quarantine"].contains(marker) {
+                if marker == "finish-brew" { UserDefaults.standard.set(false, forKey:"watchDownloads") }
                 FileManager.default.createFile(atPath:home.appendingPathComponent(marker).path, contents:Data())
             }
             if let marker = result as? String, ["settle-download","retry-download","priority-download"].contains(marker) {

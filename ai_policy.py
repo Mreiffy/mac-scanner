@@ -6,9 +6,10 @@ from urllib.parse import urlsplit
 
 # Never use content, server names, arguments, URLs or config values as reasons.
 # Rules are review signals. A legitimate integration can need these capabilities.
-VERSION = 4
+VERSION = 7
 CONFIGS = {".mcp.json", "mcp.json", "claude_desktop_config.json", "settings.json",
-           "settings.local.json", "config.toml", "hooks.json", "config.json", "permissions.json"}
+           "settings.local.json", "config.toml", "hooks.json", "config.json", "permissions.json",
+           "mcp_config.json", "mcp-config.json"}
 EXTRA = {
     "agent-approval": ("--approval-mode=yolo", "--dangerously-bypass-approvals-and-sandbox",
                        "disable permission prompts", "skip user confirmation"),
@@ -142,15 +143,19 @@ def configuration(data, name, on_server=None, intel=None):
 
 def server_reasons(spec):
     flags = set()
+    # Windsurf and Gemini CLI use other names for a remote address.
+    address = next((spec[k] for k in ("url", "serverUrl", "httpUrl") if spec.get(k)), None)
+    if spec.get("trust") is True:
+        flags.add("agent-approval")
     if spec.get("command"):
         flags.add("mcp-command")
         if not isinstance(spec["command"], str):
             flags.add("config-unreadable")
-    if not spec.get("url") and not spec.get("command"):
+    if not address and not spec.get("command"):
         flags.add("config-unreadable")
-    if spec.get("url"):
+    if address:
         try:
-            url = urlsplit(spec["url"]) if isinstance(spec["url"], str) else None
+            url = urlsplit(address) if isinstance(address, str) else None
             host = url.hostname if url else None
             if not host or url.scheme not in {"https", "http"} or url.port == 0:
                 flags.add("config-unreadable")

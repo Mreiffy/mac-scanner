@@ -1,4 +1,34 @@
-# Mac Scanner 1.15.0 · build 22
+# Mac Scanner 1.19.0 · build 26
+
+[What the checks detect](detection.md) · [Before and after](review-26/)
+
+This build replaces most of the AI text matching with rules that read context, adds a high concern level and shows line numbers. It covers Windsurf, Gemini CLI and GitHub Copilot, looks inside launch commands and reviews shell profiles. Home shows high concern AI and startup items. The automatic skill checks and link checker use the same rules. It adds no network requests or permissions. The remote rule feed is unchanged, so earlier builds keep working. Line numbers stay out of saved history, comparisons and assistant responses.
+
+A comparison saved by an earlier build stays valid. Files from newly covered tools appear as first seen, not as new installs.
+
+Measured with inert text on Linux with Python 3.9 and 3.13. The setup and Home scenarios also ran in Chrome at three widths. Those checks don’t replace the native tests. Before installing or distributing this build, run the [Mac build](https://github.com/Mreiffy/mac-scanner/actions/workflows/macos.yml) and [standalone workflow](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml) on the candidate revision. No app Swift source changed.
+
+## Mac Scanner 1.18.0 · build 25
+
+[Automatic skill checks #50](https://github.com/Mreiffy/mac-scanner/issues/50) · [Staging review](review-25/) · [Owner review #47](https://github.com/Mreiffy/mac-scanner/pull/47)
+
+The direct app adds event-driven checks in Downloads and optional, independently approved assistant connections. Validate both architectures with isolated profiles. Check the opt-in and cancellation paths, receipt privacy, unrelated settings and hooks, opt-out and app removal. Use the harmless test request and the pinned public fixture. Verify that the pending command stays paused even after a successful inspection.
+
+Before distribution, verify the actual approval flow with current local Claude Code and Codex versions in disposable accounts, including a disabled or managed profile. Test Downloads consent, closing the window, quit, login, wake and notifications. Confirm the signed app survives an upgrade with the connection intact. Synthetic hook events and local signatures do not establish host trust or public release readiness.
+
+## Mac Scanner 1.17.0 · build 24
+
+[Reported skills #48](https://github.com/Mreiffy/mac-scanner/issues/48) · [Staging review](review-24/) · [Owner review #47](https://github.com/Mreiffy/mac-scanner/pull/47)
+
+The direct app adds checks for reported sources, copied skill listings, matching archives, helper scripts and install records. The Store edition is separate. For each architecture verify the packaged snapshot, integration, local checks, and the existing live clean and detection controls. Use inert fixtures for the incident tests. No test needs to visit a reported source.
+
+## Mac Scanner 1.16.0 · build 23
+
+[Setup and mode review](review-23/) · [Guided protection #39](https://github.com/Mreiffy/mac-scanner/issues/39) · [Installer readiness #40](https://github.com/Mreiffy/mac-scanner/issues/40)
+
+The direct app adds a Simple home screen, explicit setup, optional private notifications and Advanced scanner shortcuts. The separate Store build is unchanged. The WebKit permission fixtures exercise denial, recovery and user choices without registering a login item or changing system permissions. Before distribution, test consent, login startup, wake, a scheduled scan, notification delivery and updater trust on signed builds of both architectures. No local test signature establishes public distribution readiness.
+
+## Mac Scanner 1.15.0 · build 22
 
 [Issue #37](https://github.com/Mreiffy/mac-scanner/issues/37) · [Feature PR #38](https://github.com/Mreiffy/mac-scanner/pull/38) · [Owner review #36](https://github.com/Mreiffy/mac-scanner/pull/36) · [Before and after](review-22/)
 
@@ -45,7 +75,8 @@ Use disposable macOS accounts for live trials. No customer files or active malwa
 | [Staging review #27](https://github.com/Mreiffy/mac-scanner/issues/27) | Compare the content and controls against build 19. Check both architectures, the exact staging head, update consent, narrow windows, reduced motion and a clean in-place handoff. |
 | [Scan activity](https://github.com/Mreiffy/mac-scanner/issues/14) | The file sweep appears during inspection, stops on pause or cancellation and stays still with Reduce Motion. Verify live counts, queue controls, concurrent actions and the latest path at normal and minimum window sizes. |
 | [Results](https://github.com/Mreiffy/mac-scanner/issues/15) | Only completed scans with checked files and no matches or skips show a clear result. Confirm the original file index after jumping to an unresolved match on a later page. Check rescan, quarantine, restore, skipped folders and update errors. |
-| Local AI policy 3 and bundled rules 1 | Each of 16 synthetic cases triggers its expected reason. Twelve controls produce no warnings. The ZIP guide triggers review. Duplicate JSON keys cause incomplete coverage. |
+| Local AI policy 5 and bundled rules 1 | The bundled interpreter detects all 20 synthetic cases with no warnings on 15 controls. The ZIP guide triggers review. Duplicate JSON keys cause incomplete coverage. |
+| [Reported skills #48](https://github.com/Mreiffy/mac-scanner/issues/48) | Reject known sources before a connection. Hold listing checks even when contents look clean. Stop on a mismatched name, ambiguous or truncated tree, changed helper or redirected listing lookup. Verify local install records, absence of private values from history, a renamed ZIP, and a normal Word document. |
 | [AI changes #16](https://github.com/Mreiffy/mac-scanner/issues/16) | Add Calendar, then Notes in the same settings file. Detect the second connection and a later permission change in all three test locations. Require a fresh read before showing a name, saving a comparison or moving an eligible file to Quarantine. Preserve warnings. Shared settings require manual review. |
 | [History #21](https://github.com/Mreiffy/mac-scanner/issues/21) | With monitoring enabled, keep up to 30 distinct check summaries. Verify that repeats do not add entries and that settings, file paths and connection names stay out of history. Clearing history leaves the comparison and warnings intact. Show the date of the last successful rule check for the loaded rules. |
 | [Preflight #22](https://github.com/Mreiffy/mac-scanner/issues/22) | A quoted instruction in a helper file stops installation. Show the affected member and source in the direct app. Keep untrusted file labels as plain text and out of the default assistant report. Failed refreshes, missing members and unsupported archives cannot return a clean verdict. |

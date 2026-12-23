@@ -3,10 +3,31 @@
 const securityChecks = {
   startupAudit: {label:"Startup & add-ons", button:"Review this Mac", watch:true},
   aiAudit: {label:"Installed AI tools", button:"Check this Mac", watch:true},
+  aiDownloads: {label:"AI checks in Downloads"},
   aiSelection: {label:"Selected files", button:"Choose files or folders…"}
 };
 el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
 el("startupAudit-card").querySelector("button").onclick=()=>goCare("startup");
+// Keep in step with SERIOUS in ai_text.py. A test compares both lists.
+const seriousReasons = new Set(["reverse-shell","password-request","concealed-instructions","hidden-text",
+  "encoded-instructions","secret-transfer","suspicious-download","reported-package","reported-artifact","reported-repository",
+  "reported-skill-source","reported-skill-file","reported-skill-archive","reported-skill-pattern",
+  "startup-remote-code","startup-injection","startup-impersonation"]);
+function seriousFirst(reasons) {
+  return [...reasons].sort((a,b)=>Number(seriousReasons.has(b))-Number(seriousReasons.has(a)));
+}
+function reportedRow(row) {
+  return row.reasons.some(code=>code.startsWith("reported-"));
+}
+function highConcern(value) {
+  return value?.rows?.filter(row=>row.serious).length || 0;
+}
+// The worker reports line numbers only. The text itself never reaches this page.
+function adviceNode(tag,text,lines) {
+  const item=node(tag,text);
+  if (lines?.length) item.append(" ",node("span",(lines.length===1 ? "Line " : "Lines ")+lines.map(n=>n.toLocaleString()).join(", "),"line-reference"));
+  return item;
+}
 const localReasons = {
   "ai-observed":"This file is visible for the first time. The earlier check could not cover all files.",
   "ai-added":"This file appeared after the last comparison. Check that you installed it.",
@@ -17,6 +38,11 @@ const localReasons = {
   "startup-writable":"Other users can edit this startup file. Verify its permissions.",
   "startup-script":"This item can launch a script. Verify the app and script source.",
   "startup-keepalive":"macOS can restart this service automatically. Check that you still use it.",
+  "startup-remote-code":"This starts a command that downloads, decodes or conceals code each time it runs. Treat it as hostile unless you set it up yourself.",
+  "startup-injection":"This loads extra code into another app through a DYLD setting. Few legitimate apps do this.",
+  "startup-impersonation":"This uses an Apple or Google name but starts something else. Malware often borrows these names. Find out what installed it.",
+  "startup-hidden":"The program is in a hidden folder. Check which app put it there.",
+  "linked-profile":"This shell profile is a link, often from a dotfile manager. The original file wasn’t checked.",
   "extension-all-sites":"This extension requests access across sites. Consider limiting its site access in your browser.",
   "extension-sensitive":"Requested permissions include sensitive browser features such as history, cookies or download access. Check the browser for active grants.",
   "extension-files":"This extension requests access to local files. Review file URL access in the browser.",
@@ -60,7 +86,11 @@ function focusReview(row, gaps=false) {
   target.scrollIntoView({block:"start"});
 }
 function reviewHeadline(value) {
-  if (value.rows?.some(row=>row.reasons.some(s=>s.startsWith("reported-")))) return "Reported threats to review";
+  const serious=highConcern(value), signal=reviewSignal(value);
+  if (signal && reportedRow(signal))
+    return value.rows.some(row=>skillSignal(row.reasons)) ? "Check skills before use" : "Reported threats to review";
+  if (serious) return serious===1 ? "1 item of high concern" : serious+" items of high concern";
+  if (signal) return "Check skills before use";
   if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
   if (value.changes && value.partialReference) return "New observations to review";
   if (value.changes && value.connectionCount!=null) return value.changes+(value.changes===1 ? " AI file changed" : " AI files changed");
@@ -88,7 +118,7 @@ function localActivity(entries) {
   for (const [op,state] of Object.entries(securityChecks)) {
     const open=()=>{
       goCare(op==="startupAudit" ? "startup" : "skills");
-      const target=el(op+(state.busy ? "-action" : "-result"));
+      const target=el(op+(state.busy && state.button ? "-action" : "-result"));
       target?.focus({preventScroll:true});
       target?.scrollIntoView({block:"nearest"});
     };
@@ -111,6 +141,12 @@ function monitorButton(op) {
   return button;
 }
 const permissionLabels = {
+  "reported-skill-source":"Reported skill source", "reported-skill-record":"Recorded download",
+  "reported-skill-archive":"Reported archive", "reported-skill-related":"Repository under review",
+  "reported-skill-file":"Reported skill file", "reported-skill-trace":"Replacement file",
+  "reported-skill-pattern":"Suspicious skill instructions", "reported-skill-reference":"Reported link",
+  "install-script":"Setup script", "packed-script":"Hidden code", "reported-repository":"Reported repository",
+  "reported-repository-reference":"Reported repository link",
   "reported-package":"Reported package", "reported-package-name":"Reported package name", "reported-artifact":"Reported file",
   "mcp-remote":"Remote access", "mcp-command":"Local command", "mcp-wide-files":"Broad file access",
   "mcp-credentials":"Credential settings", "mcp-insecure":"Unencrypted connection",
@@ -210,26 +246,32 @@ function aiConnections(entry,row,valid) {
   entry.append(list,more,node("p","These settings describe possible access. Publisher and actual access are unknown. Disable unfamiliar connections in the AI app and restart it.","meta"));
 }
 function reviewAdvice(row,code) {
+  if (code==="reported-skill-source" && (row.installNames || row.group==="Skill installs"))
+    return "An install record points to a source reported in the skills.sh attack. If the skill is still installed, stop tasks using it and remove it from your AI app.";
   if (code==="config-unreadable" && !["MCP","Selection"].includes(row.group))
     return "We couldn’t read these settings. Leave the tool off until you’ve checked its settings in "+row.group+".";
   return localReasons[code] || checkReasons[code] || "Review this item manually.";
 }
 function renderReviewResult(box,op,previousCount) {
   const state=securityChecks[op], value=state.value;
+  const incoming=op==="aiDownloads";
   const followup=op==="aiAudit" && el("ai-followup");
   const refocus=followup && followup.contains(document.activeElement);
   if (followup) followup.replaceChildren();
   if (state.issue) box.append(node("p",state.issue,"report-warning"));
-  if (!value) return;
+  if (!value || (incoming && !value.checked && !reviewWarning(state))) return;
   const panel=node("section","","protection-result");
   panel.dataset.warning=String(reviewWarning(state));
-  panel.append(node("strong",(state.issue ? "Previous result · " : "")+state.label+" · "+reviewHeadline(value)));
+  const headline=incoming && !reviewWarning(state) ? "No instruction warnings" : reviewHeadline(value);
+  panel.append(node("strong",(state.issue ? "Previous result · " : "")+state.label+" · "+headline));
   const gaps=reviewGaps(value);
-  const summary=[value.checked+" checked"];
+  const summary=[value.checked+(incoming ? " checked this session" : " checked")];
   if (gaps || !value.supporting) summary.push(gaps+" incomplete");
   if (value.supporting) summary.push(value.supporting+" outside text review");
-  summary.push(stamp(value.finished));
+  if (value.finished) summary.push(stamp(value.finished));
   panel.append(node("p",summary.join(" · "),"meta"));
+  if (incoming && reviewWarning(state))
+    panel.append(node("p","Keep these files closed. Check the publisher and the full skill before you use it. Nothing was installed or removed.","meta"));
   const gap = value.rows.find(r=>r.partial && !r.supporting);
   if (op==="aiAudit" && gaps && gap && !state.issue) {
     const remaining=gaps+(gaps===1 ? " item still needs a check" : " items still need a check");
@@ -274,8 +316,12 @@ function renderReviewResult(box,op,previousCount) {
     if (value.canSave && !state.issue) panel.append(control(value.reference ? "Replace comparison…" : "Save comparison…",
       ()=>send("care",{op,saveReference:true}),"text-button"));
   }
-  if (value.limited) panel.append(node("p","Review limit reached. Choose smaller folders to finish checking.","report-warning"));
-  if (value.flagged && (op!=="aiAudit" || !value.changes) && !value.rows.some(r=>r.reasons.some(s=>s.startsWith("reported-"))))
+  if (value.limited) panel.append(node("p",incoming ?
+    "Some checks or reports were incomplete. Choose the affected downloads to check them again. This list holds up to 64 warnings." :
+    "Review limit reached. Choose smaller folders to finish checking.","report-warning"));
+  if (highConcern(value)) panel.append(node("p",(op==="startupAudit" ? "Find out what installed the items marked High concern. " :
+    "Don’t use the items marked High concern until you’ve reviewed them. ")+"A match shows what the text or setting does. It can’t prove intent.","report-warning"));
+  else if (!incoming && value.flagged && (op!=="aiAudit" || !value.changes) && !reviewSignal(value))
     panel.append(node("p","A legitimate tool may need these permissions. Check its source before enabling it.","meta"));
   let shown=0, rows=value.rows;
   const more=control("Show more",()=>append(),"text-button");
@@ -313,21 +359,27 @@ function renderReviewResult(box,op,previousCount) {
       const entry=node("details","","risk-entry");
       entry.dataset.reference=row.id || "";
       const heading=node("summary","");
+      if (row.serious) heading.append(node("span","High concern","review-badge serious"));
       if (row.change) heading.append(node("span",changeLabel(row.change),"review-badge"));
       else if (row.supporting && row.flagged) heading.append(node("span","Review file","review-badge"));
       const status=row.supporting ? "Outside text review" : row.partial ? "Incomplete" : row.shared ? "Linked" : "";
       const name=row.skill && row.name!==row.skill ? row.name+" · "+row.skill : row.name;
       heading.append(node("strong",name),node("span",[row.group,status].filter(Boolean).join(" · "),"meta"));
       entry.append(heading);
+      if (row.installNames?.length) {
+        const names=node("p","Listed in this install record · ");
+        names.append(node("bdi",row.installNames.join(", ")+(row.moreInstalls?" and more":"")));
+        entry.append(names,node("p","Keep the record. It can remain after removal and doesn’t show whether a skill ran.","meta"));
+      }
       appendPackages(entry,row);
       if (op==="aiAudit") {
         aiConnections(entry,row,row.id && !state.issue);
         if (row.shared) entry.append(node("p","Mac Scanner read the original Markdown file. Review its helpers and manage shared files in the original tool.","meta"));
         else if (row.skill) entry.append(node("p","Publisher unknown. Review the skill folder in Finder, including its helper files.","meta"));
       }
-      for (const code of row.reasons) {
+      for (const code of seriousFirst(row.reasons)) {
         if (row.connections && code==="ai-changed" && row.connections.some(l=>l.change)) continue;
-        entry.append(node("p",reviewAdvice(row,code)));
+        entry.append(adviceNode("p",reviewAdvice(row,code),row.lines?.[code]));
       }
       const actions=node("div","","row-actions");
       if (op==="aiAudit" && !state.issue && row.quarantineKind && row.id) {
@@ -346,7 +398,16 @@ function renderReviewResult(box,op,previousCount) {
   }
   do { append(); } while (shown<previousCount && shown<rows.length);
   panel.append(list,more);
+  if (incoming) {
+    const clear=control("Clear this list",()=>send("care",{op:"clearIncoming"}),"text-button");
+    clear.id="clear-incoming";
+    panel.append(clear);
+  }
   box.append(panel);
+}
+function reviewSignal(value) {
+  return value?.rows?.find(reportedRow) || value?.rows?.find(r=>r.serious) ||
+    value?.rows?.find(r=>skillSignal(r.reasons));
 }
 function reviewPriority(state) {
   const box=el("ai-priority"), value=state.value;
@@ -355,20 +416,29 @@ function reviewPriority(state) {
   box.hidden=true;
   box.replaceChildren();
   if (!value || state.issue) return;
-  const reported=value.rows.find(r=>r.reasons.some(s=>s.startsWith("reported-")));
-  const row=reported || value.rows[0], link=!reported && row?.connections?.find(c=>c.change);
+  const signal=reviewSignal(value);
+  const serious=signal?.serious && !reportedRow(signal) ? signal : null, reported=serious ? null : signal;
+  const row=signal || value.rows[0], link=!signal && row?.connections?.find(c=>c.change);
   const gap=value.rows.find(r=>r.partial && !r.supporting);
   const many=value.connectionChanges>1;
   let title,advice,incomplete=false;
   if (reported) {
     title="Review before using";
-    const code=row.reasons.find(s=>s.startsWith("reported-"));
+    const code=skillSignal(row.reasons) || row.reasons.find(s=>s.startsWith("reported-"));
+    if (code==="reported-skill-source" || code==="reported-skill-file") title="Don’t use this skill";
+    else if (code==="reported-skill-record") title="Check this skill’s source";
+    else if (code==="reported-skill-reference") title="Avoid this link";
+    else if (code==="install-script" || code==="packed-script") title="Pause before running scripts";
     const match=row.packageMatches?.find(p=>code==="reported-package" ? p.version : !p.version);
-    advice=checkReasons[code];
+    advice=reviewAdvice(row,code);
     if (match && code==="reported-package")
       advice="This file mentions "+packageLabel(match)+", a version reported as harmful by threat.cafe. Don’t install this version.";
     else if (match && code==="reported-package-name")
       advice="A threat.cafe report names "+packageLabel(match)+" without a specific version. Check the publisher and release before use.";
+  } else if (serious) {
+    title=highConcern(value)===1 ? "Don’t use this yet" : highConcern(value)+" items of high concern";
+    const code=seriousFirst(row.reasons)[0], lines=row.lines?.[code];
+    advice=checkReasons[code]+(lines?.length ? " See line "+lines[0].toLocaleString()+"." : "");
   } else if (link) {
     title=many ? value.connectionChanges+" connections to review" : link.change==="added" ?
       "One new connection" : link.change==="observed" ? "First look at a connection" : "Connection settings changed";
@@ -400,9 +470,9 @@ function reviewPriority(state) {
   const code=node("div","","ai-identity");
   const icon=document.querySelector('[data-destination="skills"] svg')?.cloneNode(true);
   if (icon) code.append(icon);
-  const subject=reported || (row?.change && !many ? row : null) ||
+  const subject=reported || serious || (row?.change && !many ? row : null) ||
     (incomplete && !value.limited && reviewGaps(value)===1 ? gap : null);
-  const label=subject ? [...new Set([subject.group,subject.skill,subject.name].filter(Boolean))].join("  ·  ") : "Installed AI tools";
+  const label=subject ? [...new Set([subject.group,subject.skill,subject.installNames?.[0] || subject.name].filter(Boolean))].join("  ·  ") : "Installed AI tools";
   code.append(node("bdi",label));
   const summary=node("div","","ai-explanation");
   summary.append(code,node("h2",title),node("p",advice));
@@ -411,7 +481,7 @@ function reviewPriority(state) {
   if (link && !many && row.id) {
     actions.append(control("Show connection name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"care-primary"));
   }
-  const ref=incomplete ? gap : reported || (row?.change ? row : null);
+  const ref=incomplete ? gap : reported || serious || (row?.change ? row : null);
   const review=control("Review details",()=>focusReview(ref,incomplete),actions.childElementCount ? "text-button" : "care-primary");
   actions.append(review);
   box.append(actions);
@@ -427,10 +497,17 @@ function updateSecurity(op) {
     card.dataset.warning=String(reviewWarning(state));
   }
   const action=el(op+"-action"), result=el(op+"-result");
-  if (!action || !result) return;
-  action.textContent=state.busy ? "Cancel check" : state.button;
-  action.onclick=()=>state.busy ? send("care",{op:"cancelReview",review:op}) : runLocalCheck(op);
-  action.setAttribute("aria-busy",String(!!state.busy));
+  if (!result) return;
+  if (action) {
+    action.textContent=state.busy ? "Cancel check" : state.button;
+    action.onclick=()=>state.busy ? send("care",{op:"cancelReview",review:op}) : runLocalCheck(op);
+    action.setAttribute("aria-busy",String(!!state.busy));
+  }
+  if (op==="aiDownloads") {
+    result.setAttribute("aria-busy",String(!!state.busy));
+    const clear=el("clear-incoming");
+    if (clear) clear.disabled=!!state.busy;
+  }
   const toggle=el(op+"-watch");
   if (toggle && state.watch) {
     const replacement=monitorButton(op);
@@ -485,7 +562,7 @@ function protectionPanel(box, ops, title, description, monitoring) {
   row.append(copy,button);
   card.append(row);
   box.append(card);
-  for (const key of ops) {
+  for (const key of (op==="aiAudit" ? ["aiDownloads",...ops] : ops)) {
     const result=node("div","");
     result.id=key+"-result";
     result.tabIndex=-1;
@@ -496,6 +573,7 @@ function protectionPanel(box, ops, title, description, monitoring) {
 }
 function receiveSecurity(event) {
   const state=securityChecks[event.op];
+  if (event.cleared) state.value=null;
   if (event.historyCleared && state.value) {
     state.value.activity=[];
     state.value.activityIssue=false;
@@ -557,6 +635,7 @@ function receiveFileCheck(e) {
 // The only save handle in WebKit is a single-use native ticket.
 const downloadCheck={running:false,ready:false,unread:false};
 const downloadMessages={
+  "archive-type-mismatch":"This download looks like a ZIP with a different file type or a hidden skill. Ask the publisher for the original file.",
   public_https_required:"Use a public HTTPS link without a username or password.",
   unsupported_url:"Enter a complete public HTTPS address.",
   unsupported_download:"Use a direct file link with a supported filename. Web pages and links without a filename aren’t supported.",
@@ -612,7 +691,8 @@ function receiveDownloadCheck(event) {
   const titles={
     ready:"No known threats matched",saved:"Saved to Downloads",discarded:"Private copy discarded",
     expired:"Check expired · Nothing saved",review_required:"Review needed · Nothing saved",
-    incomplete:"Check incomplete · Nothing saved",blocked:"Threat detected · Nothing saved"
+    incomplete:"Check incomplete · Nothing saved",blocked:value.reasons?.includes("reported-skill-source") ?
+      "Source blocked · Nothing saved" : "Threat detected · Nothing saved"
   };
   result.append(node("strong",running && !ready ? event.message : titles[verdict]));
   if (ready || verdict==="saved") {
@@ -644,6 +724,12 @@ function receiveDownloadCheck(event) {
   }
   if (!running) {
     send("definitionHealth");
+    if (value.reasons?.includes("use_skill_check")) {
+      actions.append(control("Open skill checker",()=>{
+        goCare("skills");
+        focusSkillForm();
+      },"care-primary"));
+    }
     actions.append(control("Check another link",()=>{
       actions.hidden=result.hidden=true;
       result.replaceChildren();

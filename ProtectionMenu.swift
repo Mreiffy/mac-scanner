@@ -15,7 +15,7 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
     var open: ((String) -> Void)?
     var isMonitoring: Bool { !enabled.isEmpty }
     private var attention: Bool {
-        historyWarning || definitionsUnavailable || !enabled.isDisjoint(with:notices.keys) ||
+        historyWarning || definitionsUnavailable || !enabled.isDisjoint(with:notices.keys) || notices["aiDownloads"] != nil ||
             (enabled.contains("aiAudit") && (rulesUnavailable || indicatorsUnavailable))
     }
 
@@ -68,7 +68,8 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
                 updateIcon()
                 return
             }
-            guard op == "aiAudit" || op == "startupAudit" else { return }
+            guard op == "aiAudit" || op == "startupAudit" || op == "aiDownloads" else { return }
+            if event["cleared"] as? Bool == true { notices[op] = nil }
             if kind == "careProgress" { busy.insert(op) } else { busy.remove(op) }
             if kind == "careError" { notices[op] = "Check incomplete" }
             if let result = event["value"] as? [String:Any] {
@@ -122,6 +123,7 @@ final class ProtectionMenu: NSObject, NSMenuDelegate {
             add(label + " · " + (notices[key] ?? status), page)
         }
         if rulesUnavailable && enabled.contains("aiAudit") { add("AI rule update unavailable", "skills") }
+        if notices["aiDownloads"] != nil { add("Review AI downloads", "skills") }
         if indicatorsUnavailable && enabled.contains("aiAudit") { add("Check AI package reports", "definitions") }
         if definitionsUnavailable { add("Check threat definitions", "definitions") }
         add(historyWarning ? "Scan history · Review needed" : "Scan history", "history")

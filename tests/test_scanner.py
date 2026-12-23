@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -149,6 +150,47 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual((r["state"], r["checked"], r["detections"], r["skipped"], r["links"]),
                          ("finished", 2, 1, 3, 1))
         self.assertEqual(r["findings"][0]["path"], str(self.files / "flag\nme"))
+
+    def test_manual_scan_resolves_only_complete_download_checks(self):
+        checked, missed, other = self.files/"ok", self.files/"too large", self.root/"not selected"
+        checked.write_bytes(b"sample")
+        other.write_bytes(b"other")
+        with missed.open("wb") as stream:
+            stream.truncate(scanner.FILE_LIMIT + 1)
+        events = []
+        with patch.object(scanner, "update_definitions", return_value={}), \
+             patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+             patch.object(scanner, "inspect_file", return_value=("clear","")) as inspect:
+            report = scanner.run_scan("quick", [self.files], events.append, self.data,
+                                      recheck_downloads=[other, checked, missed])
+        self.assertEqual((report["state"], report["checked"], report["skipped"]), ("finished", 1, 1))
+        self.assertEqual(events[-1]["recheckedDownloads"], [1])
+        self.assertNotIn("recheckedDownloads", report)
+        self.assertNotIn(str(other), json.dumps(events))
+        self.assertEqual(json.loads((self.data/"history"/(report["id"]+".json")).read_text()), report)
+        inspect.assert_called_once()
+
+    def test_partial_detection_cancel_error_and_unsaved_scan_keep_download_warning(self):
+        path = self.files/"candidate"
+        path.touch()
+        for failure in ("partial", "cancel", "error", "unsaved"):
+            events = []
+            result = scanner.Inspection(checked=True)
+            if failure == "partial":
+                result.finding = {"path":str(path), "reason":"Test"}
+                result.issue = ("Resource fork not checked", "access")
+            with self.subTest(failure=failure), patch.object(scanner, "update_definitions", return_value={}), \
+                 patch.object(scanner, "private_engine", return_value=contextlib.nullcontext("fixture")), \
+                 patch.object(scanner, "inspect_candidate", return_value=result), \
+                 patch.object(scanner, "save", side_effect=OSError("full") if failure=="unsaved" else None), \
+                 patch.object(scanner, "next_completed", wraps=scanner.next_completed,
+                              side_effect={"cancel":KeyboardInterrupt(), "error":OSError("stopped")}.get(failure)):
+                report = scanner.run_scan("custom", [path], events.append, self.data, recheck_downloads=[path])
+                self.assertFalse(events[-1].get("recheckedDownloads"))
+                if failure == "partial":
+                    self.assertEqual((report["detections"], report["skipped"]), (1, 1))
+                if failure == "unsaved":
+                    self.assertFalse(report["saved"])
 
     def test_replaced_path_is_reported_as_uninspected(self):
         path = self.files/"document"
@@ -794,6 +836,33 @@ class ScannerTests(unittest.TestCase):
             stream.write(json.dumps(request).encode() + b"\n")
             stream.seek(0)
             self.assertEqual(scanner.WindowCommands(stream).receive(), request)
+
+    def test_automatic_retry_can_reuse_the_window_session_after_an_update_failure(self):
+        home = self.root.resolve()
+        path = home/"Downloads/watch-test.txt"
+        path.parent.mkdir()
+        path.write_text("Fixture")
+        (home/"Library/Application Support/Mac File Scanner/history").mkdir(parents=True)
+        request = dict(scope="custom", automatic=True, paths=[str(path)])
+        frames = "".join(json.dumps(dict(request,id=str(uuid.uuid4())))+"\n" for _ in range(2))
+        worker = Path(__file__).with_name("window_worker.py")
+        # The native test advances the retry clock immediately. Its fixture
+        # must accept two frames even if the first process is still running.
+        result = subprocess.run([sys.executable,"-I","-B",str(worker),"--window-session"],
+            input=frames, text=True, capture_output=True, check=True, timeout=10,
+            env=dict(os.environ,HOME=str(home),CFFIXED_USER_HOME=str(home)))
+        reports = [json.loads(line)["report"] for line in result.stdout.splitlines()]
+        self.assertEqual([r["state"] for r in reports],["failed","finished"])
+        self.assertIn("definition_failure",reports[0])
+        self.assertEqual(reports[1]["checked"],1)
+        # Verify the production command loop also keeps both requests.
+        with tempfile.TemporaryFile() as stream, patch.object(Path,"home",return_value=home), \
+             patch.object(scanner,"run_scan",side_effect=reports) as run:
+            stream.write(frames.encode())
+            stream.seek(0)
+            self.assertEqual(scanner.window_session(stream,lambda _:None),0)
+            self.assertEqual(run.call_count,2)
+            self.assertTrue(all(call.kwargs["automatic"] for call in run.call_args_list))
 
     def test_window_engine_reuses_only_the_verified_unchanged_database(self):
         database = self.data / "definitions"

@@ -7,6 +7,44 @@ struct LocalReview {
     let notes: [String]
     static let maxBytes = 2 * 1024 * 1024
 
+    // The direct app's address-only sheet must never send a URL to a worker
+    // or a network service. Read only the source fields of its bundled data.
+    struct SkillSources: Decodable {
+        let hosts, repositories, under_review: Set<String>
+        static let bundled: SkillSources? = {
+            guard let url = Bundle.main.url(forResource:"leaderboardcoup", withExtension:"json", subdirectory:"definitions"),
+                  let data = try? Data(contentsOf:url) else { return nil }
+            return try? JSONDecoder().decode(SkillSources.self, from:data)
+        }()
+
+        func warning(host: String, path: String) -> String? {
+            let blocked = "This source was reported in the skills.sh attack. Don’t use the skill. Check installed skills in AI security."
+            if hosts.contains(host) { return blocked }
+            let directory = host == "skills.sh" || host == "www.skills.sh"
+            guard directory || ["github.com","www.github.com","api.github.com","raw.githubusercontent.com",
+                                "codeload.github.com"].contains(host) else { return nil }
+            var parts = [String]()
+            for part in path.lowercased().replacingOccurrences(of:"\\",with:"/").split(separator:"/") {
+                if part == ".." { _ = parts.popLast() }
+                else if part != "." { parts.append(String(part)) }
+            }
+            if host == "api.github.com" {
+                guard parts.first == "repos" else { return nil }
+                parts.removeFirst()
+            }
+            if parts.count >= 2 {
+                if directory && parts[0] == "site" && hosts.contains(parts[1].trimmingCharacters(in:CharacterSet(charactersIn:"."))) {
+                    return blocked
+                }
+                var repo = parts[0] + "/" + parts[1]
+                if repo.hasSuffix(".git") { repo.removeLast(4) }
+                if repositories.contains(repo) { return blocked }
+                if under_review.contains(repo) { return "Researchers flagged this repository for review. Verify the publisher before installing." }
+            }
+            return directory ? "A ranking can’t verify a publisher. Use AI security → Check a skill link to inspect the package." : nil
+        }
+    }
+
     static func link(_ input: String) -> LocalReview {
         let value = input.trimmingCharacters(in:.whitespacesAndNewlines)
         let invalid = LocalReview(title:"Couldn’t read this link", notes:["Paste one complete web address beginning with https:// or http://."])
@@ -19,6 +57,14 @@ struct LocalReview {
               ["http","https"].contains(scheme), let host = parts.url?.host?.lowercased(),
               !host.isEmpty, host.utf8.count <= 254 else { return invalid }
         var flags = [String]()
+        let destination = host.trimmingCharacters(in:CharacterSet(charactersIn:"."))
+        if let sources = SkillSources.bundled {
+            if let warning = sources.warning(host:destination,path:parts.percentEncodedPath.removingPercentEncoding ?? "") {
+                flags.append(warning)
+            }
+        } else if Bundle.main.bundleIdentifier == "io.github.mreiffy.mac-file-scanner" {
+            flags.append("The list of reported skill sources is unavailable. Check the original source before use.")
+        }
         if scheme != "https" { flags.append("The connection uses unencrypted HTTP.") }
         if parts.user != nil || parts.password != nil { flags.append("Text before the @ sign can disguise the destination.") }
         if host.contains(":") || host.range(of:#"^(?:0x[a-f0-9]+|[0-9]+)(?:\.(?:0x[a-f0-9]+|[0-9]+))*$"#,options:.regularExpression) != nil {
@@ -29,7 +75,7 @@ struct LocalReview {
             flags.append("This domain uses international characters. Check for lookalike letters.")
         }
         if let port = parts.port, port != (scheme == "https" ? 443 : 80) { flags.append("This link uses a nonstandard port.") }
-        if ["bit.ly","tinyurl.com","t.co","is.gd","ow.ly"].contains(host.trimmingCharacters(in:CharacterSet(charactersIn:"."))) {
+        if ["bit.ly","tinyurl.com","t.co","is.gd","ow.ly"].contains(destination) {
             flags.append("This shortening service can hide the final destination.")
         }
         return LocalReview(title:host, notes:flags)
@@ -91,6 +137,13 @@ struct ReviewPanel: View {
         self.close = close
     }
 
+    private var linkScope: String {
+        if LocalReview.SkillSources.bundled != nil {
+            return "Checks the address format and known skill sources. It can miss phishing, new threats and redirects."
+        }
+        return "Checks the address format only. It can miss phishing, malicious websites and redirects."
+    }
+
     private var policy: String {
         guard let url = Bundle.main.url(forResource:"Privacy",withExtension:"md"),
               let content = try? String(contentsOf:url,encoding:.utf8) else { return "Privacy policy unavailable." }
@@ -141,7 +194,7 @@ struct ReviewPanel: View {
                             .background(.quaternary,in:RoundedRectangle(cornerRadius:12))
                     }
                 }
-                Text(mode == 0 ? "Checks the address format only. It can miss phishing, malicious websites and redirects." :
+                Text(mode == 0 ? linkScope :
                         "This checks selected permissions only. A legitimate extension can request them. No extension code is executed.")
                     .font(.callout).foregroundStyle(.secondary)
             }

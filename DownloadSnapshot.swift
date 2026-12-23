@@ -14,6 +14,20 @@ struct DownloadSnapshot {
     var needsConfirmation: Bool { !settling.isEmpty }
     private(set) var ready = [String]()
 
+    // Only pass files that have already settled. Ordinary large ZIPs don't
+    // wake the AI worker. Explicit skill files still get a size-limit notice.
+    var instructionFiles: [String] {
+        ready.filter { path in
+            let raw = (path as NSString).lastPathComponent
+            let name = raw.lowercased()
+            if name.hasSuffix(".zip") {
+                return name.contains("skill") || (previous?[raw]?.size ?? .max) <= 2 * 1024 * 1024
+            }
+            return name.hasSuffix(".md") || name.hasSuffix(".markdown") ||
+                name.hasSuffix(".skill") || name == "skills-lock.json"
+        }
+    }
+
     func isSettled(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
         return previous?[name] != nil && !settling.contains(name)
@@ -62,9 +76,27 @@ struct DownloadRetries {
     private(set) var pending = Set<String>()
     private(set) var exhausted = Set<String>()
     private(set) var retryAt: Date?
+    private var manualChecks = [String:Int]()
+
+    // Only an outstanding download at the start of this scan can be resolved
+    // by its result. Replacement, removal and a new watch invalidate the index.
+    mutating func beginManualCheck() -> [String] {
+        let paths = exhausted.sorted()
+        manualChecks = Dictionary(uniqueKeysWithValues:paths.enumerated().map { ($1,$0) })
+        return paths
+    }
+
+    mutating func resolveManualCheck(_ indices: [Int]) -> Bool {
+        let completed = Set(indices)
+        let paths = manualChecks.compactMap { completed.contains($0.value) ? $0.key : nil }
+        manualChecks.removeAll()
+        forget(paths)
+        return !paths.isEmpty
+    }
 
     mutating func forget<S: Sequence>(_ paths: S) where S.Element == String {
         for path in paths {
+            manualChecks[path] = nil
             attempts[path] = nil
             pending.remove(path)
             exhausted.remove(path)

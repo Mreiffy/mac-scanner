@@ -17,6 +17,7 @@ import time
 from urllib.parse import urlsplit
 
 from ai_policy import unique
+import skill_guard
 
 ORIGIN = "threat.cafe"
 FEED = "https://" + ORIGIN + "/feed.json"
@@ -145,11 +146,9 @@ class Indicators:
             return
 
     def check_origin(self, url, findings):
-        parts = urlsplit(url)
-        if parts.hostname in ("github.com", "raw.githubusercontent.com", "codeload.github.com"):
-            repo = "/".join(parts.path.strip("/").split("/")[:2]).lower()
-            if repo in self.repos:
-                findings.add("reported-repository")
+        repo = skill_guard.repository(urlsplit(url))
+        if repo and repo in self.repos:
+            findings.add("reported-repository")
 
 
 def decode(raw, signature, checked):
