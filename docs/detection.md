@@ -45,7 +45,7 @@ What the low numbers mean:
 - **Most Cisco fixtures aren’t attacks this check claims to find.** They are single coding faults, such as a query built from strings or a loop that never ends.
 - **This isn’t a general prompt-injection detector.** Most injection datasets contain persuasive chat messages. Fixed rules can’t recognize those reliably, and we don’t claim they do.
 
-`tests/test_ai_text.py` holds 51 published techniques and 37 near misses as regression examples. The project wrote them, so passing them is not a detection rate.
+`tests/test_ai_text.py` holds 53 published techniques and 37 near misses as regression examples. The project wrote them, so passing them is not a detection rate.
 
 To repeat the false-alarm check on your own folders:
 
