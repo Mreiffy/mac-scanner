@@ -565,3 +565,7 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
   .skill-verdict { flex-wrap:wrap; gap:5px 8px; }
   .skill-verdict .meta { flex-basis:100%; text-align:left; }
 }
+
+.review-badge.serious { color:#fff; background:#9b2c1c; }
+.line-reference { display:inline-block; padding:0 6px; border-radius:5px; background:#eef2ea; color:var(--green); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
+.skill-result[data-serious="true"] { border-color:#d9a08f; background:#fdf5f1; }

@@ -67,8 +67,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(value["reasons"],default["reasons"])
         self.assertEqual(value["source"]["requested"],"example.org")
         self.assertEqual(value["members"],[
-            {"name":"docs/helper.md","reasons":["override-instructions"]},
-            {"name":"docs/second.md","reasons":["override-instructions"]},
+            {"name":"docs/helper.md","reasons":["override-instructions"],"lines":{"override-instructions":[1]}},
+            {"name":"docs/second.md","reasons":["override-instructions"],"lines":{"override-instructions":[1]}},
             {"name":"SKILL.md","reasons":[]},
         ])
         self.assertNotIn("Format project notes", json.dumps(value))

@@ -13,6 +13,7 @@ import ai_activity
 import ai_indicators
 import ai_changes
 import ai_policy
+import ai_text
 import assistant_config
 import scanner
 import shared_skills
@@ -29,7 +30,12 @@ AI_LOCATIONS = {
     "ChatGPT": ("Library/Application Support/com.openai.chat/skills",),
     "Cursor": (".cursor/mcp.json", ".cursor/rules", ".cursor/skills"),
     "VS Code": ("Library/Application Support/Code/User/mcp.json",),
-    "MCP": (".mcp.json", ".config/claude/claude_desktop_config.json")
+    "MCP": (".mcp.json", ".config/claude/claude_desktop_config.json"),
+    "Windsurf": (".codeium/windsurf/mcp_config.json", ".codeium/mcp_config.json",
+                 ".codeium/windsurf/memories/global_rules.md"),
+    "Gemini CLI": (".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/skills"),
+    "GitHub Copilot": (".copilot/mcp-config.json", ".copilot/copilot-instructions.md", ".copilot/instructions",
+                       ".copilot/agents", ".copilot/skills")
 }
 MAX_ENTRIES = 3000
 MAX_BYTES = 32 * 1024 * 1024
@@ -108,6 +114,8 @@ class Review:
                               "reasons": sorted(reasons), "partial": partial, "flagged": flagged})
             if SUPPORT.intersection(reasons):
                 self.rows[-1]["supporting"] = True
+            if ai_text.SERIOUS.intersection(reasons):
+                self.rows[-1]["serious"] = True
 
     def result(self):
         result = {"rows": self.rows, "checked": self.checked, "flagged": self.flagged, "skipped": self.skipped,
@@ -259,7 +267,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
     review.watch_settings(state, "ai-reference.json", "skill-rules.json", "ai-rule-check.json", ai_indicators.FILE)
     rules, source = local_rules(state)
     intel = ai_indicators.cached(state)
-    package_evidence = {}
+    evidence = {}
     home = home.resolve()
     comparison = ai_changes.Comparison(state, home, session) if selection is None else None
     connections = {home.joinpath(*parts):host
@@ -271,6 +279,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         ext = original.suffix.casefold()
         reasons = set()
         servers = []
+        lines = {} if details else None
 
         def server(location, spec, risks, only):
             if comparison.links >= ai_changes.MAX_CONNECTIONS:
@@ -300,7 +309,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
             if not data.strip():
                 reasons.add("opaque-content")
             names = [] if details and original.name.casefold() in skill_guard.LOCK_FILES else None
-            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports, names)
+            sp.check_text(data, rules, reasons, original.name, server if comparison else None, reports, names, lines)
             if "automatic-hooks" in reasons and path in connections:
                 # Both the structured and text rules see PreToolUse. Keep all
                 # other findings, including changes, and recheck the remainder.
@@ -311,7 +320,7 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                     if "automatic-hooks" not in other_reasons:
                         reasons.discard("automatic-hooks")
             if names:
-                package_evidence[str(path)] = {"installNames":names[:4], "moreInstalls":len(names)>4}
+                evidence[str(path)] = {"installNames":names[:4], "moreInstalls":len(names)>4}
             if comparison and "opaque-content" in reasons and reasons <= {"additional-code-or-binary","opaque-content"}:
                 category = supporting_file(original,data,info)
                 if category:
@@ -320,7 +329,9 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
                     if category in {"image-asset","empty-marker"}:
                         reasons.discard("additional-code-or-binary")
         if details and reports and reasons.intersection({"reported-package", "reported-package-name"}):
-            package_evidence.setdefault(str(path), {}).update(reports.package_details())
+            evidence.setdefault(str(path), {}).update(reports.package_details())
+        if lines:
+            evidence.setdefault(str(path), {})["lines"] = lines
         if comparison and not INCOMPLETE.intersection(reasons):
             comparison.collect(path, data, info, reasons, servers, group, shared=shared)
             extra = comparison.extras[str(path)]
@@ -352,8 +363,11 @@ def review_ai(state, home, selection=None, *, session=None, save_token=None, wat
         result["sharedDocuments"] = len(shared)
         result["supporting"] = sum(1 for row in result["rows"] if row.get("supporting"))
         ai_activity.attach(state, result, comparison.files, watching)
+    elif not incoming:
+        result["rows"].sort(key=lambda row: not row.get("serious"))
+    result["serious"] = sum(1 for row in result["rows"] if row.get("serious"))
     # Keep display data out of comparison tokens, on-disk history and assistant responses.
-    if package_evidence:
+    if evidence:
         for row in result["rows"]:
-            row.update(package_evidence.get(row["path"], {}))
+            row.update(evidence.get(row["path"], {}))
     return result

@@ -8,6 +8,26 @@ const securityChecks = {
 };
 el("aiAudit-card").querySelector("button").onclick=()=>goCare("skills");
 el("startupAudit-card").querySelector("button").onclick=()=>goCare("startup");
+// Keep in step with SERIOUS in ai_text.py. A test compares both lists.
+const seriousReasons = new Set(["reverse-shell","password-request","concealed-instructions","hidden-text",
+  "encoded-instructions","secret-transfer","suspicious-download","reported-package","reported-artifact","reported-repository",
+  "reported-skill-source","reported-skill-file","reported-skill-archive","reported-skill-pattern",
+  "startup-remote-code","startup-injection","startup-impersonation"]);
+function seriousFirst(reasons) {
+  return [...reasons].sort((a,b)=>Number(seriousReasons.has(b))-Number(seriousReasons.has(a)));
+}
+function reportedRow(row) {
+  return row.reasons.some(code=>code.startsWith("reported-"));
+}
+function highConcern(value) {
+  return value?.rows?.filter(row=>row.serious).length || 0;
+}
+// The worker reports line numbers only. The text itself never reaches this page.
+function adviceNode(tag,text,lines) {
+  const item=node(tag,text);
+  if (lines?.length) item.append(" ",node("span",(lines.length===1 ? "Line " : "Lines ")+lines.map(n=>n.toLocaleString()).join(", "),"line-reference"));
+  return item;
+}
 const localReasons = {
   "ai-observed":"This file is visible for the first time. The earlier check could not cover all files.",
   "ai-added":"This file appeared after the last comparison. Check that you installed it.",
@@ -18,6 +38,11 @@ const localReasons = {
   "startup-writable":"Other users can edit this startup file. Verify its permissions.",
   "startup-script":"This item can launch a script. Verify the app and script source.",
   "startup-keepalive":"macOS can restart this service automatically. Check that you still use it.",
+  "startup-remote-code":"This starts a command that downloads, decodes or conceals code each time it runs. Treat it as hostile unless you set it up yourself.",
+  "startup-injection":"This loads extra code into another app through a DYLD setting. Few legitimate apps do this.",
+  "startup-impersonation":"This uses an Apple or Google name but starts something else. Malware often borrows these names. Find out what installed it.",
+  "startup-hidden":"The program is in a hidden folder. Check which app put it there.",
+  "linked-profile":"This shell profile is a link, often from a dotfile manager. The original file wasn’t checked.",
   "extension-all-sites":"This extension requests access across sites. Consider limiting its site access in your browser.",
   "extension-sensitive":"Requested permissions include sensitive browser features such as history, cookies or download access. Check the browser for active grants.",
   "extension-files":"This extension requests access to local files. Review file URL access in the browser.",
@@ -61,8 +86,11 @@ function focusReview(row, gaps=false) {
   target.scrollIntoView({block:"start"});
 }
 function reviewHeadline(value) {
-  if (value.rows?.some(row=>skillSignal(row.reasons))) return "Check skills before use";
-  if (value.rows?.some(row=>row.reasons.some(s=>s.startsWith("reported-")))) return "Reported threats to review";
+  const serious=highConcern(value), signal=reviewSignal(value);
+  if (signal && reportedRow(signal))
+    return value.rows.some(row=>skillSignal(row.reasons)) ? "Check skills before use" : "Reported threats to review";
+  if (serious) return serious===1 ? "1 item of high concern" : serious+" items of high concern";
+  if (signal) return "Check skills before use";
   if (value.connectionChanges) return value.connectionChanges+(value.connectionChanges===1 ? " connection to review" : " connections to review");
   if (value.changes && value.partialReference) return "New observations to review";
   if (value.changes && value.connectionCount!=null) return value.changes+(value.changes===1 ? " AI file changed" : " AI files changed");
@@ -291,7 +319,9 @@ function renderReviewResult(box,op,previousCount) {
   if (value.limited) panel.append(node("p",incoming ?
     "Some checks or reports were incomplete. Choose the affected downloads to check them again. This list holds up to 64 warnings." :
     "Review limit reached. Choose smaller folders to finish checking.","report-warning"));
-  if (!incoming && value.flagged && (op!=="aiAudit" || !value.changes) && !reviewSignal(value))
+  if (highConcern(value)) panel.append(node("p",(op==="startupAudit" ? "Find out what installed the items marked High concern. " :
+    "Don’t use the items marked High concern until you’ve reviewed them. ")+"A match shows what the text or setting does. It can’t prove intent.","report-warning"));
+  else if (!incoming && value.flagged && (op!=="aiAudit" || !value.changes) && !reviewSignal(value))
     panel.append(node("p","A legitimate tool may need these permissions. Check its source before enabling it.","meta"));
   let shown=0, rows=value.rows;
   const more=control("Show more",()=>append(),"text-button");
@@ -329,6 +359,7 @@ function renderReviewResult(box,op,previousCount) {
       const entry=node("details","","risk-entry");
       entry.dataset.reference=row.id || "";
       const heading=node("summary","");
+      if (row.serious) heading.append(node("span","High concern","review-badge serious"));
       if (row.change) heading.append(node("span",changeLabel(row.change),"review-badge"));
       else if (row.supporting && row.flagged) heading.append(node("span","Review file","review-badge"));
       const status=row.supporting ? "Outside text review" : row.partial ? "Incomplete" : row.shared ? "Linked" : "";
@@ -346,9 +377,9 @@ function renderReviewResult(box,op,previousCount) {
         if (row.shared) entry.append(node("p","Mac Scanner read the original Markdown file. Review its helpers and manage shared files in the original tool.","meta"));
         else if (row.skill) entry.append(node("p","Publisher unknown. Review the skill folder in Finder, including its helper files.","meta"));
       }
-      for (const code of row.reasons) {
+      for (const code of seriousFirst(row.reasons)) {
         if (row.connections && code==="ai-changed" && row.connections.some(l=>l.change)) continue;
-        entry.append(node("p",reviewAdvice(row,code)));
+        entry.append(adviceNode("p",reviewAdvice(row,code),row.lines?.[code]));
       }
       const actions=node("div","","row-actions");
       if (op==="aiAudit" && !state.issue && row.quarantineKind && row.id) {
@@ -375,7 +406,7 @@ function renderReviewResult(box,op,previousCount) {
   box.append(panel);
 }
 function reviewSignal(value) {
-  return value?.rows?.find(r=>r.reasons.some(s=>s.startsWith("reported-"))) ||
+  return value?.rows?.find(reportedRow) || value?.rows?.find(r=>r.serious) ||
     value?.rows?.find(r=>skillSignal(r.reasons));
 }
 function reviewPriority(state) {
@@ -385,8 +416,9 @@ function reviewPriority(state) {
   box.hidden=true;
   box.replaceChildren();
   if (!value || state.issue) return;
-  const reported=reviewSignal(value);
-  const row=reported || value.rows[0], link=!reported && row?.connections?.find(c=>c.change);
+  const signal=reviewSignal(value);
+  const serious=signal?.serious && !reportedRow(signal) ? signal : null, reported=serious ? null : signal;
+  const row=signal || value.rows[0], link=!signal && row?.connections?.find(c=>c.change);
   const gap=value.rows.find(r=>r.partial && !r.supporting);
   const many=value.connectionChanges>1;
   let title,advice,incomplete=false;
@@ -403,6 +435,10 @@ function reviewPriority(state) {
       advice="This file mentions "+packageLabel(match)+", a version reported as harmful by threat.cafe. Don’t install this version.";
     else if (match && code==="reported-package-name")
       advice="A threat.cafe report names "+packageLabel(match)+" without a specific version. Check the publisher and release before use.";
+  } else if (serious) {
+    title=highConcern(value)===1 ? "Don’t use this yet" : highConcern(value)+" items of high concern";
+    const code=seriousFirst(row.reasons)[0], lines=row.lines?.[code];
+    advice=checkReasons[code]+(lines?.length ? " See line "+lines[0].toLocaleString()+"." : "");
   } else if (link) {
     title=many ? value.connectionChanges+" connections to review" : link.change==="added" ?
       "One new connection" : link.change==="observed" ? "First look at a connection" : "Connection settings changed";
@@ -434,7 +470,7 @@ function reviewPriority(state) {
   const code=node("div","","ai-identity");
   const icon=document.querySelector('[data-destination="skills"] svg')?.cloneNode(true);
   if (icon) code.append(icon);
-  const subject=reported || (row?.change && !many ? row : null) ||
+  const subject=reported || serious || (row?.change && !many ? row : null) ||
     (incomplete && !value.limited && reviewGaps(value)===1 ? gap : null);
   const label=subject ? [...new Set([subject.group,subject.skill,subject.installNames?.[0] || subject.name].filter(Boolean))].join("  ·  ") : "Installed AI tools";
   code.append(node("bdi",label));
@@ -445,7 +481,7 @@ function reviewPriority(state) {
   if (link && !many && row.id) {
     actions.append(control("Show connection name…",()=>requestCare("aiName",{id:row.id,number:link.number},"Verifying connection…"),"care-primary"));
   }
-  const ref=incomplete ? gap : reported || (row?.change ? row : null);
+  const ref=incomplete ? gap : reported || serious || (row?.change ? row : null);
   const review=control("Review details",()=>focusReview(ref,incomplete),actions.childElementCount ? "text-button" : "care-primary");
   actions.append(review);
   box.append(actions);

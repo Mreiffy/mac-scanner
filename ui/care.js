@@ -286,7 +286,7 @@ function renderCare() {
   el("care-title").textContent = careTabs[careTab];
   if (careTab === "skills") renderSkillChecks(box);
   else if (careTab==="startup") protectionPanel(box,["startupAudit"],"What can run automatically?",
-    "Review launch agents, daemons and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
+    "Review launch agents, daemons, shell profiles and installed extensions for Chrome, Edge, Brave and Chromium. Save a comparison to spot changes. No files are modified.",
     "Look for changes each minute and review changed files, even with this window closed. Quit to stop.");
   else if(careTab==="review") {
     const hero=node("div","","care-hero"), copy=node("div","");
@@ -431,8 +431,20 @@ const checkReasons = {
   "override-instructions":"The text asks an assistant to ignore earlier instructions.",
   "hidden-instructions":"The text asks an assistant to hide actions from the user.",
   "credential-access":"The text refers to reading credentials or private keys.",
-  "remote-shell":"The text contains a command that could run downloaded code.",
-  "disable-protection":"The text suggests turning off a system protection.",
+  "remote-shell":"The text contains a command that runs downloaded code without showing it first. Many official installers do this too. Check the address.",
+  "disable-protection":"The text turns off or bypasses a macOS protection, such as the check on downloaded apps.",
+  "reverse-shell":"This opens a remote control connection to this Mac. There’s no reason for a skill or guide to do this.",
+  "password-request":"This tries to collect your Mac password through a script or pasted command. Don’t enter it.",
+  "concealed-instructions":"Instructions are placed where a reader wouldn’t see them, such as in a comment or behind look-alike letters. An assistant would still read them.",
+  "hidden-text":"The file contains invisible characters that can carry a message to an assistant.",
+  "encoded-instructions":"An encoded value decodes to commands or instructions. Encoding like this hides what will run.",
+  "secret-transfer":"The text reads credentials and sends data out in nearby lines.",
+  "suspicious-download":"This downloads from a numeric address or paste site, or uses a password-protected archive. Real malware campaigns use these to avoid checks.",
+  "persistence":"This adds something that keeps running after you sign in, such as a launch agent or shell profile entry.",
+  "destructive-command":"This includes a command that could erase your home folder or a disk.",
+  "package-source":"This installs a package from outside the usual registry, or changes where packages come from.",
+  "remote-instructions":"This tells an assistant to follow instructions from a web page. Its owner can change them later.",
+  "lookalike-text":"Some words mix letters from different alphabets that look the same.",
   "external-transfer":"The text includes instructions for uploading local data.",
   "automatic-hooks":"The package references actions that run automatically.",
   "broad-agent-permissions":"The instructions request broad permission to run tools.",
@@ -595,7 +607,7 @@ window.addEventListener("focus",()=>{
 });
 function renderSkillChecks(box) {
   protectionPanel(box,["aiAudit","aiSelection"],"Skills & permissions",
-    "Review installed tools on this Mac or check a file, folder or link once.",
+    "Review Claude, Codex, Cursor, Copilot, Gemini, Windsurf and other AI tools on this Mac, or check a file, folder or link once.",
     "Check installed AI tools each minute. Close the window to keep watching. Quit to stop.");
   const jump=control("Check a skill link",focusSkillForm,"secondary");
   jump.id="skill-jump";
@@ -724,9 +736,10 @@ function appendPackages(container,value) {
   if (value.morePackages) list.append(node("li","More packages matched. Check the entire file before using it."));
   container.append(list);
 }
-function skillReasons(reasons) {
+function skillReasons(reasons, lines) {
   const list=node("ul","");
-  for (const reason of reasons) list.append(node("li",checkReasons[reason] || reason.replace(/[-_]/g," ")));
+  for (const reason of seriousFirst(reasons))
+    list.append(adviceNode("li",checkReasons[reason] || reason.replace(/[-_]/g," "),lines?.[reason]));
   return list;
 }
 function skillMembers(card, members) {
@@ -742,7 +755,8 @@ function skillMembers(card, members) {
       // The labels come from an untrusted package. Never interpret them as
       // HTML, commands or URLs, even in a finding with no matching rules.
       item.append(node("bdi",entry.name,"package-path"));
-      if (entry.reasons.length) item.append(skillReasons(entry.reasons));
+      if (entry.serious) item.append(" ",node("span","High concern","review-badge serious"));
+      if (entry.reasons.length) item.append(skillReasons(entry.reasons,entry.lines));
       else item.append(node("span","No matching rule","meta"));
       list.append(item);
       shown++;
@@ -776,8 +790,12 @@ function renderPreflightResults() {
       warning && verdict==="review_required" ? "Wait before installing" : verdicts[verdict];
     heading.append(mark,node("strong",title),node("span",label,"meta"));
     card.append(heading);
+    const serious = value.reasons.some(reason => seriousReasons.has(reason));
+    if (serious) card.dataset.serious = "true";
     if (warning) card.append(node("p",checkReasons[warning],"skill-next"));
-    else if (verdict === "review_required" && !onlyPublisher) card.append(node("p","Hold off on installing until you’ve reviewed these findings."));
+    else if (verdict === "review_required" && !onlyPublisher) card.append(node("p",serious ?
+      "We found signs of high concern. Don’t install this unless you can explain every flagged line." :
+      "Hold off on installing until you’ve reviewed these findings."));
     if (onlyPublisher) card.append(node("p",checkReasons["confirm-skill-publisher"],"skill-next"));
     if (verdict === "incomplete") card.append(node("p","The check stopped before it could verify this download."));
     appendPackages(card,value);
@@ -785,7 +803,7 @@ function renderPreflightResults() {
     const files=value.scope==="archive" ? value.members : null;
     const explained=new Set(files?.flatMap(entry=>entry.reasons));
     const other=value.reasons.filter(reason=>!explained.has(reason) && reason!==warning && !onlyPublisher);
-    if (other.length) card.append(skillReasons(other));
+    if (other.length) card.append(skillReasons(other,value.scope==="document" ? value.members?.[0]?.lines : null));
     if (value.scope) {
       if (files?.length) skillMembers(card,files);
       else if (value.scope==="document" && value.members?.length===1) {

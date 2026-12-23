@@ -25,6 +25,7 @@ import struct
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scanner
 import ai_policy
+import ai_text
 import ai_indicators
 import skill_guard
 
@@ -217,7 +218,15 @@ def bundled_minimum():
     return validate_rules((ROOT/"definitions/skill-rules.json").read_bytes())
 
 
-def check_text(data, rules, findings, name="", on_server=None, intel=None, install_names=None):
+def literal_match(marker, normalized, piped):
+    # "| sh" is also how a Markdown table names a shell. Require a pipeline.
+    if marker.replace(" ", "") in ("|sh", "|bash"):
+        return piped
+    return marker.casefold() in normalized
+
+
+def check_text(data, rules, findings, name="", on_server=None, intel=None, install_names=None, lines=None):
+    """Add reason codes. With lines, also record where each text signal occurs."""
     skill_guard.check_bytes(data, findings)
     if intel:
         intel.check_bytes(data, findings)
@@ -229,9 +238,10 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None, insta
     if "\x00" in text:
         findings.add("opaque-content")
         return
-    if any(unicodedata.category(c) == "Cf" for c in text):
-        findings.add("hidden-formatting")
-        text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    signals = ai_text.review(text, name)
+    findings.update(signals)
+    original = text
+    text = ai_text.visible(text)
     if name.lower().endswith((".toml", ".json")):
         if name.casefold() in skill_guard.LOCK_FILES:
             skill_guard.check_install_record(data, findings, intel, install_names)
@@ -249,15 +259,34 @@ def check_text(data, rules, findings, name="", on_server=None, intel=None, insta
     normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
     skill_guard.text_signals(normalized, findings, intel)
     if text.startswith("version https://git-lfs.github.com/spec/"): findings.add("external-file-reference")
-    if text.startswith("#!") or "<script" in normalized: findings.add("executable-content")
+    if ai_text.executable_markup(text, name): findings.add("executable-content")
+    piped = ai_text.pipes_to_shell(text.casefold()) is not None
     floor = bundled_minimum()
     for policy in ((floor,) if rules == floor else (floor, rules)):
         for rule in policy["rules"]:
-            if any(t.casefold() in normalized for t in rule["any"]):
+            marker = next((t for t in rule["any"] if literal_match(t, normalized, piped)), None)
+            if marker:
                 findings.add(rule["id"])
+                if lines is not None and rule["id"] not in signals:
+                    line = ai_text.literal_line(original, name, marker)
+                    if line: signals[rule["id"]] = [line]
     for reason, markers in ai_policy.EXTRA.items():
-        if any(marker in normalized for marker in markers):
+        marker = next((marker for marker in markers if marker in normalized), None)
+        if marker:
             findings.add(reason)
+            if lines is not None and reason not in signals:
+                line = ai_text.literal_line(original, name, marker)
+                if line: signals[reason] = [line]
+    if lines is not None:
+        lines.update(signals)
+
+
+def member_result(name, reasons, lines):
+    """Local display only. The assistant report never includes member details."""
+    entry = {"name":name, "reasons":sorted(reasons)}
+    if lines: entry["lines"] = lines
+    if ai_text.SERIOUS.intersection(reasons): entry["serious"] = True
+    return entry
 
 
 def inspect(data, path, media, rules, require_package, members=None, intel=None, *, skill_archives_only=False):
@@ -266,12 +295,13 @@ def inspect(data, path, media, rules, require_package, members=None, intel=None,
         if require_package: raise Incomplete("complete_skill_zip_required")
         if not path.lower().endswith((".md",".markdown")) or media in ("text/html","application/zip") or not data.strip():
             raise Incomplete("expected_markdown_or_zip")
-        check_text(data,rules,hits,Path(path).name,intel=intel)
+        lines = {}
+        check_text(data,rules,hits,Path(path).name,intel=intel,lines=lines)
         if members is not None:
             name = Path(unquote(path)).name
             if len(name) > 255 or any(unicodedata.category(c).startswith("C") for c in name):
                 name = "Markdown document"
-            members.append({"name":name, "reasons":sorted(hits)})
+            members.append(member_result(name,hits,lines))
         return "document", 1, hits
     count = size = 0
     skill_guard.check_bytes(data, hits)
@@ -332,10 +362,11 @@ def inspect(data, path, media, rules, require_package, members=None, intel=None,
             if parts[-1] == "SKILL.md" and content.strip(): manifest = True
             if mode & 0o111 or Path(parts[-1]).suffix.lower() not in TEXT_FILES:
                 reasons.add("additional-code-or-binary")
-            check_text(content,rules,reasons,parts[-1],intel=intel)
+            lines = {}
+            check_text(content,rules,reasons,parts[-1],intel=intel,lines=lines)
             hits.update(reasons)
             if members is not None:
-                members.append({"name":name, "reasons":sorted(reasons)})
+                members.append(member_result(name,reasons,lines))
     if not count or (require_package and not manifest): raise Incomplete("skill_manifest_missing")
     return "archive", count, hits
 
@@ -524,7 +555,7 @@ def preflight(url, *, keep=False, require_package=False, state=None, progress=la
         if intel:
             intel.check_origin(url,hits)
         if details:
-            result["members"] = sorted(members,key=lambda item: (not item["reasons"],item["name"]))
+            result["members"] = sorted(members,key=lambda item: (not item.get("serious"),not item["reasons"],item["name"]))
             if intel:
                 result.update(intel.package_details())
         verdict = "blocked" if hits & skill_guard.BLOCK else "review_required" if hits else "no_known_matches"

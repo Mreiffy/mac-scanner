@@ -290,6 +290,29 @@
   expect(priority.textContent.includes("Pause before running scripts"),"Setup script had no next step");
   respond("careData",{op:"aiAudit",value:review});
   expect(priority.hidden,"Resolved skill warning persisted");
+  // A concealed instruction outranks an ordinary setup script. Only the line
+  // number identifies it. Reported sources still come first.
+  const concealed={id:"risk",name:"SKILL.md",skill:"calendar",group:"Claude Code",flagged:true,serious:true,
+    reasons:["concealed-instructions","install-script"],lines:{"concealed-instructions":[8]}};
+  respond("careData",{op:"aiAudit",value:{...review,flagged:2,rows:[concealed,{...skill,id:"script",reasons:["install-script"]}]}});
+  expect(priority.textContent.includes("Don’t use this yet") && priority.textContent.includes("line 8") &&
+    q("aiAudit-result").textContent.includes("1 item of high concern"),"High concern lost its priority or line number");
+  priority.querySelector("button").click();
+  const risk=q("aiAudit-result").querySelector(".risk-entry[open]");
+  expect(risk?.dataset.reference==="risk" && risk.querySelector(".review-badge.serious") &&
+    risk.querySelector(".line-reference")?.textContent==="Line 8","Review opened the wrong item or hid its line");
+  document.querySelector('[data-destination="overview"]').click();
+  expect(title()==="Review an AI tool" && q("overview").textContent.includes("high concern"),"Home hid a high concern AI file");
+  respond("careData",{op:"aiAudit",value:{...review,flagged:2,rows:[warning.rows[0],concealed]}});
+  expect(title()==="Check an AI skill","A text pattern hid a reported source");
+  respond("careData",{op:"aiAudit",value:review});
+  respond("careData",{op:"startupAudit",value:{...review,flagged:1,changes:0,rows:[{id:"agent",name:"com.apple.example.plist",
+    group:"Your login",flagged:true,serious:true,reasons:["startup-impersonation"]}]}});
+  expect(title()==="Check a startup item","Home hid a high concern startup item");
+  click("overview-action");
+  expect(q("startupAudit-result").textContent.includes("Apple or Google name"),"Startup warning had no explanation");
+  respond("careData",{op:"startupAudit",value:review});
+  document.querySelector('[data-destination="skills"]').click();
   take();
   click("skill-jump");
   const url=q("skill-link"), pkg=document.querySelector(".skill-form input[type=checkbox]");

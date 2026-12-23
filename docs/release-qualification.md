@@ -1,4 +1,14 @@
-# Mac Scanner 1.18.0 · build 25
+# Mac Scanner 1.19.0 · build 26
+
+[What the checks detect](detection.md) · [Before and after](review-26/)
+
+This build replaces most of the AI text matching with rules that read context, adds a high concern level and shows line numbers. It covers Windsurf, Gemini CLI and GitHub Copilot, looks inside launch commands and reviews shell profiles. Home shows high concern AI and startup items. The automatic skill checks and link checker use the same rules. It adds no network requests or permissions. The remote rule feed is unchanged, so earlier builds keep working. Line numbers stay out of saved history, comparisons and assistant responses.
+
+A comparison saved by an earlier build stays valid. Files from newly covered tools appear as first seen, not as new installs.
+
+Measured with inert text on Linux with Python 3.9 and 3.13. The setup and Home scenarios also ran in Chrome at three widths. Those checks don’t replace the native tests. Before installing or distributing this build, run the [Mac build](https://github.com/Mreiffy/mac-scanner/actions/workflows/macos.yml) and [standalone workflow](https://github.com/Mreiffy/mac-scanner/actions/workflows/live-scan.yml) on the candidate revision. No app Swift source changed.
+
+## Mac Scanner 1.18.0 · build 25
 
 [Automatic skill checks #50](https://github.com/Mreiffy/mac-scanner/issues/50) · [Staging review](review-25/) · [Owner review #47](https://github.com/Mreiffy/mac-scanner/pull/47)
 
