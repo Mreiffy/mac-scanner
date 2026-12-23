@@ -1,3 +1,11 @@
+# Mac Scanner 1.20.2 · build 29
+
+Quick scans stopped on a Mac with several files over 500 MB in Downloads. ClamAV closes a session 120 seconds after it receives a file, and the app also allows a file 120 seconds. A file near that limit lost its connection during the check, or the next file did, and the whole scan failed. Both errors were reproduced with ClamAV 1.5.5 and a shorter timeout.
+
+Sessions now stay open for longer than any file. A lost connection is retried once. If a file still can't be finished, it is listed as not checked and the scan continues. If the engine itself stops, the scan fails and shows the engine's last message.
+
+Before distribution, run a quick scan on a Mac with several archives over 500 MB in Downloads.
+
 # Mac Scanner 1.20.1 · build 28
 
 [Storage review](review-27/)
