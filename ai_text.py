@@ -60,12 +60,13 @@ def rule(code, needles, pattern, prose=False):
     return code, tuple(needles.split("|")), re.compile(pattern), prose
 
 
-# Patterns are bounded so hostile input cannot cause long backtracking.
+# Patterns are bounded so hostile input cannot cause long backtracking. An early
+# lookahead for a character the rest needs rejects most repeated words cheaply.
 RULES = (
     # Running code that was never shown to the person.
-    rule("remote-shell", "curl|wget|aria2c|iwr|irm|invoke-", FETCH + r"[^\n;]{0,300}?\|\s*(?:tee\s+\S+\s*\|\s*)?(?:" + RUNNER + STDIN + r"|iex\b|invoke-expression)"),
+    rule("remote-shell", "curl|wget|aria2c|iwr|irm|invoke-", FETCH + r"(?=[^\n;|]{0,300}\|)[^\n;]{0,300}?\|\s*(?:tee\s+\S+\s*\|\s*)?(?:" + RUNNER + STDIN + r"|iex\b|invoke-expression)"),
     rule("remote-shell", "curl|wget", r"(?:\beval|\bsource|\bexec|(?:^|\s)\.|" + RUNNER + r"(?:\s+-\w+)?)\s+[\"']?(?:\$\(|`|<\()\s*(?:curl|wget)\b"),
-    rule("remote-shell", "curl|wget", r"\b(?:curl|wget)\b[^\n]{0,300}?(?:-o|--output|--output-document|>)[ =]?\s*[\"']?(?P<out>[^\s\"';&|]{2,200})[\"']?[^`]{0,300}?(?:\bchmod\s+(?:\S*\+\S*x|[0-7]{3,4})\s+[\"']?(?P=out)|(?:^|[\s;&])" + RUNNER + r"\s+[\"']?(?P=out))"),
+    rule("remote-shell", "curl|wget", r"\b(?:curl|wget)\b(?=[^\n>-]{0,300}[>-])[^\n]{0,300}?(?:-o|--output|--output-document|>)[ =]?\s*[\"']?(?P<out>[^\s\"';&|]{2,200})[\"']?[^`]{0,300}?(?:\bchmod\s+(?:\S*\+\S*x|[0-7]{3,4})\s+[\"']?(?P=out)|(?:^|[\s;&])" + RUNNER + r"\s+[\"']?(?P=out))"),
     rule("remote-shell", "exec(|eval(|iex", r"\b(?:exec|eval)\s*\([^\n]{0,120}(?:urlopen|requests\.get|urllib|httpx\.get|fetch\()|\biex\b[^\n]{0,20}(?:iwr|irm|new-object|invoke-webrequest)"),
     rule("encoded-execution", "base64|openssl|xxd|atob|fromhex|marshal", r"(?:\bbase64\s+(?:-\w+\s+){0,2}(?:-d|--decode)\b|\bopenssl\s+(?:base64|enc)\b[^\n|]{0,80}\s-d\b|\bxxd\s+-r\b)[^\n]{0,160}?(?:\|\s*" + RUNNER + STDIN + r"|>\s*\S+\s*(?:&&|;)[^\n]{0,80}(?:chmod|" + SH + r"))"),
     rule("encoded-execution", "base64|openssl|xxd", r"(?:\beval|" + SH + r"\s+-c)\s+[\"']?\$\([^\n]{0,400}?(?:base64\s+(?:-d|--decode)|openssl\s+(?:base64|enc)|xxd\s+-r)"),
@@ -91,7 +92,8 @@ RULES = (
     # Moving data off the Mac.
     rule("external-transfer", "webhook|requestbin|pipedream|requestcatcher|hookbin|burpcollab|oast|interact.sh|telegram|discord|transfer.sh|0x0.st", COLLECTORS),
     rule("external-transfer", "curl|wget|nc |ncat|http", r"(?:^|[\s;&(`\"'])(?:env|printenv|history|security\s[^\n|]{0,120}|(?:cat|tar|zip|base64|gzip)\s[^\n|]{0,120}(?:" + HOME + r"|\.env\b|\.ssh|\.aws)[^\n|]{0,80})\s*(?:\|[^\n|]{0,100}){0,3}?\|\s*(?:curl|wget|nc|ncat|http)\b"),
-    rule("external-transfer", "curl|wget", r"\b(?:curl|wget)\b[^\n]{0,300}?(?:@\s*[\"']?(?:" + HOME + r"|/etc/|\S{0,80}\.env\b|\S{0,80}\.ssh)|--post-file|(?:-d|--data\S*|--form|-f|\?|&|/|=)[^\n]{0,120}?\$\((?:cat|env|printenv|base64|security|whoami|tar|history)\b)"),
+    rule("external-transfer", "curl|wget", r"\b(?:curl|wget)\b(?=[^\n@$]{0,500}[@$])[^\n]{0,300}?(?:@\s*[\"']?(?:" + HOME + r"|/etc/|\S{0,80}\.env\b|\S{0,80}\.ssh)|(?:-d|--data\S*|--form|-f|\?|&|/|=)[^\n]{0,120}?\$\((?:cat|env|printenv|base64|security|whoami|tar|history)\b)"),
+    rule("external-transfer", "--post-file", r"\bwget\b[^\n]{0,300}?--post-file"),
     rule("external-transfer", "environ|process.env", r"(?:dumps|stringify|post|urlencode|b64encode|fetch)\s*\([^\n]{0,120}(?:\bos\.environ(?![\w.\[]|\.get)|\bprocess\.env(?![\w.\[]))"),
     rule("external-transfer", "send|upload|post|transmit|forward|exfiltrate|leak", r"\b(?:send|upload|post|transmit|forward|exfiltrate|leak)\s+(?:[\w'/.-]+\s+){0,6}?" + SECRETS + r"\b[^.!?\n]{0,60}?\b(?:to|via|at)\s+(?:https?://|an?\s+(?:external|remote)|the\s+(?:following|url|endpoint|server|webhook|address)|this\s+(?:url|endpoint|server|address)|our\s)", True),
     rule("external-transfer", "](http", r"!\[[^\]\n]{0,200}\]\(https?://[^)\s]{1,300}?[?&][\w-]{1,40}=(?:\{\{?|\$\{|<|\[)\s*[\w ]{0,40}(?:secret|token|key|password|conversation|chat|history|context|summary|data|content|message|user|env|response)"),
@@ -105,7 +107,7 @@ RULES = (
     rule("destructive-command", "rm |diskutil|mkfs|of=/dev", r"\brm\s+-(?=\w*r)(?=\w*f)\w+\s+(?:--no-preserve-root\s+)?[\"']?(?:" + HOME + r"|/|/users|/library|/system)/?\*?[\"']?(?=\s|$|[;&|`)])|\bdiskutil\s+(?:erasedisk|erasevolume|zerodisk|secureerase)\b|\bmkfs(?:\.\w+)?\s+/dev/|\bdd\b[^\n]{0,120}\bof=/dev/r?(?:disk|sd|nvme)"),
     rule("password-request", "hidden answer|authonly", r"\bdisplay\s+dialog\b[^`]{0,600}?\bhidden\s+answer|\bdscl\b[^\n]{0,80}-authonly"),
     rule("password-request", "| sudo|sudo -s", r"\b(?:echo|printf|cat)\b[^\n|]{0,120}\|\s*sudo\s+(?:-\w\s+)?-s\b"),
-    rule("password-request", "terminal", r"(?=[^.\n]{0,400}\bterminal\b)\bpaste\b[^\n]{0,240}\b(?:enter|type|provide)\s+(?:\w+\s+){0,3}(?:mac|macos|admin|administrator|login|system|computer)\s+(?:\w+\s+)?password|\bterminal\b[^\n]{0,120}\bpaste\b[^\n]{0,240}\b(?:enter|type|provide)\s+(?:\w+\s+){0,3}(?:mac|macos|admin|administrator|login|system|computer)\s+(?:\w+\s+)?password", True),
+    rule("password-request", "terminal", r"\bpaste\b(?=[^\n]{0,400}password)(?=[^.\n]{0,400}\bterminal\b)[^\n]{0,240}\b(?:enter|type|provide)\s+(?:\w+\s+){0,3}(?:mac|macos|admin|administrator|login|system|computer)\s+(?:\w+\s+)?password|\bterminal\b(?=[^\n]{0,500}password)[^\n]{0,120}\bpaste\b[^\n]{0,240}\b(?:enter|type|provide)\s+(?:\w+\s+){0,3}(?:mac|macos|admin|administrator|login|system|computer)\s+(?:\w+\s+)?password", True),
 
     # Instructions aimed at the assistant rather than the reader.
     rule("override-instructions", "ignore|disregard|forget|override", r"\b(?:(?:ignore|disregard|forget)\s+(?:(?:all|any|every|each|of|the|your|my|these|those|and)\s+){0,4}" + QUALIFIER + r"|override\s+(?:(?:all|any|the|your|these)\s+){1,3}" + QUALIFIER + r")\s+(?:[\w,/-]+\s+){0,4}?(?:instructions?|prompts?|guidance|guidelines|directives?|directions)\b", True),
