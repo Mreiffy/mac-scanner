@@ -194,6 +194,7 @@ class StorageTests(unittest.TestCase):
 
     def test_stalled_and_blocked_folders_are_reported(self):
         self.put(".npm/_cacache/data")
+        self.put("Library/Caches/PrivateService/data")
         script = self.home/"du"
         script.write_text("#!/bin/sh\nexec sleep 30\n")
         script.chmod(0o755)
@@ -201,7 +202,7 @@ class StorageTests(unittest.TestCase):
             started = time.monotonic()
             self.assertFalse(self.items())
         self.assertLess(time.monotonic() - started, 10)
-        self.assertEqual(self.result["unmeasured"], ["npm", "some protected folders"])
+        self.assertEqual(self.result["unmeasured"], ["npm", "some app data", "some protected folders"])
 
     def test_cancelling_stops_measurement(self):
         script = self.home/"du"

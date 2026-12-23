@@ -321,7 +321,7 @@ def review(home, progress=lambda message: None):
         result, smallest = sizes.get(row["path"]), row.pop("at_least", SMALLEST)
         if result is None:
             # Private macOS folders are expected to be unreadable. Name only what someone can act on.
-            unmeasured.add({"appdata":"some app data", "folder":"some protected folders", "system":"some protected folders"}
+            unmeasured.add({"appdata":"some app data", "appcache":"some app data", "folder":"some protected folders", "system":"some protected folders"}
                            .get(row["place"], row["name"]))
             continue
         inside = sum(other["bytes"] for other in found if row["path"] in other["path"].parents

@@ -192,9 +192,11 @@ function renderStorage(box) {
     for (const item of folders) section.append(spaceRow(item,folderNote(item),false));
   });
   const trashHidden=storageMap.unmeasured?.includes("Trash");
+  const backupsHidden=storageMap.unmeasured?.includes("iPhone and iPad backups");
   if (trashHidden && other>20e9) {
     const note=node("div","","space-notice");
-    note.append(node("p","macOS doesn’t let this app measure the Trash. It could be a large part of the "+diskText(other)+" that isn’t explained here, so check it first."),
+    note.append(node("p","macOS doesn’t let this app measure the Trash"+(backupsHidden ? " or iPhone and iPad backups" : "")+
+        ". That could be a large part of the "+diskText(other)+" that isn’t explained here, so check the Trash first."),
       control("Open Trash",()=>requestCare("open",{destination:"trash"},"Opening the Trash…"),"secondary"));
     card.insertBefore(note,check);
   }
