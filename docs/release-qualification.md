@@ -1,3 +1,9 @@
+# Mac Scanner 1.20.1 · build 28
+
+[Storage review](review-27/)
+
+A trial of build 27 on a full Mac found that it ignored space macOS frees by itself, explained less than half of the disk and treated Git cleanup as recent work. This build uses the same available space figure as Finder and lists every other large folder once. It reads the date of the last Git log entry, and says when the Trash can't be measured.
+
 # Mac Scanner 1.20.0 · build 27
 
 [Storage review](review-27/)

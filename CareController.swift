@@ -86,6 +86,14 @@ final class CareController {
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
     private static let feeds: Set<String> = ["definitionRefresh", "ruleRefresh", "indicatorRefresh"]
+    // Finder counts space macOS can free when needed, such as local snapshots.
+    static func diskSpace() -> [String:Int64]? {
+        let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey,.volumeAvailableCapacityKey,.volumeAvailableCapacityForImportantUsageKey]
+        guard let values = try? URL(fileURLWithPath:NSHomeDirectory()).resourceValues(forKeys:keys),
+              let total = values.volumeTotalCapacity, let free = values.volumeAvailableCapacity else { return nil }
+        return ["total":Int64(total),"free":Int64(free),
+                "available":max(Int64(free),values.volumeAvailableCapacityForImportantUsage ?? 0)]
+    }
     static let checks: Set<String> = Set(["overview", "inventory", "storage", "combined", "updates", "performance", "integrations", "secureDownload", "aiDownloads"]).union(localChecks).union(feeds)
     private var incoming = IncomingSkills()
     private struct DownloadOffer {
@@ -698,6 +706,7 @@ final class CareController {
                     value["running"] = apps
                 }
                 if op == "combined" { reviewCompleted() }
+                if op == "storage" || op == "overview" { value["disk"] = Self.diskSpace() }
                 reply(["event":"careData", "op":op, "value":value])
             }
         case "secureDownload":
