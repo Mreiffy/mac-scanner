@@ -29,6 +29,7 @@ PACKAGES = (".app", ".bundle", ".framework", ".photoslibrary", ".photolibrary", 
             ".pages", ".numbers", ".key", ".rtfd", ".pkg", ".sparsebundle")
 TOOLS = Path(__file__).resolve().parent.parent / "MacOS" / "CareHelper"
 GROUPS = ("cleanup", "large", "old", "duplicates", "apps", "cloud", "leftovers", "similar")
+BATCH = ("junk", "duplicate", "space")
 
 
 def read(path):
@@ -288,6 +289,26 @@ def inventory(state, progress=lambda message: None):
     return result
 
 
+def storage_review(state, progress=lambda message: None):
+    """Save the largest known folders. Only rows marked clear can move to Trash."""
+    import storage_map
+    found, items = storage_map.review(HOME, progress), []
+    for row in found.pop("rows"):
+        path, name, size = row.pop("path"), row.pop("name"), row.pop("bytes")
+        clear = row["level"] != "manage" and storage_map.removable(path, row["place"], HOME)
+        try:
+            item = record(path, path.lstat(), "space", "", clear=clear, **row)
+        except OSError:
+            continue
+        if not clear:
+            # Without an identity, no file action can accept this row.
+            del item["identity"], item["parent"]
+        items.append(dict(item, name=name, bytes=size))
+    result = dict(found, time=now(), items=items)
+    atomic(state / "storage-review.json", result)
+    return result
+
+
 def similar_photos(candidates):
     paths = [r["path"] for r in candidates]
     proc = subprocess.run([str(TOOLS),"photos"], input=json.dumps(paths), text=True,
@@ -410,8 +431,8 @@ def find_item(state, ref):
         for items in read(state / "care-review.json")["groups"].values():
             for item in items:
                 if item["id"] == key: return item
-    if source == "updates":
-        for item in read(state / "updates.json")["items"]:
+    if source in ("updates", "space"):
+        for item in read(state / ("updates.json" if source == "updates" else "storage-review.json"))["items"]:
             if item["id"] == key: return item
     raise ValueError("This review is out of date. Run it again.")
 
@@ -582,7 +603,7 @@ def action_plan(state, ref, action):
     item = find_item(state, ref)
     kind = item["kind"]
     allowed = {"finding":("quarantine","trash","uninstall"), "file":("trash",), "junk":("trash",),
-               "duplicate":("trash",), "app":("uninstall",), "app-cache":("trash",), "app-data":("trash",), "icloud":("evict",), "vault":("restore","erase"),
+               "duplicate":("trash",), "app":("uninstall",), "app-cache":("trash",), "app-data":("trash",), "space":("trash",), "icloud":("evict",), "vault":("restore","erase"),
                "update":("upgrade",)}
     if action not in allowed.get(kind, ()):
         raise ValueError("This action is unavailable for the selected item.")
@@ -595,6 +616,10 @@ def action_plan(state, ref, action):
             return item, item["path"], "This older entry has no saved content checksum. Restore the recorded file to its original location?"
         return item, item["path"], ("Restore the isolated file to its original location, with its original permissions."
             if action == "restore" else "Permanently delete the isolated copy. This cannot be undone.")
+    if kind == "space":
+        import storage_map
+        if item.get("clear") is not True or not storage_map.removable(item["path"], item.get("place"), HOME):
+            raise ValueError("Manage this folder in the app that created it.")
     p = current(item)
     if protected(p): raise ValueError("This location is protected.")
     if action == "evict":
@@ -615,6 +640,8 @@ def action_plan(state, ref, action):
         if not receipts.exists() or read(receipts).get(item["bundle"]) != item["app"]:
             raise ValueError("The scanner has no matching uninstall record for this app data.")
         note += " This app-specific item can contain preferences or user data. Review its contents in Finder first."
+    if kind == "space":
+        note = "Quit the app or tool that uses this first. It moves to the Trash, and the space is freed when you empty the Trash."
     if kind == "duplicate": note += " The matching copy will be checked again and kept at " + item["keeper"]["path"]
     return item, str(p), note
 
@@ -848,6 +875,7 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         from skill_preflight import install_integration
         return install_integration(req["host"])
     if op == "inventory": return inventory(state, progress)
+    if op == "storage": return storage_review(state, progress)
     if op == "combined":
         review = inventory(state, progress)
         progress("Measuring CPU, memory, and disk activity")
@@ -862,8 +890,8 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
             apps, update_issue = None, str(exc)
         return {"review":review, "performance":activity, "updates":apps, "update_issue":update_issue}
     if op == "overview":
-        value = {"vault":vault_list(state, reseal=reseal), "review":None, "updates":None, "notices":[]}
-        for key, filename in (("review", "care-review.json"), ("updates", "updates.json")):
+        value = {"vault":vault_list(state, reseal=reseal), "review":None, "updates":None, "storage":None, "notices":[]}
+        for key, filename in (("review", "care-review.json"), ("updates", "updates.json"), ("storage", "storage-review.json")):
             try:
                 cached = read(state / filename)
                 if not isinstance(cached, dict) or not isinstance(cached.get("time"), str):
@@ -876,11 +904,15 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
                     for group in GROUPS:
                         cached["groups"].setdefault(group, [])
                 elif not isinstance(cached.get("items"), list):
-                    raise ValueError("Invalid update list")
+                    raise ValueError("Invalid saved list")
+                if key == "storage":
+                    # Leave out folders that were cleared since, and show current free space.
+                    cached["items"] = [item for item in cached["items"] if os.path.lexists(item["path"])]
+                    cached["free"] = shutil.disk_usage(HOME).free
                 value[key] = cached
             except FileNotFoundError:
                 pass
-            except (OSError, ValueError):
+            except (OSError, ValueError, KeyError, TypeError):
                 value["notices"].append("Could not read the saved " + key + ". Run a fresh check.")
         return value
     if op == "updates": return updates(state)
@@ -899,8 +931,8 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         seen = set()
         for ref in refs:
             item, target, _ = action_plan(state,ref,"trash")
-            if ref["source"] != "catalog" or item["kind"] not in ("junk","duplicate") or target in seen:
-                raise ValueError("Select individual cleanup or duplicate files.")
+            if ref["source"] not in ("catalog","space") or item["kind"] not in BATCH or target in seen:
+                raise ValueError("Select items from one cleanup, duplicate or storage review.")
             seen.add(target)
             plans.append({"ref":ref,"target":target,"expected":item["identity"],"bytes":item["bytes"]})
         return {"items":plans}
@@ -912,7 +944,7 @@ def dispatch(req, state, progress=lambda message: None, reseal=True):
         for plan in plans:
             try:
                 item = find_item(state,plan["ref"])
-                if item["kind"] not in ("junk","duplicate"): raise ValueError("Invalid cleanup item.")
+                if item["kind"] not in BATCH: raise ValueError("Invalid cleanup item.")
                 execute(state,plan["ref"],"trash",plan["target"],plan["expected"])
                 moved.append(plan["ref"]["id"])
             except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
@@ -952,6 +984,8 @@ def operation_locks(req, state, progress=lambda message: None):
             acquire("startup-reference", fcntl.LOCK_EX)
         if op in ("inventory", "combined"):
             acquire("catalog", fcntl.LOCK_EX)
+        if op == "storage":
+            acquire("storage", fcntl.LOCK_EX)
         if op == "updates" or (op == "combined" and not req.get("separateUpdates")) or (op == "apply" and action == "upgrade"):
             acquire("homebrew", fcntl.LOCK_EX)
         if op == "apply" and action in ("upgrade", "uninstall", "trash", "restore", "quarantine", "evict"):

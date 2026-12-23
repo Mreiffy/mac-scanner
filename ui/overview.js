@@ -154,7 +154,7 @@ function updateSetting(event) {
       setAutomaticControl(watchControls[key],enabled);
       break;
     case "history": overview.history=true; break;
-    case "definitionHealth": overview.health=event.value; break;
+    case "definitionHealth": overview.health=event.value; if (event.disk) overview.disk=event.disk; break;
     default: return false;
   }
   pendingSetup.delete(key);
@@ -241,6 +241,9 @@ function renderOverview() {
     summaryRow(name,state.busy ? "Checking…" : warn ? (state.enabled ? issue : "Off · "+issue) :
       !state.enabled ? "Off" : state.value ? "Watching" : "Starting…",()=>goCare(reviewPages[op]),warn && !state.busy);
   }
+
+  const disk=overview.disk, low=lowDisk(disk);
+  summaryRow("storage",disk ? diskText(disk.free)+" free" : "Find large folders",()=>goCare("storage"),low);
 
   // Choose one useful next step, without hiding other gaps in the list below.
   const configured=settingsKnown() && recommendedSettings().every(([,enabled])=>enabled);
@@ -352,6 +355,9 @@ function renderOverview() {
   if (appFailed) return attention("Check for a new version",
     "Mac Scanner couldn’t finish an app update. This is separate from the threat updates used for scans.",
     "View app updates",()=>manageChecks("release-check"));
+  if (low) return attention("Free up some space",
+    "Only "+diskText(disk.free)+" is left on this Mac. See what’s using the rest and what you can safely clear.",
+    "See what’s using space",()=>goCare("storage"));
   const attentionNeeded=Object.keys(watchControls).some(op=>reviewWarning(securityChecks[op]));
   if (attentionNeeded) return showWelcome("Automatic checks","Checks are on",
     "Some items still need review. See the latest details before using them. Nothing was removed.",

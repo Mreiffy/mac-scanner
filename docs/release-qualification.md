@@ -1,3 +1,11 @@
+# Mac Scanner 1.20.0 · build 27
+
+[Storage review](review-27/)
+
+The Storage page measures known large folders, including hidden ones, and groups them by what a person can do about them. Home shows free space and warns when it is low. Folders move to the Trash through the existing native confirmation and identity checks. A saved review cannot add a location the app does not already allow. The check starts only when someone asks for it, and it adds no network requests.
+
+The [Mac build](https://github.com/Mreiffy/mac-scanner/actions/workflows/macos.yml) moves a disposable package folder to the Trash and confirms that the task's code stays. Before distribution, test on a Mac with a large home folder. Include the macOS permission questions, cancelling, a folder that changes during the confirmation, and emptying the Trash.
+
 # Mac Scanner 1.19.0 · build 26
 
 [What the checks detect](detection.md) · [Before and after](review-26/)

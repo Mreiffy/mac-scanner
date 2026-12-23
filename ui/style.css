@@ -569,3 +569,20 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .review-badge.serious { color:#fff; background:#9b2c1c; }
 .line-reference { display:inline-block; padding:0 6px; border-radius:5px; background:#eef2ea; color:var(--green); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
 .skill-result[data-serious="true"] { border-color:#d9a08f; background:#fdf5f1; }
+.disk-card progress { display: block; width: 100%; height: 12px; margin: 10px 0; accent-color: var(--green); }
+.disk-card[data-warning=true] progress { accent-color: #a8431f; }
+.space-section > p.meta { margin: 0 0 10px; }
+.space-head { display: flex; align-items: baseline; gap: 9px; }
+.space-head strong:last-child { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.space-head strong { overflow-wrap: anywhere; }
+.space-row p.meta { margin: 4px 0; }
+.space-group { display: flex; align-items: flex-start; gap: 9px; }
+.space-group > input { margin-top: 17px; flex: none; }
+.space-group > details { flex: 1; min-width: 0; border-bottom: 0; }
+.space-section > .space-note { margin: 0 0 6px 24px; }
+.space-section > .care-primary { margin-top: 14px; }
+.space-done { border-color: var(--green); }
+.disk-row { grid-template-columns: minmax(8em,1.6fr) 2fr minmax(4.5em,auto); }
+.disk-row .text-button { text-align: left; justify-self: start; }
+.disk-card > button { margin-top: 12px; }
+#overview-list > button:last-child:nth-child(even) { grid-column: 1 / -1; }
