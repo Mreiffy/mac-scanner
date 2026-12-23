@@ -82,9 +82,9 @@ class StorageTests(unittest.TestCase):
         for name, days in (("old", 40), ("new", 0)):
             self.put(f".codex/worktrees/{name}/project/node_modules/lib/index.js", days=days)
             self.put(f".codex/worktrees/{name}/project/code.py", 50000, days)
-        # Files can change without changing their folder's date.
+        # Files deep in a project can change without changing any folder's date.
         self.put(".codex/worktrees/edited/project/node_modules/lib/index.js", days=40)
-        edited = self.put(".codex/worktrees/edited/project/code.py", days=40)
+        edited = self.put(".codex/worktrees/edited/project/src/components/view.ts", days=40)
         os.utime(edited)
         # Committing changes only the shared Git folder.
         self.put(".codex/worktrees/commit/project/node_modules/lib/index.js", days=40)
@@ -95,6 +95,9 @@ class StorageTests(unittest.TestCase):
         found = self.items()
         levels = {name:item["level"] for (place, name), item in found.items() if place == "packages"}
         self.assertEqual(levels, {"old":"rebuild", "new":"choose", "edited":"choose", "commit":"choose"})
+        # Unfinished checks must not look like an unused task.
+        with patch.object(storage_map, "TASK_ENTRIES", 1):
+            self.assertEqual({item["level"] for item in self.items().values() if item["place"] == "packages"}, {"choose"})
         # The task row leaves out its packages, so nothing is counted twice.
         task = found["tasks", "Codex"]
         whole = int(subprocess.run(["du", "-sk", self.home/".codex/worktrees"], capture_output=True, text=True).stdout.split()[0]) * 1024
@@ -128,6 +131,14 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(found["appcache", "Builds · 1.0"]["newest"])
         self.assertTrue(found["appcache", "Builds · 1.1"]["newest"])
         self.assertNotIn(("appcache", "Builds"), found)
+
+    def test_loose_files_keep_a_large_cache_on_the_list(self):
+        self.put("Library/Caches/Builds/a/one")
+        self.put("Library/Caches/Builds/b/one")
+        self.put("Library/Caches/Builds/loose", 500000)
+        found = self.items()
+        self.assertIn(("appcache", "Builds"), found)
+        self.assertNotIn(("appcache", "Builds · a"), found)
 
     def test_old_installers_need_a_choice(self):
         self.put("Downloads/old.dmg", days=40)

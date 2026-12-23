@@ -21,6 +21,8 @@ PLACE_SECONDS = 180      # one folder
 TOTAL_SECONDS = 600      # the whole review
 ROWS = 120
 RECENT = 14 * DAY
+TASK_ENTRIES = 50000     # files to check for recent work in one AI task
+TASK_SECONDS = 120       # and for all tasks together
 DU = "/usr/bin/du"
 APPLICATIONS = Path("/Applications")
 
@@ -70,26 +72,31 @@ def touched(path):
         return 0
 
 
-def last_used(copy, found):
-    """Latest change in the project around node_modules, including Git activity."""
-    latest = touched(found)
-    folder = found.parent
-    while True:
-        latest = max(latest, touched(folder))
+def in_use(copy, since, deadline):
+    """Whether an AI task changed recently. Anything that can't be confirmed counts as in use."""
+    pending, seen = [copy], 0
+    if touched(copy) > since:
+        return True
+    while pending:
+        folder = pending.pop()
         try:
             with os.scandir(folder) as entries:
-                latest = max([latest, *(entry.stat(follow_symlinks=False).st_mtime for entry in entries)])
-            link = folder/".git"
-            if stat.S_ISREG(link.lstat().st_mode):
-                with link.open(errors="replace") as file:
-                    target = file.read(4096).partition("gitdir:")[2].strip()
-                if target:
-                    latest = max(latest, touched(folder/target/"index"), touched(folder/target/"HEAD"))
+                for entry in entries:
+                    seen += 1
+                    if (seen > TASK_ENTRIES or time.monotonic() > deadline
+                            or entry.stat(follow_symlinks=False).st_mtime > since):
+                        return True
+                    if entry.name == ".git" and entry.is_file(follow_symlinks=False):
+                        # A commit changes only the Git folder of the original project.
+                        with open(entry.path, errors="replace") as file:
+                            target = folder/file.read(4096).partition("gitdir:")[2].strip()
+                        if max(touched(target/"index"), touched(target/"HEAD"), touched(target/"logs/HEAD")) > since:
+                            return True
+                    elif entry.name not in (".git", "node_modules") and entry.is_dir(follow_symlinks=False):
+                        pending.append(folder/entry.name)
         except (OSError, ValueError):
-            pass
-        if folder == copy or copy not in folder.parents:
-            return latest
-        folder = folder.parent
+            return True
+    return False
 
 
 def packages(copy, depth=3):
@@ -114,7 +121,7 @@ def discover(home, moment):
     def add(path, place, level, name, **extra):
         rows.append(dict(path=path, place=place, level=level, name=name, **extra))
 
-    known = set()
+    known, deadline = set(), time.monotonic() + TASK_SECONDS
     for name, places in CACHES.items():
         for place in places:
             known.add(home/place)
@@ -136,9 +143,10 @@ def discover(home, moment):
             continue
         add(folder, "tasks", "manage", tool)
         for copy in children(folder):
-            for found in packages(copy):
-                # A task used in the last two weeks may still be running.
-                recent = moment - last_used(copy, found) < RECENT
+            places = packages(copy)
+            # A task used in the last two weeks may still be running.
+            recent = bool(places) and in_use(copy, moment - RECENT, deadline)
+            for found in places:
                 add(found, "packages", "choose" if recent else "rebuild", copy.name, tool=tool, recent=recent, at_least=MIB)
     for app in children(home/"Library/Caches"):
         if app not in known and not app.name.startswith("com.apple."):
@@ -237,20 +245,28 @@ def snapshots():
         return 0
 
 
-def split_large(rows, sizes, moment, progress):
+def split_large(rows, sizes, progress):
     """Show the folders inside a very large app cache, so newer ones can be kept."""
-    result, extra = [], []
+    inside = {}
     for row in rows:
-        inside = children(row["path"]) if row["place"] == "appcache" and (sizes.get(row["path"]) or [0])[0] >= 5 * GIB else []
-        if 2 <= len(inside) <= ROWS:
-            newest = max(inside, key=touched)
-            extra.extend(dict(row, path=path, name=row["name"] + " · " + path.name, newest=path == newest,
-                              at_least=SMALLEST) for path in inside)
-        else:
+        if row["place"] == "appcache" and (sizes.get(row["path"]) or [0])[0] >= 5 * GIB:
+            below = children(row["path"])
+            if 2 <= len(below) <= ROWS:
+                inside[row["path"]] = below
+    if not inside:
+        return rows
+    sizes.update(measure([path for below in inside.values() for path in below], progress))
+    result = []
+    for row in rows:
+        below = [path for path in inside.get(row["path"], ()) if (sizes.get(path) or [0])[0] >= SMALLEST]
+        # Keep one row when loose or small files would drop out of the list.
+        if sum(sizes[path][0] for path in below) < (sizes.get(row["path"]) or [0])[0] * .9 or not below:
             result.append(row)
-    if extra:
-        sizes.update(measure([row["path"] for row in extra], progress))
-    return result + extra
+            continue
+        newest = max(inside[row["path"]], key=touched)
+        result.extend(dict(row, path=path, name=row["name"] + " · " + path.name, newest=path == newest,
+                           at_least=SMALLEST) for path in below)
+    return result
 
 
 def review(home, progress=lambda message: None):
@@ -266,7 +282,7 @@ def review(home, progress=lambda message: None):
     order = {"tasks":0, "docker":0, "cache":0, "models":0, "appcache":1, "packages":2}
     rows.sort(key=lambda row: order.get(row["place"], 1))
     sizes = measure([row["path"] for row in rows], step, skip={row["path"] for row in rows if row["place"] == "tasks"})
-    rows = split_large(rows, sizes, moment, step)
+    rows = split_large(rows, sizes, step)
     found, unmeasured = [], []
     for row in rows:
         result, smallest = sizes.get(row["path"]), row.pop("at_least", SMALLEST)
