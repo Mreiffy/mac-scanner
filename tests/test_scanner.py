@@ -912,7 +912,14 @@ class ScannerTests(unittest.TestCase):
         self.addCleanup(server.close)
         server.bind(str(folder/"engine.sock"))
         server.listen()
-        self.connections = []
+        def requested(client, data=b""):
+            # A request is its name, then one byte carrying the file.
+            while not data.partition(b"zFILDES\0")[2]:
+                more = client.recv(64)
+                if not more:
+                    return False
+                data += more
+            return True
 
         def serve():
             for behaviour in behaviours:
@@ -921,18 +928,13 @@ class ScannerTests(unittest.TestCase):
                 except OSError:
                     return
                 with client:
-                    self.connections.append(behaviour)
                     client.settimeout(5)
-                    data, number = client.recv(64), 0
-                    if data.startswith(b"zPING"):
+                    first, number = client.recv(64), 0
+                    if first.startswith(b"zPING"):
                         client.sendall(b"PONG\0")
                         continue
-                    while behaviour != "hang up":
-                        while b"zFILDES\0" not in data:
-                            data += client.recv(64)
-                        while not data.partition(b"zFILDES\0")[2]:
-                            data += client.recv(1)
-                        data, number = b"", number + 1
+                    while requested(client, first):
+                        first, number = b"", number + 1
                         if behaviour == "late":
                             client.sendall(b"COMMAND READ TIMED OUT\n")
                             break
@@ -942,7 +944,10 @@ class ScannerTests(unittest.TestCase):
             server.close()
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
-        self.addCleanup(thread.join, 5)
+        def finished():
+            thread.join(6)
+            self.assertFalse(thread.is_alive(), "The test engine is still running")
+        self.addCleanup(finished)
         return str(folder/"engine.sock")
 
     def test_lost_connection_is_retried_and_never_ends_the_scan(self):
