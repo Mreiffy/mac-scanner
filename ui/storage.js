@@ -17,6 +17,7 @@ const storageAdvice = {
   archives:()=>"In Xcode, open Window → Organizer. Keep archives for versions people still use, because crash reports need them.",
   backups:()=>"In Finder, connect the device and choose Manage Backups. A deleted backup can’t be recovered.",
   trash:()=>"Check what’s inside, then empty the Trash in Finder.",
+  wallpaper:()=>"In System Settings, open Wallpaper and choose a still picture. macOS downloads a video again if you pick it.",
   appdata:item=>"Data kept by "+item.name+". Look for a storage or downloads setting in the app.",
 };
 // Finder and the confirmation window count in thousands, so match them here.
@@ -27,7 +28,15 @@ function diskText(bytes) {
   return n.toLocaleString(undefined,{maximumFractionDigits:u < 3 || n >= 100 ? 0 : 1})+" "+units[u];
 }
 function lowDisk(disk) {
-  return disk?.total > 0 && disk.free >= 0 && disk.free < Math.min(disk.total/10,50e9);
+  return disk?.total > 0 && availableSpace(disk) >= 0 && availableSpace(disk) < Math.min(disk.total/10,50e9);
+}
+// Include space macOS frees by itself, so the figure matches Finder.
+function availableSpace(disk) { return Math.max(disk.available ?? 0,disk.free); }
+function folderNote(item) {
+  if (item.place==="system") return "Used by macOS and your installed apps. Don’t remove files here yourself.";
+  if (item.name.startsWith(".")) return "A hidden folder kept by a tool. Check that tool’s settings before removing anything.";
+  if (item.name.startsWith("Library/")) return item.rest ? "Smaller items kept by your apps. Large ones are listed above." : "Kept by your apps. Don’t remove files here yourself.";
+  return "A folder in your home folder. Open it to see what’s inside.";
 }
 const spaceRef=item=>({source:"space",id:item.id});
 const movedSpace=item=>completedActions.has(refKey(spaceRef(item)));
@@ -40,13 +49,15 @@ function diskSummary(box, disk) {
   const card=node("div","","review-card disk-card");
   const low=lowDisk(disk);
   card.dataset.warning=String(low);
-  card.append(node("h2",disk ? diskText(disk.free)+" free of "+diskText(disk.total) : "What’s using your space?"));
+  card.append(node("h2",disk ? diskText(availableSpace(disk))+" available of "+diskText(disk.total) : "What’s using your space?"));
   if (disk) {
     const bar=document.createElement("progress");
-    bar.max=disk.total;bar.value=disk.total-disk.free;
+    bar.max=disk.total;bar.value=disk.total-availableSpace(disk);
     bar.setAttribute("aria-label","Disk space used");
     card.append(bar);
   }
+  const waiting=disk ? availableSpace(disk)-disk.free : 0;
+  if (waiting>1e9) card.append(node("p","This includes "+diskText(waiting)+" that macOS is still holding, mostly for recent backups. It frees this when you need it, so space you cleared today may not show as empty yet.","meta"));
   card.append(node("p",storageMap ? "Checked "+stamp(storageMap.time)+". Nothing moves until you confirm it." :
     (low ? "Your Mac is low on space, so updates and apps may stop working properly. " : "")+
     "Find the largest folders, including hidden ones, and see what you can safely clear.","meta"));
@@ -133,7 +144,8 @@ function clearableSection(box, title, intro, items, groups) {
 }
 function renderStorage(box) {
   const items=(storageMap?.items || []).filter(item=>!movedSpace(item));
-  diskSummary(box,storageMap || overview.disk);
+  const disk=overview.disk || storageMap;
+  diskSummary(box,disk);
   if (!storageMap) return;
   const moved=storageMap.items.filter(movedSpace);
   if (moved.length) {
@@ -147,10 +159,11 @@ function renderStorage(box) {
   const easy=items.filter(item=>item.level==="rebuild" && item.clear);
   const choose=items.filter(item=>item.level==="choose" && item.clear);
   const managed=items.filter(item=>storageAdvice[item.place]);
+  const folders=items.filter(item=>["folder","system"].includes(item.place));
   const own=items.filter(item=>["personal","applications"].includes(item.place));
-  const known=totalSpace(items)+totalSpace(moved), other=Math.max(0,storageMap.total-storageMap.free-known);
+  const known=totalSpace(items)+totalSpace(moved), other=Math.max(0,disk.total-availableSpace(disk)-known);
   const card=box.querySelector(".disk-card"), check=card.querySelector("button");
-  const parts=[["Easy to clear",easy],["Check before clearing",choose],["Clear in another app",managed],["Your files and apps",own]]
+  const parts=[["Easy to clear",easy],["Check before clearing",choose],["Clear in another app",managed],["Your files and apps",own],["Other large folders",folders]]
     .filter(([,rows])=>rows.length).map(([name,rows])=>[name,totalSpace(rows)]);
   if (other>1e9) parts.push(["macOS and everything else",other]);
   for (const [name,bytes] of parts) {
@@ -175,8 +188,18 @@ function renderStorage(box) {
       section.append(row);
     }
   });
+  spaceSection(box,"Other large folders","These explain more of the disk. Most belong to tools and apps.",folders,section=>{
+    for (const item of folders) section.append(spaceRow(item,folderNote(item),false));
+  });
+  const trashHidden=storageMap.unmeasured?.includes("Trash");
+  if (trashHidden && other>20e9) {
+    const note=node("div","","space-notice");
+    note.append(node("p","macOS doesn’t let this app measure the Trash. It could be a large part of the "+diskText(other)+" that isn’t explained here, so check it first."),
+      control("Open Trash",()=>requestCare("open",{destination:"trash"},"Opening the Trash…"),"secondary"));
+    card.insertBefore(note,check);
+  }
   const notes=[];
-  if (other>1e9) notes.push("macOS and everything else includes system files, smaller folders, local backups and anything that couldn’t be measured.");
+  if (other>1e9) notes.push("macOS and everything else includes system files, smaller folders and anything that couldn’t be measured.");
   if (storageMap.hidden?.count) notes.push(storageMap.hidden.count+" smaller items ("+diskText(storageMap.hidden.bytes)+") will show after you clear some of these and check again.");
   for (const note of notes) box.append(node("p",note,"meta"));
   if (storageMap.unmeasured?.length) {

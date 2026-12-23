@@ -243,7 +243,7 @@ function renderOverview() {
   }
 
   const disk=overview.disk, low=lowDisk(disk);
-  summaryRow("storage",disk ? diskText(disk.free)+" free" : "Find large folders",()=>goCare("storage"),low);
+  summaryRow("storage",disk ? diskText(availableSpace(disk))+" available" : "Find large folders",()=>goCare("storage"),low);
 
   // Choose one useful next step, without hiding other gaps in the list below.
   const configured=settingsKnown() && recommendedSettings().every(([,enabled])=>enabled);
@@ -356,7 +356,7 @@ function renderOverview() {
     "Mac Scanner couldn’t finish an app update. This is separate from the threat updates used for scans.",
     "View app updates",()=>manageChecks("release-check"));
   if (low) return attention("Free up some space",
-    "Only "+diskText(disk.free)+" is left on this Mac. See what’s using the rest and what you can safely clear.",
+    "Only "+diskText(availableSpace(disk))+" is left on this Mac. See what’s using the rest and what you can safely clear.",
     "See what’s using space",()=>goCare("storage"));
   const attentionNeeded=Object.keys(watchControls).some(op=>reviewWarning(securityChecks[op]));
   if (attentionNeeded) return showWelcome("Automatic checks","Checks are on",

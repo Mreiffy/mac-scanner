@@ -16,6 +16,7 @@ GIB = 1024 ** 3
 MIB = 1024 ** 2
 DAY = 86400
 SMALLEST = 200 * MIB     # hide rows too small to matter
+PACKAGES = 50 * MIB      # packages in one AI task
 WORKERS = 4
 PLACE_SECONDS = 180      # one folder
 TOTAL_SECONDS = 600      # the whole review
@@ -25,6 +26,7 @@ TASK_ENTRIES = 50000     # files to check for recent work in one AI task
 TASK_SECONDS = 120       # and for all tasks together
 DU = "/usr/bin/du"
 APPLICATIONS = Path("/Applications")
+SHARED = (Path("/Library"), Path("/opt"), Path("/private/var"), Path("/Users/Shared"))
 
 # Folders that a tool downloads or builds again. The tool may be slower once.
 CACHES = {
@@ -45,6 +47,8 @@ MANAGED = {"docker": ("Docker", "Library/Containers/com.docker.docker"),
            "archives": ("Xcode archives", "Library/Developer/Xcode/Archives"),
            "backups": ("iPhone and iPad backups", "Library/Application Support/MobileSync/Backup"),
            "trash": ("Trash", ".Trash")}
+# Rows that would otherwise show a name only macOS uses.
+NAMES = {"com.apple.wallpaper": ("wallpaper", "macOS wallpaper videos")}
 PERSONAL = ("Pictures", "Movies", "Music", "Documents", "Desktop", "Downloads")
 
 
@@ -72,6 +76,19 @@ def touched(path):
         return 0
 
 
+def last_commit(log):
+    """Time in the newest Git log entry. Cleanup rewrites the file without new work."""
+    try:
+        with log.open("rb") as file:
+            file.seek(max(0, os.fstat(file.fileno()).st_size - 4096))
+            details = file.read().rstrip().rpartition(b"\n")[2].partition(b"\t")[0]
+        return int(details.rpartition(b"> ")[2].split()[0])
+    except (IndexError, ValueError):
+        return touched(log)
+    except OSError:
+        return 0
+
+
 def in_use(copy, since, deadline):
     """Whether an AI task changed recently. Anything that can't be confirmed counts as in use."""
     pending, seen = [copy], 0
@@ -90,7 +107,7 @@ def in_use(copy, since, deadline):
                         # A commit changes only the Git folder of the original project.
                         with open(entry.path, errors="replace") as file:
                             target = folder/file.read(4096).partition("gitdir:")[2].strip()
-                        if max(touched(target/"index"), touched(target/"HEAD"), touched(target/"logs/HEAD")) > since:
+                        if max(touched(target/"index"), touched(target/"HEAD"), last_commit(target/"logs/HEAD")) > since:
                             return True
                     elif entry.name not in (".git", "node_modules") and entry.is_dir(follow_symlinks=False):
                         pending.append(folder/entry.name)
@@ -132,7 +149,10 @@ def discover(home, moment):
             add(home/place, "models", "manage", name)
     support = home/"Library/Application Support"
     for app in children(support):
-        if app.name == "MobileSync":
+        if app.name in NAMES:
+            place, name = NAMES[app.name]
+            add(app, place, "manage", name, at_least=GIB)
+        if app.name == "MobileSync" or app.name.startswith("com.apple."):
             continue
         if real_folder(app/"Models"):
             add(app/"Models", "models", "manage", app.name)
@@ -147,7 +167,7 @@ def discover(home, moment):
             # A task used in the last two weeks may still be running.
             recent = bool(places) and in_use(copy, moment - RECENT, deadline)
             for found in places:
-                add(found, "packages", "choose" if recent else "rebuild", copy.name, tool=tool, recent=recent, at_least=MIB)
+                add(found, "packages", "choose" if recent else "rebuild", copy.name, tool=tool, recent=recent, at_least=PACKAGES)
     for app in children(home/"Library/Caches"):
         if app not in known and not app.name.startswith("com.apple."):
             add(app, "appcache", "choose", app.name, at_least=GIB)
@@ -157,6 +177,14 @@ def discover(home, moment):
     for name in PERSONAL:
         if real_folder(home/name):
             add(home/name, "personal", "manage", name)
+    # Every other large folder, so the page can explain the whole disk.
+    listed = {row["path"] for row in rows}
+    for folder in children(home) + children(home/"Library"):
+        if folder not in listed and folder != home/"Library":
+            add(folder, "folder", "manage", str(folder.relative_to(home)), at_least=GIB)
+    for folder in SHARED:
+        if real_folder(folder):
+            add(folder, "system", "manage", str(folder), at_least=GIB)
     if real_folder(APPLICATIONS):
         add(APPLICATIONS, "applications", "manage", "Applications")
     return rows
@@ -176,7 +204,7 @@ def installers(home, moment):
             continue
         if (path.suffix.lower() in (".dmg", ".pkg") and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
                 and info.st_blocks and info.st_size >= 20 * MIB and moment - info.st_mtime > RECENT):
-            rows.append(dict(path=path, place="installer", level="choose", name=path.name, bytes=info.st_blocks * 512))
+            rows.append(dict(path=path, place="installer", level="choose", name=path.name, partial=False, bytes=info.st_blocks * 512))
     return rows
 
 
@@ -245,6 +273,10 @@ def snapshots():
         return 0
 
 
+def holds_tasks(row, home):
+    return row["place"] == "tasks" or (row["place"] == "folder" and any(row["path"] in (home/place).parents for place in TASKS.values()))
+
+
 def split_large(rows, sizes, progress):
     """Show the folders inside a very large app cache, so newer ones can be kept."""
     inside = {}
@@ -279,23 +311,24 @@ def review(home, progress=lambda message: None):
     def step(done, total):
         progress(f"Measuring folders · {done} of {total}")
     # Start with the folders most likely to matter. A deadline may skip the rest.
-    order = {"tasks":0, "docker":0, "cache":0, "models":0, "appcache":1, "packages":2}
+    order = {"tasks":0, "docker":0, "cache":0, "models":0, "appcache":1, "packages":2, "folder":3, "system":3}
     rows.sort(key=lambda row: order.get(row["place"], 1))
-    sizes = measure([row["path"] for row in rows], step, skip={row["path"] for row in rows if row["place"] == "tasks"})
+    sizes = measure([row["path"] for row in rows], step, skip={row["path"] for row in rows if holds_tasks(row, home)})
     rows = split_large(rows, sizes, step)
-    found, unmeasured = [], []
-    for row in rows:
+    found, unmeasured = installers(home, moment), set()
+    # Deepest first. A row leaves out anything inside it that has its own row.
+    for row in sorted(rows, key=lambda row: -len(row["path"].parts)):
         result, smallest = sizes.get(row["path"]), row.pop("at_least", SMALLEST)
         if result is None:
-            unmeasured.append(row["name"])
-        elif result[0] >= smallest:
-            found.append(dict(row, bytes=result[0], partial=not result[1]))
-    found.extend(installers(home, moment))
-    # Models and installers have their own rows. Do not count them twice.
-    for row in found:
-        if row["place"] in ("appdata", "personal"):
-            row["bytes"] -= sum(r["bytes"] for r in found if r["place"] in ("models", "installer") and row["path"] in r["path"].parents)
-    found = [row for row in found if row["bytes"] >= (2 * GIB if row["place"] == "appdata" else MIB)]
+            # Private macOS folders are expected to be unreadable. Name only what someone can act on.
+            unmeasured.add({"appdata":"some app data", "folder":"some protected folders", "system":"some protected folders"}
+                           .get(row["place"], row["name"]))
+            continue
+        inside = sum(other["bytes"] for other in found if row["path"] in other["path"].parents
+                     and not (other["place"] == "packages" and holds_tasks(row, home)))
+        size = result[0] - inside
+        if size >= smallest:
+            found.append(dict(row, bytes=size, partial=not result[1], rest=inside > 0))
     found.sort(key=lambda row: -row["bytes"])
     kept, hidden = [], {"count":0, "bytes":0}
     counts = {}
@@ -309,7 +342,7 @@ def review(home, progress=lambda message: None):
             hidden["bytes"] += row["bytes"]
     disk = shutil.disk_usage(home)
     return {"total":disk.total, "free":disk.free, "rows":kept, "hidden":hidden,
-            "unmeasured":sorted(set(unmeasured))[:ROWS], "snapshots":snapshots()}
+            "unmeasured":sorted(unmeasured, key=str.lower)[:ROWS], "snapshots":snapshots()}
 
 
 def removable(path, place, home):

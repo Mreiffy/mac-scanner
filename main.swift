@@ -247,10 +247,7 @@ final class ScannerApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
             } catch { /* The window shows a health-read error and still permits a fresh scan. */ }
             event["build"] = Self.buildInfo
-            if let disk = try? FileManager.default.attributesOfFileSystem(forPath:NSHomeDirectory()),
-               let total = disk[.systemSize] as? NSNumber, let free = disk[.systemFreeSize] as? NSNumber {
-                event["disk"] = ["total":total.int64Value,"free":free.int64Value]
-            }
+            event["disk"] = CareController.diskSpace()
             let result = event
             DispatchQueue.main.async {
                 self.readingHealth = false
