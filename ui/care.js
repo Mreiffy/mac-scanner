@@ -14,7 +14,7 @@ const careJobs = new Map();
 const jobIssues = new Map();
 let focusedJob = null;
 const revisions = {review:0, updates:0, vault:0};
-const jobLabels = {ruleRefresh:"Refreshing AI rules",integrations:"Checking integrations",inventory:"Review running", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
+const jobLabels = {ruleRefresh:"Refreshing AI rules",integrations:"Checking integrations",inventory:"Review running", storage:"Checking storage", combined:"Review running", updates:"Checking updates", performance:"Measuring activity", overview:"Loading workspace"};
 const reviewTabs = ["review","cleanup","storage","apps"];
 function updateSchedule(value) {
   schedule = value;
@@ -158,7 +158,7 @@ function paintFeedback() {
   const focused = careJobs.get(focusedJob);
   const job = (focused && (focused.owner === location || (inCare && focused.tab === careTab)) && focused) ||
     [...careJobs.values()].find(j => j.requestID && j.owner === location) ||
-    (inCare && (reviewTabs.includes(careTab) && reviewJob() || (careTab === "apps" && careJobs.get("updates")) ||
+    (inCare && (careTab === "storage" && careJobs.get("storage") || reviewTabs.includes(careTab) && reviewJob() || (careTab === "apps" && careJobs.get("updates")) ||
     (careTab === "performance" && careJobs.get("performance")) || careJobs.get("overview")));
   const busy = Boolean(job);
   const message = job?.message || jobIssues.get(location) || "";
@@ -168,7 +168,7 @@ function paintFeedback() {
   feedback.classList.toggle("busy", busy);
   if (el("care-status").textContent !== (message || "")) el("care-status").textContent = message || "";
   el("care-content").setAttribute("aria-busy",String(busy));
-  el("stop-review").hidden = !job || !["inventory","combined","skillCheck"].includes(job.op);
+  el("stop-review").hidden = !job || !["inventory","storage","combined","skillCheck"].includes(job.op);
   el("stop-review").dataset.job = job?.requestID || job?.op || "";
   el("stop-review").disabled = Boolean(job?.cancelling);
   el("stop-review").textContent = job?.cancelling ? "Cancelling…" : job?.op === "skillCheck" ? "Cancel check" : "Cancel review";
@@ -187,7 +187,7 @@ function requestCare(op, extra={}, message="Working…", label=message) {
   if (op !== "locate" && refs.some(reserved)) { error("An action on this item is already pending."); return; }
   const check = Object.hasOwn(jobLabels, op);
   const requestID = check ? null : crypto.randomUUID();
-  const tab = {ruleRefresh:"skills", updates:"apps", performance:"performance", combined:"review"}[op] || careTab;
+  const tab = {ruleRefresh:"skills", updates:"apps", performance:"performance", combined:"review", storage:"storage"}[op] || careTab;
   const location = check ? tab : owner();
   if (!["ruleRefresh","integrations"].includes(op)) error("");
   if (!send("care",{op,...extra,requestID})) return;
@@ -356,14 +356,16 @@ function renderCare() {
     }
     links(box,[["Open Activity Monitor","activity"],["Manage login items","login"]]);
   } else {
-    const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",storage:"Review large files, older items and byte-identical copies. Cloud entries open in Finder for provider-specific controls.",apps:"Uninstall an app, review its matching data, or check for updates."};
-    box.append(node("p",descriptions[careTab],"intro"));
+    const descriptions={cleanup:"Review user cache and log files last modified over 30 days ago.",apps:"Uninstall an app, review its matching data, or check for updates."};
+    if (careTab === "storage") renderStorage(box);
+    else box.append(node("p",descriptions[careTab],"intro"));
     const reviewCard = node("div", "", "review-card");
     const reviewedCleanup = careTab==="cleanup" && careReview;
-    reviewCard.append(node("h2", "File and app review"),
-      node("p", "One review finds items for Cleanup, Storage, and Applications. You choose what to remove.", "meta"),
+    reviewCard.append(node("h2", careTab === "storage" ? "Large files and duplicates" : "File and app review"),
+      node("p", careTab === "storage" ? "Review large files, older items, exact copies and similar photos in your main folders." :
+        "One review finds items for Cleanup, Storage, and Applications. You choose what to remove.", "meta"),
       operationButton(careReview ? "Refresh file review" : "Review files and apps", "inventory",
-        () => requestCare("inventory", {}, "Starting the file and app review…"), reviewedCleanup ? "secondary" : "care-primary"));
+        () => requestCare("inventory", {}, "Starting the file and app review…"), reviewedCleanup || careTab === "storage" ? "secondary" : "care-primary"));
     if (!reviewedCleanup) box.append(reviewCard);
     if(careReview) {
       box.append(node("p","Reviewed "+stamp(careReview.time)+" · Up to 120 items per group","meta"));
@@ -381,7 +383,7 @@ function renderCare() {
         listRows(candidates,"Cache and log files",g.cleanup);
         box.append(candidates,reviewCard);
       }
-      if(careTab==="storage" && careReview.usage) {
+      if(careTab==="storage" && careReview.usage && !storageMap) {
         const sizes=Object.entries(careReview.usage).sort((a,b)=>b[1]-a[1]);const high=sizes[0]?.[1] || 1;
         box.append(node("h2","Files by folder"));
         for(const [name,n] of sizes) {
@@ -895,6 +897,7 @@ function receiveJob(e) {
       if (!job || job.revisions.vault === revisions.vault) careVault = v.vault;
       if (!job || job.revisions.review === revisions.review) careReview = v.review;
       if (!job || job.revisions.updates === revisions.updates) careUpdates = v.updates;
+      if (!storageMap && v.storage && !careJobs.has("storage")) { storageMap = v.storage; resetStorageSelection(); }
       if (v.notices?.length) jobIssues.set(job?.tab || careTab,v.notices.join(" "));
     }
     if (e.op === "combined" || e.op === "inventory") {
@@ -902,6 +905,13 @@ function receiveJob(e) {
       selectedItems.clear();
       careReview = e.op === "combined" ? v.review : v;
       if (e.op === "combined") careMetrics = v.performance;
+    }
+    if (e.op === "storage") {
+      storageMap = v;
+      overview.disk = {total:v.total,free:v.free};
+      resetStorageSelection();
+      el("announce").textContent = "Storage check finished. "+diskText(v.free)+" free.";
+      renderOverview();
     }
     if (e.op === "performance") careMetrics = v;
     if (e.op === "updates") {
@@ -913,7 +923,7 @@ function receiveJob(e) {
       el("announce").textContent = count ? count + " Homebrew updates available." : "Homebrew apps are up to date.";
     }
     if (!el("care").hidden && (e.op === "overview" && !["skills","startup"].includes(careTab) ||
-        e.op === "performance" && careTab === "performance" ||
+        e.op === "performance" && careTab === "performance" || e.op === "storage" && careTab === "storage" ||
         ["combined","inventory"].includes(e.op) && reviewTabs.includes(careTab))) renderCare();
   }
   if (e.op === "overview" && job && job.revisions.vault !== revisions.vault && !el("care").hidden && careTab === "vault") {
@@ -1030,10 +1040,11 @@ function receiveCare(e) {
   if (e.event === "careError" && (job.reportID || job.tab === "vault")) send("history");
   if (e.event === "careBatch") {
     for (const id of e.value.moved) {
-      completedActions.set(refKey({source:"catalog",id}),"Moved to Trash");
+      const source=storageMap?.items.some(item=>item.id===id) ? "space" : "catalog";
+      completedActions.set(refKey({source,id}),"Moved to Trash");
       selectedItems.delete(id);
     }
-    message = e.value.moved.length + " moved to Trash. " + e.value.failed.length + " could not be moved.";
+    message = e.value.moved.length + " moved to Trash." + (e.value.failed.length ? " " + e.value.failed.length + " could not be moved." : "");
     if (e.value.failed.length) message += " " + e.value.failed.map(f=>f.path+" · "+f.reason).join("\n");
   }
   if (e.event === "careApplied") {

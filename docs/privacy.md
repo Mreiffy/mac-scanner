@@ -1,6 +1,6 @@
 # Privacy policy
 
-Updated December 22, 2026
+Updated December 23, 2026
 
 Mac Scanner and Fernwatch inspect files locally. The apps do not send your selected files to us or to an online malware scanner. We do not serve ads, collect analytics or sell personal information. Neither app requires an account with us.
 
@@ -25,6 +25,8 @@ For installed skill checks, the direct app reads default global Skills CLI recor
 Reported campaign sources and fingerprints are bundled with the app and matched locally. For a supported skills.sh listing, Mac Scanner requests the named public repository tree from api.github.com and the chosen folder’s files from raw.githubusercontent.com. GitHub receives the corresponding public paths and ordinary network information. The checker does not request the directory page. It rejects known campaign sources before contacting them. It discards its private copy after a listing check.
 
 While you opt into watching installed AI tools, Mac Scanner keeps the last 30 distinct summaries on this Mac. Each includes times, counts, coverage, rule version and warning categories. One combined fingerprint lets the app skip repeated results. This history omits file and connection names, paths, addresses, instructions and credentials. Turn off the watch to stop recording. In AI security, check this Mac, expand **Change history on this Mac** and choose **Clear history** to remove the summaries. A separate receipt stores when the AI rule feed was last checked successfully and a fingerprint of those rules.
+
+The storage check in the direct app reads folder names, sizes and dates in your home folder and Applications. To tell whether an AI task is still in use, it also reads the project’s `.git` link file. It does not open your documents, photos or code. The latest result, including folder paths, is saved on this Mac and replaced by the next check.
 
 ## Automatic skill checks
 

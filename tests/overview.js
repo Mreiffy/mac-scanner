@@ -357,5 +357,34 @@
     "Switching to AI security submitted the link or lost focus");
   expect(resultAdvice({...report,detections:1,findings:[{reason:"AI skill · Matches a ZIP in JFrog’s reported catalog"}]})
     .includes("verify its source"),"Reported ZIP described as proven malware");
+  // Storage: explain what can go, preselect only what tools rebuild, and send exact references.
+  const space=(id,place,level,name,bytes,more={})=>({id,place,level,name,bytes,kind:"space",path:"/Users/example/"+name,clear:level!=="manage",...more});
+  const map={total:1e12,free:2e11,time:checked,snapshots:3,unmeasured:["Trash"],hidden:{count:0,bytes:0},items:[
+    space("docker","docker","manage","Docker",6e10),space("npm","cache","rebuild","npm",12e9),
+    space("old-task","packages","rebuild","a1",2e9,{tool:"Codex"}),space("new-task","packages","choose","b2",1e9,{tool:"Codex"}),
+    space("build","appcache","choose","Builds · 2.0",4e9,{newest:true}),space("pictures","personal","manage","Pictures",9e10,{partial:true})]};
+  respond("definitionHealth",{value:definitions,disk:{total:1e12,free:2e11}});
+  click("summary-storage");
+  const content=q("care-content"), primary=()=>[...content.querySelectorAll(".space-section .care-primary")].filter(b=>!b.hidden);
+  expect(q("care-title").textContent==="Storage" && content.textContent.includes("200 GB free of 1 TB"),"Storage hid free space");
+  take();
+  content.querySelector(".disk-card button").click();
+  expect(take().filter(r=>r.op==="storage").length===1 && !q("stop-review").hidden,"Storage check could not start or stop");
+  respond("careData",{op:"storage",value:map});
+  expect(content.textContent.includes("Easy to clear · 14 GB") && content.textContent.includes("At least 90 GB") &&
+    content.textContent.includes("Volumes can hold databases") && content.textContent.includes("Couldn’t measure: Trash"),"Storage explanation missing");
+  expect(primary().length===1 && primary()[0].textContent==="Move 14 GB to Trash…","A folder that needs a decision was preselected");
+  expect(content.querySelectorAll("[data-space]").length===4 && !content.querySelector("[data-space=docker]"),"A managed folder could be selected");
+  content.querySelector("[data-space=old-task]").click();
+  expect(content.querySelector("[aria-label='Select all: Packages in older AI tasks']").checked===false &&
+    primary()[0].textContent==="Move 12 GB to Trash…","Selection total is wrong");
+  primary()[0].click();
+  const move=take().find(r=>r.op==="batch");
+  expect(move.refs.length===1 && move.refs[0].source==="space" && move.refs[0].id==="npm","Wrong folders sent for confirmation");
+  respond("careBatch",{requestID:move.requestID,value:{moved:["npm"],failed:[]}});
+  expect(content.textContent.includes("12 GB is in the Trash") && content.textContent.includes("Time Machine") &&
+    !content.querySelector("[data-space=npm]") && content.textContent.includes("Easy to clear · 2 GB"),"Cleared folder stayed on the list");
+  expect(!lowDisk({total:1e12,free:2e11}) && lowDisk({total:1e12,free:2e10}) && lowDisk({total:25e10,free:2e10}) &&
+    !lowDisk({total:25e10,free:3e10}) && !lowDisk(undefined) && diskText(999.7e6)==="1 GB" && diskText(0)==="0 bytes","Low space rule or size text");
   return checks;
 })()

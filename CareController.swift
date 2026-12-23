@@ -86,7 +86,7 @@ final class CareController {
     private let send: ([String: Any]) -> Void
     private static let localChecks: Set<String> = ["aiAudit", "aiSelection", "beforeOpening", "startupAudit"]
     private static let feeds: Set<String> = ["definitionRefresh", "ruleRefresh", "indicatorRefresh"]
-    static let checks: Set<String> = Set(["overview", "inventory", "combined", "updates", "performance", "integrations", "secureDownload", "aiDownloads"]).union(localChecks).union(feeds)
+    static let checks: Set<String> = Set(["overview", "inventory", "storage", "combined", "updates", "performance", "integrations", "secureDownload", "aiDownloads"]).union(localChecks).union(feeds)
     private var incoming = IncomingSkills()
     private struct DownloadOffer {
         let id = UUID().uuidString
@@ -506,7 +506,7 @@ final class CareController {
         }
         if op == "cancelReview" || op == "cancelSkill" {
             if let review = body["review"] as? String,
-               (op == "cancelReview" ? ["inventory", "combined"].contains(review) || Self.localChecks.contains(review) : skillChecks.contains(review)),
+               (op == "cancelReview" ? ["inventory", "storage", "combined"].contains(review) || Self.localChecks.contains(review) : skillChecks.contains(review)),
                let process = jobs[review], process.isRunning, cancelledJobs.insert(review).inserted {
                 process.terminate()
             }
@@ -684,7 +684,7 @@ final class CareController {
             query(["op":op, "force":body["force"] as? Bool == true], key:key) { result in
                 reply(["event":"careData", "value":result])
             }
-        case "overview", "inventory", "performance", "updates", "combined", "integrations":
+        case "overview", "inventory", "storage", "performance", "updates", "combined", "integrations":
             query(["op":op, "separateUpdates":op == "combined"], key:key) { result in
                 var value = result
                 if op == "performance" {
@@ -774,7 +774,7 @@ final class CareController {
                 let paths = items.compactMap { $0["target"] as? String }
                 let bytes = items.reduce(Int64(0)) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) }
                 let size = ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file)
-                self.confirm(key:key, title:"Move " + String(items.count) + " files to Trash?",body:"Review the selected paths (" + size + "). Each file will be checked again. You can recover moved files from Trash.",button:"Move to Trash",paths:paths) {
+                self.confirm(key:key, title:"Move " + String(items.count) + (items.count == 1 ? " item" : " items") + " to Trash?",body:"Review the selected paths (" + size + "). Quit any tool that is using them. Each item will be checked again. You can put items back until you empty the Trash.",button:"Move to Trash",paths:paths) {
                     self.query(["op":"applyBatch","items":items], key:key) { value in reply(["event":"careBatch","value":value]) }
                 }
             }
@@ -791,7 +791,8 @@ final class CareController {
                 "notifications":"x-apple.systempreferences:com.apple.Notifications-Settings.extension",
                 "system":"x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
                 "privacy":"x-apple.systempreferences:com.apple.preference.security?Privacy",
-                "store":"macappstore://showUpdatesPage"]
+                "store":"macappstore://showUpdatesPage",
+                "trash":FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").absoluteString]
             if let key = body["destination"] as? String, let dst = destinations[key], let url = URL(string:dst) {
                 if !NSWorkspace.shared.open(url) { fail("macOS could not open that destination.") }
                 else { reply(["event":"careIdle"]) }
