@@ -66,6 +66,26 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.rmtree(nested.parent)  # Disposable second app fixture, owned by this test.
     query("apply",ref=ref,action="trash",target=plan["target"],expected=plan["expected"])
     assert not cache.exists()
+    # Older AI task packages move as one folder. The task's own code must stay.
+    task = root/".codex/worktrees/a1b2/project"
+    packages = task/"node_modules/example"
+    packages.mkdir(parents=True)
+    (packages/"index.js").write_bytes(b"x" * 3 * care.MIB)
+    (task/"code.py").write_text("print('keep me')")
+    (root/"Library/Caches/pip").symlink_to(samples)
+    when = care.time.time() - 40 * care.DAY
+    for path in (packages/"index.js", packages, packages.parent, task/"code.py", task, task.parent):
+        care.os.utime(path, (when, when))
+    started = care.time.monotonic()
+    found = query("storage")
+    print("Storage review:", round(care.time.monotonic() - started, 1), "seconds;", "not measured:", found["unmeasured"])
+    row, = [item for item in found["items"] if item["clear"]]
+    assert row["place"] == "packages" and row["level"] == "rebuild" and 3 * care.MIB <= row["bytes"] < 4 * care.MIB, row
+    items = query("planBatch", refs=[{"source":"space","id":row["id"]}])["items"]
+    result = query("applyBatch", items=items)
+    assert result == {"moved":[row["id"]],"failed":[]}, result
+    assert not packages.parent.exists() and (task/"code.py").exists() and samples.is_dir()
+    assert not [item for item in query("overview")["storage"]["items"] if item["clear"]]
     assert subprocess.run([str(helper),"evict",str(source),*care.identity(source.lstat())],capture_output=True).returncode != 0
     assert source.exists()
-    print("Native Trash, app uninstall, separately confirmed app-data removal, photo matching, and refusal to evict a non-iCloud file passed.")
+    print("Native Trash, app uninstall, separately confirmed app-data removal, photo matching, storage review, and refusal to evict a non-iCloud file passed.")
