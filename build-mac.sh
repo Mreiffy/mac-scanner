@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 app="${SCANNER_BUILD_DIR:-build}/Mac Scanner.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ui"
-cp ui/index.html ui/style.css ui/overview.css ui/overview.js ui/app.js ui/protection.js ui/care.js ui/refresh.svg ui/folder.webp "$app/Contents/Resources/ui/"
+cp ui/index.html ui/style.css ui/overview.css ui/overview.js ui/app.js ui/protection.js ui/care.js ui/storage.js ui/refresh.svg ui/folder.webp "$app/Contents/Resources/ui/"
 cp ui/Folder.icns "$app/Contents/Resources/"
 cp docs/privacy.md "$app/Contents/Resources/Privacy.md"
 cp scanner.py care.py storage_map.py skill_preflight.py ai_indicators.py ai_policy.py ai_text.py ai_changes.py ai_activity.py security_review.py shared_skills.py system_review.py packaging/mac-scanner-preflight "$app/Contents/Resources/"

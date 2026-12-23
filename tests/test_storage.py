@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -187,6 +188,13 @@ class StorageTests(unittest.TestCase):
         value = care.dispatch({"op":"overview"}, self.state)
         self.assertIsNone(value["storage"])
         self.assertEqual(len(value["notices"]), 1)
+
+    def test_build_includes_every_file_the_app_loads(self):
+        root = Path(storage_map.__file__).parent
+        build = (root/"build-mac.sh").read_text().split()
+        for name in re.findall(r'(?:src|href)="([a-z]+\.(?:js|css))"', (root/"ui/index.html").read_text()):
+            self.assertIn("ui/" + name, build)
+        self.assertIn("storage_map.py", build)
 
 
 if __name__ == "__main__":
