@@ -1,5 +1,6 @@
 #!/bin/bash
-# Assemble and exercise the runtime on the target Mac architecture.
+# Assemble the app and exercise it if this Mac can run it.
+# SCANNER_ARCH=x86_64 or arm64 builds for the other kind of Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:---local}
@@ -13,7 +14,8 @@ case "$mode" in
     ;;
   *) echo "Usage: packaging/standalone.sh [--local|--release]" >&2; exit 2 ;;
 esac
-arch=$(uname -m)
+export SCANNER_ARCH=${SCANNER_ARCH:-$(uname -m)}
+arch=$SCANNER_ARCH
 case "$arch" in
   arm64) pyarch=aarch64; pyhash=268742d897c489ab565f7d6d00079ddf27cf5960abae4901dfb9abe51a774474 ;;
   x86_64) pyarch=x86_64; pyhash=da5273ffab2c8ea9dcade58c3f9fbf9df8cc43c7838b7d1e65b0a00b8c2e4e06 ;;
@@ -68,14 +70,24 @@ codesign "${sign[@]}" "$app/Contents/MacOS/VerifiedInstaller"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 codesign --verify --strict --all-architectures -R='identifier "io.github.mreiffy.mac-file-scanner"' "$app"
-"$runtime/clamav/bin/clamd" --config-file=/dev/null --version
-"$runtime/clamav/bin/freshclam" --config-file=/dev/null --version
-mkdir "$work/test-home"
-env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/scanner.py" health
-echo '{"op":"overview"}' | env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/care.py" | grep '"ok": true'
+[[ $(lipo -archs "$app/Contents/MacOS/MacScanner") == "$arch" ]]
+runs=true
+if [[ $arch != $(uname -m) ]] && ! "$runtime/python/bin/python3" -I -c '' 2>/dev/null; then
+    runs=false
+    echo "NOT TESTED: this Mac can't run the $arch app. Test it on that kind of Mac before publishing."
+fi
+if $runs; then
+    "$runtime/clamav/bin/clamd" --config-file=/dev/null --version
+    "$runtime/clamav/bin/freshclam" --config-file=/dev/null --version
+    mkdir "$work/test-home"
+    env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/scanner.py" health
+    echo '{"op":"overview"}' | env HOME="$work/test-home" "$runtime/python/bin/python3" -I -B "$app/Contents/Resources/care.py" | grep '"ok": true'
+fi
 if [[ $mode == --release ]]; then
-    "$runtime/python/bin/python3" -I -B tests/qualification.py "$app"
-    "$runtime/python/bin/python3" -B tests/live_scan.py "$app"
+    if $runs; then
+        "$runtime/python/bin/python3" -I -B tests/qualification.py "$app"
+        "$runtime/python/bin/python3" -B tests/live_scan.py "$app"
+    fi
     codesign --verify --deep --strict --all-architectures "$app"
     ditto -c -k --keepParent "$app" "$work/notary.zip"
     xcrun notarytool submit "$work/notary.zip" --keychain-profile "$NOTARY_PROFILE" --wait
