@@ -257,11 +257,18 @@ function renderOverview() {
   const ai=securityChecks.aiAudit;
   const flagged=reviewSignal(ai.value);
   if (flagged) {
-    const code=skillSignal(flagged.reasons);
-    const advice=code ? reviewAdvice(flagged,code) : "An installed tool matches a security report. Check the details before using it.";
+    const concern=flagged.serious && !reportedRow(flagged);
+    const code=concern ? null : skillSignal(flagged.reasons);
+    const advice=concern ? "An installed file contains signs of high concern. Don’t use it until you’ve reviewed the flagged lines." :
+      code ? reviewAdvice(flagged,code) : "An installed tool matches a security report. Check the details before using it.";
     return attention(code ? "Check an AI skill" : "Review an AI tool",
       ai.issue ? "A previous check flagged an item. Check again before using it." : advice,
       "Open AI security",()=>goCare("skills"));
+  }
+  if (highConcern(securityChecks.startupAudit.value)) {
+    return attention("Check a startup item",
+      "Something that starts automatically shows signs of high concern. Find out what installed it.",
+      "Open Startup & add-ons",()=>goCare("startup"));
   }
   const arrived=securityChecks.aiDownloads;
   if (reviewWarning(arrived)) {

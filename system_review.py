@@ -9,6 +9,7 @@ import stat
 from xml.parsers.expat import ExpatError
 
 import ai_policy
+import ai_text
 from scanner import atomic, now
 from security_review import Review, label
 
@@ -19,7 +20,28 @@ SENSITIVE = {"cookies", "history", "debugger", "nativemessaging", "management", 
              "clipboardread", "downloads", "privacy"}
 
 
-def launch_signals(data, info):
+# A name in these namespaces should start that vendor's own software.
+SYSTEM_PATHS = ("/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/Library/Apple/",
+                "/macOS Install Data/", "/Applications/Xcode")
+INTERPRETER = re.compile(r"(?:(?:ba|z|da|k|c|tc|fi)?sh|osascript|python[\d.]*|ruby|perl|node|deno|bun|php|tclsh|swift)")
+TEMPORARY = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/var/folders/", "/private/var/folders/",
+             "/Users/Shared/")
+# Hidden folders that well-known developer tools create for programs people install.
+KNOWN_HIDDEN = {".local", ".cargo", ".rustup", ".nvm", ".pyenv", ".rbenv", ".asdf", ".volta", ".bun", ".deno", ".docker",
+                ".npm", ".npm-global", ".npm-packages", ".orbstack", ".colima", ".nix-profile", ".gem", ".ollama", ".lmstudio", ".claude",
+                ".codex", ".cursor", ".vscode", ".gemini", ".copilot", ".dotnet", ".sdkman", ".jenv", ".mise", ".venv"}
+REMOTE_CODE = {"remote-shell", "encoded-execution", "encoded-instructions", "reverse-shell", "suspicious-download",
+               "password-request"}
+PROFILES = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile", ".bash_login", ".bashrc", ".profile")
+PROFILE_GROUP = "Shell startup"
+
+
+def hidden_location(path):
+    return any(part.startswith(".") and part not in KNOWN_HIDDEN and part not in (".", "..") for part in Path(path).parts)
+
+
+def launch_signals(data, info, name=""):
+    """Describe what a launch definition starts. Never include its path or arguments."""
     try:
         job = plistlib.loads(data)
         if not isinstance(job, dict):
@@ -30,19 +52,58 @@ def launch_signals(data, info):
         path = job.get("Program") or (args[0] if args else None)
         if not isinstance(path, str) or not path:
             return {"config-unreadable"}
+        command = [path, *args[1:]]
+        # Look through wrappers that only start another program.
+        while len(command) > 1 and Path(command[0]).name in ("env", "nohup", "caffeinate", "nice"):
+            command = command[1:]
+            while len(command) > 1 and (command[0].startswith("-") or re.match(r"\w+=", command[0])):
+                command = command[1:]
+        program = command[0]
+        script = INTERPRETER.fullmatch(Path(program).name) is not None
+        target = next((arg for arg in command[1:] if arg.startswith(("/", "~", "$HOME"))), "") if script else ""
         reasons = set()
         if info.st_mode & stat.S_IWOTH:
             reasons.add("startup-writable")
-        if not path.startswith("/") or path.startswith(("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/")) or "/Downloads/" in path:
+        if (not path.startswith("/") or any(p.startswith(TEMPORARY) or "/Downloads/" in p for p in (path, program, target))):
             reasons.add("startup-location")
-        if Path(path).name in {"sh","zsh","bash","osascript","python","python3","ruby","perl"}:
+        if script:
             reasons.add("startup-script")
+        if hidden_location(program) or (target and hidden_location(target)):
+            reasons.add("startup-hidden")
         if job.get("KeepAlive"):
             reasons.add("startup-keepalive")
+        if REMOTE_CODE.intersection(ai_text.review(" ".join(command))):
+            reasons.add("startup-remote-code")
+        variables = job.get("EnvironmentVariables")
+        if isinstance(variables, dict) and any(isinstance(k, str) and k.startswith("DYLD_") and
+                                               k.endswith(("LIBRARIES", "PATH")) for k in variables):
+            reasons.add("startup-injection")
+        names = [str(job.get("Label", "")).casefold(), name.casefold()]
+        if any(n.startswith("com.apple.") for n in names) and (script or not program.startswith(SYSTEM_PATHS)):
+            reasons.add("startup-impersonation")
+        elif any(n.startswith("com.google.") for n in names) and (script or "google" not in program.casefold()):
+            reasons.add("startup-impersonation")
         return reasons
     except (ValueError, TypeError, RecursionError, OverflowError, plistlib.InvalidFileException,
             IndexError, ExpatError, AttributeError, KeyError):
         return {"config-unreadable"}
+
+
+def profile_signals(data):
+    """Return reason codes with lines. Ordinary shell customization has none."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return {"opaque-content": []}
+    found = {}
+    lines = sorted({n for code, where in ai_text.review(text).items() if code in REMOTE_CODE for n in where})
+    if lines:
+        found["startup-remote-code"] = lines[:ai_text.MAX_LINES]
+    # Apple does not add its own components to a shell profile.
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.lstrip().startswith("#") and re.search(r"library/(?:application(?:\\)? support|caches)/com\.apple\.", line, re.I):
+            found.setdefault("startup-impersonation", []).append(number)
+    return {code: where[:ai_text.MAX_LINES] for code, where in found.items()}
 
 
 def extension_signals(data):
@@ -109,7 +170,7 @@ def review_startup(state, home, *, library=Path("/Library"), save_token=None, ca
             if name:
                 names[str(path)] = name
         else:
-            reasons = launch_signals(data, info)
+            reasons = launch_signals(data, info, path.name)
         if previous is not None and records[key] != previous["items"].get(key):
             reasons.add("startup-changed" if key in previous["items"] else "startup-new")
             changes += 1
@@ -117,6 +178,19 @@ def review_startup(state, home, *, library=Path("/Library"), save_token=None, ca
             inventory.append({"path":str(path), "group":current_group, "name":label(path.name),
                               "reasons":["reference-only"], "partial":False})
         return reasons
+
+    evidence = {}
+
+    def inspect_profile(path, data, info):
+        # Profiles change often. Report risky lines without adding every edit
+        # to the saved comparison or its removal count.
+        found = profile_signals(data)
+        if found:
+            evidence[str(path)] = {code: lines for code, lines in found.items() if lines}
+        else:
+            inventory.append({"path":str(path), "group":PROFILE_GROUP, "name":label(path.name),
+                              "reasons":["reference-only"], "partial":False})
+        return set(found)
 
     home = home.resolve()
     locations = [("Your login", home/"Library/LaunchAgents"), ("All users",library/"LaunchAgents"),
@@ -132,15 +206,27 @@ def review_startup(state, home, *, library=Path("/Library"), save_token=None, ca
                     (len(parts)<3 or re.fullmatch(r"[a-p]{32}", parts[2])))
         review.scan([(current_group,root)], inspect, include=lambda p:
                     p.name=="manifest.json" and len(p.relative_to(root).parts)==5, descend=descend)
+    review.scan([(PROFILE_GROUP, home/name) for name in PROFILES], inspect_profile)
+    supporting = 0
+    for row in review.rows:
+        if row["group"] == PROFILE_GROUP and row["reasons"] == ["linked"]:
+            # Dotfile managers link profiles. The target is outside this review.
+            row.update(reasons=["linked-profile"], supporting=True)
+            supporting += 1
+        if evidence.get(row["path"]):
+            row["lines"] = evidence[row["path"]]
     for row in review.rows + inventory:
         if row["path"] in names:
             row["name"] = names[row["path"]]
     result = review.result()
+    result["supporting"] = supporting
+    result["serious"] = sum(1 for row in review.rows if row.get("serious"))
     result["rows"] = sorted(review.rows, key=lambda row: (
+        not row.get("serious"), bool(row.get("supporting")),
         not any(code in row["reasons"] for code in ("startup-new", "startup-changed")),row["group"],row["name"]
     )) + sorted(inventory, key=lambda row:(row["group"],row["name"]))
     token = hashlib.sha256(json.dumps(records,sort_keys=True).encode()).hexdigest()
-    complete = not review.limited and not review.skipped
+    complete = not review.limited and review.skipped == supporting
     if save_token is not None:
         if not records or not complete or token != save_token:
             raise ValueError("The list changed or was incomplete. Check it again before saving a comparison.")

@@ -17,6 +17,10 @@ HEX = re.compile("[0-9a-f]{64}")
 SKILL_FOLDERS = (".claude/skills", ".codex/skills", ".agents/skills",
                  "Library/Application Support/com.openai.chat/skills")
 MCP_FILES = {".mcp.json", ".cursor/mcp.json", "Library/Application Support/Code/User/mcp.json"}
+# Raise when AI_LOCATIONS grows. Files in a newly covered tool were not absent
+# from an older comparison, so never report them as newly installed.
+COVERAGE = 2
+ADDED_GROUPS = {"Windsurf":2, "Gemini CLI":2, "GitHub Copilot":2}
 RISK_KEYS = ("agent-approval", "automatic-hooks", "broad-agent-permissions", "mcp-command",
              "mcp-insecure", "mcp-remote", "mcp-credentials", "mcp-wide-files")
 
@@ -96,6 +100,8 @@ class Comparison:
         saved, self.invalid = reference(state)
         self.old = saved or session
         self.saved = bool(saved)
+        self.coverage = self.old.get("coverage", 1) if self.old else COVERAGE
+        self.widened = False
         self.files = {}
         self.extras = {}
         self.links = 0
@@ -115,7 +121,9 @@ class Comparison:
         record["links"] = {}
         # When the initial pass had gaps, a newly readable file might have
         # existed all along. Flag the observation without claiming an install.
-        first_seen = self.old and self.old.get("partial") and previous is None
+        uncovered = previous is None and ADDED_GROUPS.get(group, 1) > self.coverage
+        self.widened |= uncovered
+        first_seen = uncovered or (self.old and self.old.get("partial") and previous is None)
         details = {"change":"observed"} if first_seen else compare(record, previous, self.old is not None)
         if details:
             self.changes += 1
@@ -155,7 +163,7 @@ class Comparison:
 
     def finish(self, result, save_token):
         complete = not result["limited"] and not result["skipped"] and not self.overflow
-        snapshot = {"schema":1, "date":result["finished"], "files":self.files}
+        snapshot = {"schema":1, "date":result["finished"], "coverage":COVERAGE, "files":self.files}
         fingerprint = digest(self.files) if complete else None
         if save_token is not None:
             if not fingerprint or fingerprint != save_token:
@@ -177,6 +185,7 @@ class Comparison:
                 result["rows"].append(dict(item, path=path, name=Path(path).name, group=item["group"],
                                            reasons=["reference-only"], partial=False))
         result["rows"].sort(key=lambda r:(not any(reason.startswith("reported-") for reason in r["reasons"]),
+                                          not r.get("serious"),
                                           not any(reason in {"install-script","packed-script"} for reason in r["reasons"]),
                                           not any(c.get("change") for c in r.get("connections",[])),
                                           "change" not in r, not r.get("flagged"), bool(r.get("supporting")),
@@ -186,7 +195,7 @@ class Comparison:
                       referenceInvalid=self.invalid, baselineToken=fingerprint,
                       changes=self.changes, connectionCount=self.links, connectionChanges=self.changed_links,
                       removedConnections=self.removed_links if complete else None)
-        result["partialReference"] = bool(self.old and self.old.get("partial"))
+        result["partialReference"] = bool(self.old and (self.old.get("partial") or self.widened))
         if self.old is None or (self.old.get("partial") and complete and not self.changes and not result.get("removed")):
             result["sessionReference"] = dict(snapshot, partial=not complete)
 
