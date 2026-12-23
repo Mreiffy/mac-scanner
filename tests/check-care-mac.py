@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
     task = root/".codex/worktrees/a1b2/project"
     packages = task/"node_modules/example"
     packages.mkdir(parents=True)
-    (packages/"index.js").write_bytes(b"x" * 3 * care.MIB)
+    (packages/"index.js").write_bytes(b"x" * 60 * care.MIB)
     (task/"code.py").write_text("print('keep me')")
     (root/"Library/Caches/pip").symlink_to(samples)
     when = care.time.time() - 40 * care.DAY
@@ -79,8 +79,10 @@ with tempfile.TemporaryDirectory() as tmp:
     started = care.time.monotonic()
     found = query("storage")
     print("Storage review:", round(care.time.monotonic() - started, 1), "seconds;", "not measured:", found["unmeasured"])
+    # Shared system folders explain the disk but are never offered for removal.
+    assert any(item["place"] == "system" for item in found["items"]), found["items"]
     row, = [item for item in found["items"] if item["clear"]]
-    assert row["place"] == "packages" and row["level"] == "rebuild" and 3 * care.MIB <= row["bytes"] < 4 * care.MIB, row
+    assert row["place"] == "packages" and row["level"] == "rebuild" and 60 * care.MIB <= row["bytes"] < 61 * care.MIB, row
     items = query("planBatch", refs=[{"source":"space","id":row["id"]}])["items"]
     result = query("applyBatch", items=items)
     assert result == {"moved":[row["id"]],"failed":[]}, result
