@@ -95,13 +95,16 @@ def profile_signals(data):
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return {"opaque-content": []}
+    # The shell never runs a comment. Blank those lines so numbers still match.
+    rows = ["" if row.lstrip(" \t").startswith("#") else row for row in text.split("\n")]
+    text = "\n".join(rows)
     found = {}
     lines = sorted({n for code, where in ai_text.review(text).items() if code in REMOTE_CODE for n in where})
     if lines:
         found["startup-remote-code"] = lines[:ai_text.MAX_LINES]
     # Apple does not add its own components to a shell profile.
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.lstrip().startswith("#") and re.search(r"library/(?:application(?:\\)? support|caches)/com\.apple\.", line, re.I):
+    for number, line in enumerate(rows, 1):
+        if re.search(r"library/(?:application(?:\\)? support|caches)/com\.apple\.", line, re.I):
             found.setdefault("startup-impersonation", []).append(number)
     return {code: where[:ai_text.MAX_LINES] for code, where in found.items()}
 

@@ -181,13 +181,16 @@ def visible(text):
 def table_rows(lines):
     """Markdown table lines. A bare shell name in a cell is not a pipeline."""
     rows = set()
+    inside = False
     for index, line in enumerate(lines):
-        if "|" in line and "-" in line and DELIMITER.fullmatch(line):
+        # One forward pass: a table runs until the first line without a pipe.
+        if "|" not in line:
+            inside = False
+        elif inside:
+            rows.add(index)
+        elif "-" in line and DELIMITER.fullmatch(line):
             rows.update((index-1, index))
-            for after in range(index+1, len(lines)):
-                if "|" not in lines[after]:
-                    break
-                rows.add(after)
+            inside = True
     return rows
 
 

