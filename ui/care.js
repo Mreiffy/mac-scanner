@@ -897,6 +897,7 @@ function receiveJob(e) {
       if (!job || job.revisions.vault === revisions.vault) careVault = v.vault;
       if (!job || job.revisions.review === revisions.review) careReview = v.review;
       if (!job || job.revisions.updates === revisions.updates) careUpdates = v.updates;
+      if (v.disk) { overview.disk = v.disk; renderOverview(); }
       if (!storageMap && v.storage && !careJobs.has("storage")) { storageMap = v.storage; resetStorageSelection(); }
       if (v.notices?.length) jobIssues.set(job?.tab || careTab,v.notices.join(" "));
     }
@@ -908,9 +909,9 @@ function receiveJob(e) {
     }
     if (e.op === "storage") {
       storageMap = v;
-      overview.disk = {total:v.total,free:v.free};
+      overview.disk = v.disk || {total:v.total,free:v.free};
       resetStorageSelection();
-      el("announce").textContent = "Storage check finished. "+diskText(v.free)+" free.";
+      el("announce").textContent = "Storage check finished. "+diskText(availableSpace(overview.disk))+" available.";
       renderOverview();
     }
     if (e.op === "performance") careMetrics = v;

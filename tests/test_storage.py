@@ -23,6 +23,7 @@ class StorageTests(unittest.TestCase):
         for change in (patch.object(care, "HOME", self.home), patch.object(storage_map, "SMALLEST", 1),
                        patch.object(storage_map, "GIB", 1), patch.object(storage_map, "MIB", 1),
                        patch.object(storage_map, "APPLICATIONS", self.home/"Applications"),
+                       patch.object(storage_map, "PACKAGES", 1), patch.object(storage_map, "SHARED", ()),
                        patch.object(storage_map, "snapshots", lambda: 0)):
             change.start()
             self.addCleanup(change.stop)
@@ -98,6 +99,16 @@ class StorageTests(unittest.TestCase):
         # Unfinished checks must not look like an unused task.
         with patch.object(storage_map, "TASK_ENTRIES", 1):
             self.assertEqual({item["level"] for item in self.items().values() if item["place"] == "packages"}, {"choose"})
+        # Git cleanup rewrites a log without new work. A new entry is new work.
+        log = self.put("repo/.git/worktrees/tidied/logs/HEAD")
+        self.put(".codex/worktrees/tidied/project/node_modules/lib/index.js", days=40)
+        link = self.home/".codex/worktrees/tidied/project/.git"
+        link.write_text("gitdir: " + str(log.parent.parent) + "\n")
+        self.age(link, 40)
+        for days, level in ((40, "rebuild"), (1, "choose")):
+            log.write_text(f"{'0'*40} {'1'*40} A Person <a@example.com> {int(time.time() - days*86400)} +0100\tcommit: x > 1\n")
+            self.assertEqual(self.items()["packages", "tidied"]["level"], level)
+        found = self.items()
         # The task row leaves out its packages, so nothing is counted twice.
         task = found["tasks", "Codex"]
         whole = int(subprocess.run(["du", "-sk", self.home/".codex/worktrees"], capture_output=True, text=True).stdout.split()[0]) * 1024
@@ -140,6 +151,23 @@ class StorageTests(unittest.TestCase):
         self.assertIn(("appcache", "Builds"), found)
         self.assertNotIn(("appcache", "Builds · a"), found)
 
+    def test_every_folder_is_counted_once(self):
+        for name in (".codex/worktrees/a/project/node_modules/lib/index.js", ".codex/worktrees/a/project/code.py",
+                     ".codex/sessions/one", ".npm/_cacache/data", ".npm/logs/one", ".tool/data", "Projects/app/code",
+                     "Library/Application Support/Notes/Models/one", "Library/Application Support/Notes/data",
+                     "Library/Application Support/com.apple.private/data", "Library/Caches/Builds/one/app",
+                     "Library/Caches/Builds/two/app", "Library/Caches/com.apple.demo/one", "Library/Logs/one"):
+            self.put(name, 200000)
+        self.put("Downloads/old.dmg", 200000, days=40)
+        self.items()
+        listed = sum(item["bytes"] for item in self.result["items"])
+        whole = sum(path.lstat().st_blocks * 512 for path in self.home.rglob("*"))
+        self.assertAlmostEqual(listed, whole, delta=whole * .02)
+        names = {item["name"] for item in self.result["items"]}
+        self.assertLessEqual({".codex", ".tool", "Projects", "Library/Logs"}, names)
+        self.assertFalse([name for name in names if name.startswith("com.apple.")])
+        self.assertFalse([item for item in self.result["items"] if item["place"] in ("folder", "system") and item["clear"]])
+
     def test_old_installers_need_a_choice(self):
         self.put("Downloads/old.dmg", days=40)
         self.put("Downloads/new.dmg")
@@ -166,6 +194,7 @@ class StorageTests(unittest.TestCase):
 
     def test_stalled_and_blocked_folders_are_reported(self):
         self.put(".npm/_cacache/data")
+        self.put("Library/Caches/PrivateService/data")
         script = self.home/"du"
         script.write_text("#!/bin/sh\nexec sleep 30\n")
         script.chmod(0o755)
@@ -173,7 +202,7 @@ class StorageTests(unittest.TestCase):
             started = time.monotonic()
             self.assertFalse(self.items())
         self.assertLess(time.monotonic() - started, 10)
-        self.assertEqual(self.result["unmeasured"], ["npm"])
+        self.assertEqual(self.result["unmeasured"], ["npm", "some app data", "some protected folders"])
 
     def test_cancelling_stops_measurement(self):
         script = self.home/"du"
@@ -194,7 +223,8 @@ class StorageTests(unittest.TestCase):
         value = care.dispatch({"op":"overview"}, self.state)
         self.assertEqual(value["storage"]["items"], self.result["items"])
         (self.home/".npm/_cacache").rename(self.home/"cleared")
-        self.assertFalse(care.dispatch({"op":"overview"}, self.state)["storage"]["items"])
+        saved = care.dispatch({"op":"overview"}, self.state)["storage"]["items"]
+        self.assertFalse([item for item in saved if item["place"] == "cache"])
         (self.state/"storage-review.json").write_text('{"time":"now","items":[4]}')
         value = care.dispatch({"op":"overview"}, self.state)
         self.assertIsNone(value["storage"])

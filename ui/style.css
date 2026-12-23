@@ -586,3 +586,5 @@ main > section, #alert { max-width: 1030px; margin: 0 auto; }
 .disk-row .text-button { text-align: left; justify-self: start; }
 .disk-card > button { margin-top: 12px; }
 #overview-list > button:last-child:nth-child(even) { grid-column: 1 / -1; }
+.space-notice { background: #fdf3e3; border: 1px solid #ecd9b5; border-radius: 9px; padding: 11px 14px; margin: 12px 0; }
+.space-notice p { margin: 0 0 9px; }
